@@ -900,6 +900,51 @@
   }
   body.sk-crouch #mobileControls #crouchBtn .ico{display:none;}
   body.sk-crouch #mobileControls #crouchBtn:active, body.sk-jump #mobileControls #jumpBtn:active{filter:brightness(.75);}
+
+  /* ---------- phone fit (v4): things that were clipped or colliding on real phone sizes ---------- */
+  /* Custom textures / sounds: rows were squeezing the URL box to nothing and pushing Reset off screen */
+  @media (max-width:560px){
+    .texRow{display:grid; grid-template-columns:36px minmax(0,1fr) auto auto; column-gap:8px; row-gap:6px; align-items:center;}
+    .texRow > :nth-child(2){width:auto; min-width:0; overflow-wrap:anywhere;}
+    .texRow > :nth-child(3){grid-column:3 / 5; width:auto; text-align:right;}
+    .texRow > input{grid-column:1 / 3; min-width:0; width:100%;}
+    .soundRow{flex-wrap:wrap;}
+    .soundRow .soundLabel{width:100%;}
+    .soundRow input{flex:1 1 120px;}
+  }
+  /* Mining images: the button row must wrap instead of running off the panel */
+  .mineSec .menu-row{flex-wrap:wrap;}
+  .mineSec .menu-row .vf-btn{flex:1 1 40%; min-width:0;}
+  .mineSec .menu-row input[type=number]{flex:0 0 auto;}
+  /* Furnace: the empty-state sentence sat in one grid column and wrapped word by word */
+  #furnaceInvGrid > div:only-child:not([class]){grid-column:1 / -1;}
+  @media (pointer:coarse) and (orientation:portrait){
+    /* crouch button overlapped the heart/hunger bars; stack it above jump, flying-descend above that */
+    #crouchBtn{
+      right:calc(18px + env(safe-area-inset-right,0px) + var(--js)*.06);
+      bottom:calc(var(--hs) + 44px + var(--js)*.62 + env(safe-area-inset-bottom,0px));
+    }
+    #descendBtn{
+      right:calc(20px + env(safe-area-inset-right,0px) + var(--js)*.08);
+      bottom:calc(var(--hs) + 54px + var(--js)*1.12 + env(safe-area-inset-bottom,0px));
+    }
+    /* the day/night pill collided with the player list on 360-390px wide screens */
+    #dayNightIndicator{left:calc(8px + env(safe-area-inset-left,0px)); transform:none;}
+  }
+  /* Carver in landscape: the 320px canvas pushed the tools off the bottom. Canvas left, tabs + tools right. */
+  @media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+    #carverBox{
+      display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:14px; align-items:start;
+      width:min(780px,97vw); padding:8px 14px 10px;
+    }
+    #carverBox h2{grid-column:1 / -1; margin:0 0 4px; font-size:15px;}
+    #carverStage{grid-column:1; grid-row:2 / 5;}
+    #carverCanvas{width:min(calc(100vh - 78px), 56vw); width:min(calc(100dvh - 78px), 56vw);}
+    #carverTabs{grid-column:2; grid-row:2; margin-bottom:6px; flex-wrap:wrap; gap:6px; justify-content:flex-start;}
+    .cvTab canvas{width:42px; height:42px;}
+    #carverTools{grid-column:2; grid-row:3; margin-top:0; justify-content:flex-start;}
+    #carverBox .craftHint{grid-column:2; grid-row:4; margin:6px 0 0; text-align:left; font-size:10px;}
+  }
 </style>
 </head>
 <body>
@@ -8678,7 +8723,7 @@ class Game{
     });
     if(!invEl.children.length){
       const hint = document.createElement('div');
-      hint.style.cssText = 'font-size:11px; color:#8892ab; padding:6px;';
+      hint.style.cssText = 'font-size:11px; color:#8892ab; padding:6px; grid-column:1 / -1;';
       hint.textContent = 'No smeltable ore or fuel in your inventory.';
       invEl.appendChild(hint);
     }
@@ -9393,7 +9438,10 @@ class Game{
     this.bedPos = {x,y,z};
     this.respawnPos.set(x+0.5, y+0.6, z+0.5);
     const t = this.dayTime;
-    if(t < 0.25 || t > 0.75){ // night: skip to morning
+    if(ONLINE_MODE && WORLD_CLOCK){
+      // the clock is shared by everyone in the room, so one player can't skip it
+      this.addChatLine('System', 'Spawn point set. The night can\'t be skipped in multiplayer.', false);
+    } else if(t < 0.25 || t > 0.75){ // night: skip to morning
       this.dayTime = 0.27;
       this.isNight = false;
       this.addChatLine('System', 'You slept through the night. Spawn point set.', false);
@@ -11136,7 +11184,10 @@ class Game{
     this._handId = id; this._equip = 0;
     this._setHandModel(id);
   }
-  _swingOnce(){ if(!(this._swingOneT > 0.15)) this._swingOneT = 0.3; } // no restart mid-strike
+  _swingOnce(){
+    if(!(this._swingOneT > 0.15)) this._swingOneT = 0.3; // no restart mid-strike
+    this._swingSeq = ((this._swingSeq|0) + 1) % 1000;     // presence field: other clients play one swing per change
+  }
   _updateMiningFX(delta){
     this._publishMining(this.mining);
     // outline of the block under the crosshair (every other frame is plenty)
@@ -11763,6 +11814,7 @@ class Game{
         held: sanitizeHeldId(this.selectedBlock),
         armor: this.armorCode(),
         crouch: this.crouching ? 1 : 0,
+        swing: this._swingSeq|0,
       };
       if(PLAYER_MODEL_STYLE === 'girl' && vfBustAllowed()){ m.bust = Math.min(vfBustMax(), clampBust(PLAYER_BUST_SIZE)); if(PLAYER_BUST_COLOR) m.bustColor = PLAYER_BUST_COLOR; }
       if(PLAYER_MODEL_STYLE === 'girl') m.back = clampBack(PLAYER_BACK_SIZE);
@@ -11770,10 +11822,14 @@ class Game{
     };
     // If the database rules don't allow the optional "held" field, the whole write
     // is rejected and multiplayer dies. Detect that once, drop the field, carry on.
-    const stripHeld = (rec)=>{ if(this._noHeldSync){ delete rec.held; delete rec.armor; delete rec.model; delete rec.bust; delete rec.bustColor; delete rec.crouch; } return rec; };
+    const stripHeld = (rec)=>{ if(this._noSwingSync) delete rec.swing; if(this._noHeldSync){ delete rec.held; delete rec.armor; delete rec.model; delete rec.bust; delete rec.bustColor; delete rec.crouch; } return rec; };
     const onWriteFail = (err, retry)=>{
       const denied = err && /permission|denied|validat/i.test(String(err.code||'') + ' ' + String(err.message||''));
-      if(denied && !this._noHeldSync){
+      if(denied && !this._noSwingSync){
+        console.warn('Presence write rejected; retrying without "swing" (add it to your rules to sync arm swings).', err);
+        this._noSwingSync = true; this._lastPres = null;
+        retry();
+      } else if(denied && !this._noHeldSync){
         console.warn('Presence write rejected; retrying without "held" (add it to your rules to sync held items).', err);
         this._noHeldSync = true; this._lastPres = null;
         retry();
@@ -11967,6 +12023,7 @@ class Game{
       name: data.name||'Player', playerId: data.playerId||null,
       style: data.model === 'girl' ? 'girl' : 'boy', heldId: 0, heldObj: null, lastData: data, heldRaw: data.held,
       crouching: !!data.crouch, _crouchPose: data.crouch ? 1 : 0, tag: tagSprite,
+      swingSeq: Number.isFinite(data.swing) ? data.swing : null, mineT: 0,
     });
     setModelHeld(this.otherPlayers.get(uid), data.held);
     setModelArmor(this.otherPlayers.get(uid), data.armor);
@@ -11999,6 +12056,11 @@ class Game{
     if(!p.buf) p.moving = !!data.moving; // otherwise movement is derived from the interpolated path
     p.swimming = !!data.swimming;
     p.crouching = !!data.crouch;
+    if(Number.isFinite(data.swing)){
+      // first sample is only a baseline; every later change is one arm swing
+      if(p.swingSeq !== null && p.swingSeq !== undefined && data.swing !== p.swingSeq && !(p.mineT > 0 && p.mineT < 0.4)) p.mineT = 0.001;
+      p.swingSeq = data.swing;
+    }
     if(p.model && p.model.bust && Number.isFinite(data.bust) && clampBust(data.bust) !== p.model.bust.size) p.model.bust.setSize(data.bust);
     if(p.model && p.model.setBack && Number.isFinite(data.back) && clampBack(data.back) !== p.model.backSize) p.model.setBack(data.back);
     if(p.model && p.model.bust && p.model.bust.color !== clampBustColor(data.bustColor)) p.model.bust.setColor(data.bustColor);
@@ -12812,7 +12874,14 @@ class Game{
      instead of a fixed noon snapshot. Also drives isNight, which gates
      hostile mob spawns and dims light-level-sensitive spawn checks. */
   updateDayNight(delta){
-    this.dayTime = (this.dayTime + delta/this.DAY_LENGTH) % 1;
+    if(ONLINE_MODE && WORLD_CLOCK){
+      // same formula on every client: 0.28 matches the local start-of-day offset
+      const elapsedSec = (Date.now() + WORLD_CLOCK.offset - WORLD_CLOCK.created) / 1000;
+      const t = 0.28 + elapsedSec / this.DAY_LENGTH;
+      this.dayTime = ((t % 1) + 1) % 1;
+    } else {
+      this.dayTime = (this.dayTime + delta/this.DAY_LENGTH) % 1;
+    }
 
     // Arch B's clearing: fixed, sunless atmosphere instead of the normal
     // day/night blend — dim sickly ambient light, tight cold fog so the
@@ -14321,11 +14390,32 @@ function enterFullscreen(){
   }catch(e){ console.warn('fullscreen failed', e); }
 }
 
+// Shared day/night clock for online rooms. Every client derives dayTime from the
+// room's server-side creation time (meta/created, already required by the rules),
+// corrected by Firebase's measured clock skew, so all players see the same sun.
+// null = not online or the lookup failed -> the local free-running clock is used.
+let WORLD_CLOCK = null; // { created:ms (server time), offset:ms (server - local) }
+async function syncWorldClock(){
+  WORLD_CLOCK = null;
+  try{
+    if(!ONLINE_MODE || typeof fbDB === 'undefined' || !fbDB) return;
+    const [cSnap, oSnap] = await Promise.all([
+      fbDB.ref(`worlds/${WORLD_ID}/meta/created`).get(),
+      fbDB.ref('.info/serverTimeOffset').get()
+    ]);
+    const created = cSnap.val(), offset = oSnap.val();
+    if(typeof created === 'number' && Number.isFinite(created) && created > 0){
+      WORLD_CLOCK = { created, offset: (typeof offset === 'number' && Number.isFinite(offset)) ? offset : 0 };
+    }
+  }catch(e){ console.warn('world clock sync failed, using local clock', e); }
+}
+
 async function launchGame(){
   enterFullscreen();
   document.getElementById('menuScreen').style.display='none';
   document.getElementById('loadingScreen').style.display='flex';
   startLoadingTips();
+  await syncWorldClock();
 
   gameInstance = new Game();
 
