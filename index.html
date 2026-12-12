@@ -9463,8 +9463,21 @@ class Game{
     this.respawnPos.set(x+0.5, y+0.6, z+0.5);
     const t = this.dayTime;
     if(ONLINE_MODE && WORLD_CLOCK){
-      // the clock is shared by everyone in the room, so one player can't skip it
-      this.addChatLine('System', 'Spawn point set. The night can\'t be skipped in multiplayer.', false);
+      // the clock is shared by everyone in the room: the night is only skipped once EVERY player is in bed
+      if(this.sleeping){
+        this._wakeUp('manual');
+      } else if(t < 0.25 || t > 0.75){
+        this.sleeping = true;
+        this._sleepBed = {x,y,z};
+        this._sleepPos = {x:this.pos.x, y:this.pos.y, z:this.pos.z};
+        this._sleepT = 0;
+        this._setSleepFlag(true);
+        this.addChatLine('System', 'Spawn point set. You are sleeping. Move away or click the bed again to get up.', false);
+        this._announceSleep();
+        this._checkAllAsleep();
+      } else {
+        this.addChatLine('System', 'Spawn point set. You can only sleep at night.', false);
+      }
     } else if(t < 0.25 || t > 0.75){ // night: skip to morning
       this.dayTime = 0.27;
       this.isNight = false;
@@ -9472,6 +9485,80 @@ class Game{
     } else {
       this.addChatLine('System', 'Spawn point set. You can only sleep at night.', false);
     }
+  }
+  /* ---- multiplayer sleep: the night is skipped only when every player in the room is in bed ----
+     Each sleeper publishes worlds/<room>/sleeping/<uid> = true. Once all present players are
+     asleep, one client runs a transaction that adds the remaining night to worlds/<room>/clock/skip;
+     every client adds that to the shared clock, so everybody wakes at the same morning. */
+  _setSleepFlag(on){
+    if(!ONLINE_MODE || !fbDB || !fbUID) return;
+    const r = fbDB.ref(`worlds/${WORLD_ID}/sleeping/${fbUID}`);
+    if(on){
+      r.onDisconnect().remove();
+      r.set(true).catch(err=>{
+        console.warn('sleeping flag rejected by database rules', err);
+        this.sleeping = false;
+        this.addChatLine('System', 'Could not sleep: add the "sleeping" and "clock" rules to your database rules.', false);
+      });
+    } else {
+      r.onDisconnect().cancel();
+      r.remove().catch(()=>{});
+    }
+  }
+  _wakeUp(reason){
+    if(!this.sleeping) return;
+    this.sleeping = false;
+    this._setSleepFlag(false);
+    this.addChatLine('System', reason === 'morning' ? 'Good morning!' : 'You got out of bed.', false);
+  }
+  _sleepCounts(){
+    // players whose presence has not updated for 45s (frozen tab, locked phone) are not waited for
+    const now = performance.now();
+    const ids = [fbUID];
+    for(const [uid, p] of this.otherPlayers){ if(now - (p.lastSeen || now) < 45000) ids.push(uid); }
+    const sleepers = this._sleepers || new Set();
+    let sleeping = 0;
+    for(const id of ids){ if(id === fbUID ? !!this.sleeping : sleepers.has(id)) sleeping++; }
+    return { total: ids.length, sleeping };
+  }
+  _announceSleep(){
+    if(!this.sleeping) return;
+    const c = this._sleepCounts();
+    this.addChatLine('System', `Sleeping: ${c.sleeping}/${c.total} players in bed.`, false);
+  }
+  _checkAllAsleep(){
+    if(!ONLINE_MODE || !WORLD_CLOCK || !this.sleeping || this._skipPending || !fbDB) return;
+    const c = this._sleepCounts();
+    if(c.sleeping < c.total) return;
+    this._skipPending = true;
+    const guard = setTimeout(()=>{ this._skipPending = false; }, 10000);
+    fbDB.ref(`worlds/${WORLD_ID}/clock/skip`).transaction(cur=>{
+      const skip = (typeof cur === 'number' && Number.isFinite(cur) && cur >= 0) ? cur : 0;
+      const elapsed = (Date.now() + WORLD_CLOCK.offset - WORLD_CLOCK.created) / 1000 + skip;
+      const tm = (((0.28 + elapsed / this.DAY_LENGTH) % 1) + 1) % 1;
+      if(tm >= 0.25 && tm <= 0.75) return;                 // already day (another client got there first): abort
+      const frac = tm > 0.75 ? (1 - tm + 0.27) : (0.27 - tm); // forward to 0.27, same morning point as single player
+      return skip + frac * this.DAY_LENGTH;
+    }, (err)=>{
+      clearTimeout(guard); this._skipPending = false;
+      if(err){
+        console.warn('night skip rejected', err);
+        this.addChatLine('System', 'Could not skip the night: add the "clock" rule to your database rules.', false);
+      }
+    }, false);
+  }
+  _tickSleep(delta){
+    if(!this.sleeping) return;
+    this._sleepT = (this._sleepT || 0) + delta;
+    if(this._sleepT < 0.25) return;
+    this._sleepT = 0;
+    const t = this.dayTime, b = this._sleepBed, sp = this._sleepPos;
+    if(!(t < 0.25 || t > 0.75)){ this._wakeUp('morning'); return; }
+    const def = b && BLOCKS[this.world.getBlock(b.x,b.y,b.z)];
+    if(!def || !def.bedPart){ this._wakeUp('bed'); return; }
+    const dx = this.pos.x - sp.x, dz = this.pos.z - sp.z;
+    if(dx*dx + dz*dz > 1.5*1.5 || Math.abs(this.pos.y - sp.y) > 2){ this._wakeUp('moved'); return; }
+    this._checkAllAsleep();
   }
   _toggleDoor(x,y,z){
     let b = BLOCKS[this.world.getBlock(x,y,z)];
@@ -10741,6 +10828,7 @@ class Game{
     safe(()=>this._leaveMultiplayer());
     safe(()=>{ if(this._autosaveInterval) clearInterval(this._autosaveInterval); });
     safe(()=>document.exitPointerLock());
+    FS_WANTED = false; FS_SYSTEM = false; fsDisarm();
     safe(()=>{ if(document.fullscreenElement) document.exitFullscreen(); });
     safe(()=>{ if(this.meshPool) this.meshPool.dispose(); });
     safe(()=>{
@@ -11783,7 +11871,27 @@ class Game{
     });
     fbDB.ref(`worlds/${WORLD_ID}/players`).on('child_removed', snap=>{
       this._removeOtherPlayer(snap.key);
+      this._checkAllAsleep(); // the leaver may have been the only one still awake
     });
+
+    // who is in bed, and the shared "night skipped" offset of the world clock
+    this._sleepers = new Set();
+    const sleepRef = fbDB.ref(`worlds/${WORLD_ID}/sleeping`);
+    sleepRef.on('child_added', snap=>{
+      if(snap.key === fbUID) return;
+      this._sleepers.add(snap.key); this._announceSleep(); this._checkAllAsleep();
+    }, err=>console.warn('sleeping listener denied', err));
+    sleepRef.on('child_removed', snap=>{
+      this._sleepers.delete(snap.key); this._announceSleep();
+    });
+    fbDB.ref(`worlds/${WORLD_ID}/clock/skip`).on('value', snap=>{
+      if(!WORLD_CLOCK) return;
+      const v = snap.val();
+      const nv = (typeof v === 'number' && Number.isFinite(v) && v >= 0) ? v : 0;
+      const old = WORLD_CLOCK.skip || 0;
+      WORLD_CLOCK.skip = nv;
+      if(nv > old && this.sleeping) this.addChatLine('System', 'Everyone is asleep: the night passes.', false);
+    }, err=>console.warn('clock listener denied', err));
 
     // PvP hits aimed at me, and what other players are currently breaking
     fbDB.ref(`worlds/${WORLD_ID}/hits/${fbUID}`).on('child_added', snap=>this._onHitReceived(snap));
@@ -11980,7 +12088,11 @@ class Game{
     if(!ONLINE_MODE || !fbDB) return;
     try{
       const base = `worlds/${WORLD_ID}`;
-      ['blocks','players','chat','skins','bustpaints','drops','mining','mobs'].forEach(p=> fbDB.ref(`${base}/${p}`).off());
+      ['blocks','players','chat','skins','bustpaints','drops','mining','mobs','sleeping'].forEach(p=> fbDB.ref(`${base}/${p}`).off());
+      fbDB.ref(`${base}/clock/skip`).off();
+      const mySleep = fbDB.ref(`${base}/sleeping/${fbUID}`);
+      mySleep.onDisconnect().cancel(); mySleep.remove().catch(()=>{});
+      this.sleeping = false; this._sleepers = new Set();
       fbDB.ref(`${base}/hits/${fbUID}`).off();
       fbDB.ref(`${base}/mobhits/${fbUID}`).off();
       const myMobs = fbDB.ref(`${base}/mobs/${fbUID}`);
@@ -12049,12 +12161,14 @@ class Game{
       crouching: !!data.crouch, _crouchPose: data.crouch ? 1 : 0, tag: tagSprite,
       swingSeq: Number.isFinite(data.swing) ? data.swing : null, mineT: 0,
     });
+    this.otherPlayers.get(uid).lastSeen = performance.now();
     setModelHeld(this.otherPlayers.get(uid), data.held);
     setModelArmor(this.otherPlayers.get(uid), data.armor);
   }
   _updateOtherPlayer(uid, data){
     const p = this.otherPlayers.get(uid);
     if(!p){ this._addOtherPlayer(uid,data); return; }
+    p.lastSeen = performance.now();
     if((data.model === 'girl' ? 'girl' : 'boy') !== (p.style || 'boy')){ this._removeOtherPlayer(uid); this._addOtherPlayer(uid,data); return; }
     // Defend against any missing/NaN fields in the remote payload — a bad
     // Vector3 here propagates through lerp() into the object's world
@@ -12428,6 +12542,7 @@ class Game{
   damage(amount, cause){
     if(GAME_MODE==='creative' || this.dead || amount<=0) return;
     if(this.invulnT>0) return;
+    if(this.sleeping) this._wakeUp('hurt');
     // armor soaks up hits from mobs, players and cacti (not falling, starvation or the void)
     if(cause && (/^Slain by/.test(cause) || /^Pricked/.test(cause))){
       const pts = this.armorPoints();
@@ -12774,6 +12889,7 @@ class Game{
         if(!this.paused) this._updateLeafDecay(delta);
         if(this._pvpCd > 0) this._pvpCd -= delta;
         if(!this.paused) this.updateDayNight(delta);
+        this._tickSleep(delta);
         if(!this.paused && !this.dead) this.updateMobs(delta);
         if(!this.paused) this.updateFurnaces(delta); // smelting ticks for every placed furnace, open or not
         this.carvings.update(delta);
@@ -12900,7 +13016,7 @@ class Game{
   updateDayNight(delta){
     if(ONLINE_MODE && WORLD_CLOCK){
       // same formula on every client: 0.28 matches the local start-of-day offset
-      const elapsedSec = (Date.now() + WORLD_CLOCK.offset - WORLD_CLOCK.created) / 1000;
+      const elapsedSec = (Date.now() + WORLD_CLOCK.offset - WORLD_CLOCK.created) / 1000 + (WORLD_CLOCK.skip || 0);
       const t = 0.28 + elapsedSec / this.DAY_LENGTH;
       this.dayTime = ((t % 1) + 1) % 1;
     } else {
@@ -14404,6 +14520,7 @@ function warmAllBlockMaterialsOnGPU(game){
 // Safari, gesture expired after a slow network step) is non-fatal: the game just
 // stays windowed. The existing window 'resize' handlers refit the canvas.
 function enterFullscreen(){
+  FS_WANTED = true; FS_SYSTEM = false;
   try{
     if(document.fullscreenElement || document.webkitFullscreenElement) return;
     const el = document.documentElement;
@@ -14414,22 +14531,83 @@ function enterFullscreen(){
   }catch(e){ console.warn('fullscreen failed', e); }
 }
 
+// Screen off / device lock / app switch makes the browser drop fullscreen on its own.
+// When that happens (and the player did not leave fullscreen themselves) it is restored:
+// first when the page becomes visible again (works where the browser still allows it),
+// otherwise on the very next tap / click / key press, because browsers only grant
+// fullscreen inside a user gesture. Leaving with Esc is respected and not re-entered.
+let FS_WANTED = false;      // a game session is running and the player has not chosen to leave fullscreen
+let FS_SYSTEM = false;      // fullscreen was dropped by the system (hidden page), so re-entering is wanted
+let FS_EXIT_AT = -1e9;      // performance.now() of the last fullscreen exit
+let FS_HIDDEN_AT = -1e9;    // performance.now() of the last time the page became hidden
+let FS_ARMED = false;
+const FS_GESTURES = ['pointerdown','pointerup','touchend','mousedown','keydown','click'];
+function fsIsActive(){ return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+function fsDisarm(){
+  if(!FS_ARMED) return;
+  FS_ARMED = false;
+  FS_GESTURES.forEach(e=> document.removeEventListener(e, fsRetry, true));
+}
+function fsArm(){
+  if(FS_ARMED) return;
+  FS_ARMED = true;
+  FS_GESTURES.forEach(e=> document.addEventListener(e, fsRetry, true));
+}
+function fsMarkSystem(){ FS_SYSTEM = true; fsArm(); }
+function fsRetry(ev){
+  if(!FS_WANTED || !FS_SYSTEM || document.hidden) return;
+  if(ev && ev.type === 'keydown' && ev.key === 'Escape') return;
+  if(fsIsActive()){ fsDisarm(); return; }
+  try{
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if(!req){ fsDisarm(); return; }
+    const p = req.call(el);
+    if(p && p.catch) p.catch(()=>{ /* no gesture yet: stay armed for the next one */ });
+  }catch(e){ /* stay armed */ }
+}
+function fsOnChange(){
+  if(fsIsActive()){ FS_SYSTEM = false; fsDisarm(); return; }
+  if(!FS_WANTED) return; // we left on purpose (quit to menu)
+  const now = performance.now();
+  FS_EXIT_AT = now;
+  if(document.hidden || now - FS_HIDDEN_AT < 2000){ fsMarkSystem(); return; }
+  // Some browsers fire the fullscreen exit just BEFORE the page reports hidden. Give the
+  // visibility event 2s to show up; if it never does, the player pressed Esc: respect it.
+  setTimeout(()=>{ if(!FS_SYSTEM && !fsIsActive()) FS_WANTED = false; }, 2100);
+}
+document.addEventListener('fullscreenchange', fsOnChange);
+document.addEventListener('webkitfullscreenchange', fsOnChange);
+document.addEventListener('visibilitychange', ()=>{
+  const now = performance.now();
+  if(document.hidden){
+    FS_HIDDEN_AT = now;
+    if(FS_WANTED && now - FS_EXIT_AT < 2000) fsMarkSystem();
+  } else {
+    fsRetry(null); // may be refused without a gesture; the armed listeners cover that
+  }
+});
+window.addEventListener('pageshow', ()=> fsRetry(null));
+window.addEventListener('focus', ()=> fsRetry(null));
+
 // Shared day/night clock for online rooms. Every client derives dayTime from the
 // room's server-side creation time (meta/created, already required by the rules),
 // corrected by Firebase's measured clock skew, so all players see the same sun.
 // null = not online or the lookup failed -> the local free-running clock is used.
-let WORLD_CLOCK = null; // { created:ms (server time), offset:ms (server - local) }
+let WORLD_CLOCK = null; // { created:ms (server time), offset:ms (server - local), skip:seconds of night everybody slept through }
 async function syncWorldClock(){
   WORLD_CLOCK = null;
   try{
     if(!ONLINE_MODE || typeof fbDB === 'undefined' || !fbDB) return;
-    const [cSnap, oSnap] = await Promise.all([
+    const [cSnap, oSnap, kSnap] = await Promise.all([
       fbDB.ref(`worlds/${WORLD_ID}/meta/created`).get(),
-      fbDB.ref('.info/serverTimeOffset').get()
+      fbDB.ref('.info/serverTimeOffset').get(),
+      fbDB.ref(`worlds/${WORLD_ID}/clock/skip`).get().catch(()=>null) // missing/denied -> no skip yet
     ]);
-    const created = cSnap.val(), offset = oSnap.val();
+    const created = cSnap.val(), offset = oSnap.val(), skipV = kSnap ? kSnap.val() : null;
     if(typeof created === 'number' && Number.isFinite(created) && created > 0){
-      WORLD_CLOCK = { created, offset: (typeof offset === 'number' && Number.isFinite(offset)) ? offset : 0 };
+      WORLD_CLOCK = { created, offset: (typeof offset === 'number' && Number.isFinite(offset)) ? offset : 0,
+                      skip: (typeof skipV === 'number' && Number.isFinite(skipV) && skipV >= 0) ? skipV : 0 };
     }
   }catch(e){ console.warn('world clock sync failed, using local clock', e); }
 }
