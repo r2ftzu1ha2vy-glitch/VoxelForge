@@ -2111,14 +2111,15 @@ const ALL_DEFS = Object.assign({}, BLOCKS, ITEMS);
 for(const id in ITEMS){ ITEMS[id].id = +id; }
 const BLOCK_IDS_SOLID_HOTBAR = [1,2,3,4,5,6,7,8,9,11,12,18,19,21,22,23,150,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,59,60,61,20,62]; // placeable in default hotbar/inventory (barrier + test_block kept last: creative-only marker blocks, not normal building blocks)
 
-// Ore vein recipes (id, attempts per 16^3 cell, chance per attempt, blob chain length, blob radius, fill).
+// Ore vein recipes: attempts per 16^3 chunk, chance per attempt, blocks per vein, highest y.
 // Later entries overwrite earlier ones where veins overlap, so rarer ores win.
 const ORE_VEIN_TYPES = [
-  { id:13, tries:3, chance:0.50, steps:[3,5], r:[1.4,2.0], fill:0.92 }, // coal
-  { id:14, tries:2, chance:0.60, steps:[2,4], r:[1.2,1.7], fill:0.92 }, // iron
-  { id:15, tries:1, chance:0.45, steps:[2,3], r:[1.1,1.5], fill:0.95 }, // gold
-  { id:16, tries:1, chance:0.40, steps:[1,2], r:[1.0,1.4], fill:0.95 }, // diamond
+  { id:13, tries:3, chance:0.70, size:[5,10], maxY:90 }, // coal
+  { id:14, tries:3, chance:0.50, size:[3,7], maxY:45 }, // iron
+  { id:15, tries:2, chance:0.35, size:[3,6], maxY:18 }, // gold
+  { id:16, tries:1, chance:0.45, size:[2,5], maxY:4 },  // diamond
 ];
+
 
 // Everything the creative palette offers: every placeable block (not air, not
 // the transient flowing-liquid levels), then every hand item, then the
@@ -3219,10 +3220,10 @@ const SEA_LEVEL = 30;
 // Caves are carved from real 3D noise: "spaghetti" tunnels where two noise
 // fields are both near their midline, plus big "cheese" caverns deep down.
 // Noise fields are normalised to ~N(0,1), so these radii are in sigma units.
-const CAVE_TUNNEL_R = 0.32;   // tunnel radius in noise space (~3-5 blocks wide). Bigger = fatter/more tunnels.
-const CAVERN_T = 2.3;         // cavern field must exceed this (sigma). Lower = more/larger caverns.
+const CAVE_TUNNEL_R = 0.22;   // tunnel radius in noise space (~3-5 blocks wide). Bigger = fatter/more tunnels.
+const CAVERN_T = 2.6;         // cavern field must exceed this (sigma). Lower = more/larger caverns.
 const CAVE_MIN_DEPTH = 8;     // tunnels stay this far under the surface unless an entrance is nearby
-const CAVE_ENTRANCE_T = 0.67; // 2D mask threshold (0..1) for patches where tunnels may break the surface
+const CAVE_ENTRANCE_T = 0.71; // 2D mask threshold (0..1) for patches where tunnels may break the surface
 const CAVE_STEP = 4;          // noise is sampled every 4 blocks and trilinearly blended in between
 
 // ---- Liquid flow tuning (see World.stepLiquids) ----
@@ -3328,6 +3329,27 @@ function fbm3(x,y,z,seed,octaves){
   let amp=1, freq=1, sum=0, norm=0;
   for(let i=0;i<octaves;i++){ sum += vnoise3(x*freq,y*freq,z*freq,seed+i*131)*amp; norm += amp; amp*=0.5; freq*=2.1; }
   return sum/norm;
+}
+
+// 2D value noise on the uniform integer hash, summed to a signed value centred on 0 (roughly -0.8..0.8)
+function sfbm2(x, z, seed, octaves){
+  let sum=0, norm=0, amp=1, f=1;
+  for(let i=0;i<octaves;i++){
+    const px=x*f, pz=z*f, xi=Math.floor(px), zi=Math.floor(pz), xf=px-xi, zf=pz-zi, s=seed+i*131;
+    const u=xf*xf*(3-2*xf), v=zf*zf*(3-2*zf);
+    const a=ihash3(xi,0,zi,s), b=ihash3(xi+1,0,zi,s), c=ihash3(xi,0,zi+1,s), d=ihash3(xi+1,0,zi+1,s);
+    const top=a+(b-a)*u;
+    sum += (top + (c+(d-c)*u - top)*v)*amp; norm += amp; amp*=0.5; f*=2.03;
+  }
+  return (sum/norm - 0.5)*2;
+}
+const smoothRange = (a,b,x)=>{ const t = Math.max(0, Math.min(1, (x-a)/(b-a))); return t*t*(3-2*t); };
+// [continentalness, ground height relative to sea level]
+const CONTINENT_SPLINE = [[-1,-24],[-0.5,-19],[-0.33,-8],[-0.22,1],[-0.04,5],[0.3,11],[1,22]];
+function splineAt(pts, x){
+  let i=1; while(i<pts.length-1 && x>pts[i][0]) i++;
+  const [x0,y0]=pts[i-1], [x1,y1]=pts[i];
+  return y0 + (y1-y0)*smoothRange(x0,x1,x);
 }
 
 function chunkKey(cx,cy,cz){ return cx+','+cy+','+cz; }
@@ -3640,56 +3662,30 @@ class World{
   // height map function (world x,z) -> surface Y
   heightAt(wx,wz){
     if(WORLD_TYPE==='flat') return FLAT_SURFACE_Y;
-    const s = this.seed;
-    // NOTE: fbm2's value-noise averages multiple octaves of smoothed hash
-    // values, which regresses strongly toward the middle of its range —
-    // empirically these calls output roughly 0.05-0.45 (mean ~0.25-0.28),
-    // NOT a full, evenly-distributed 0..1 as the old code assumed. Treating
-    // 0.5 as the midpoint biased almost every column at/below SEA_LEVEL,
-    // which is why the whole world generated as sand/water. Recentering on
-    // the empirical mean fixes that and gives a normal land/water mix.
-    const base = fbm2(wx*0.01, wz*0.01, s, 5, 2, 0.5);
-    const hills = fbm2(wx*0.04, wz*0.04, s+999, 3, 2, 0.5);
-    // Large-scale continent/ocean mask: low values carve out big ocean
-    // basins, high values push land up into mountain ranges.
-    const continent = fbm2(wx*0.004, wz*0.004, s+4242, 4, 2, 0.5);
-    let h = SEA_LEVEL + 6 + Math.floor((base-0.25)*90 + (hills-0.28)*30);
-    if(continent < 0.16){
-      // ocean basin: pull the seabed well below sea level, deeper the
-      // further continent drops
-      h -= Math.floor((0.16-continent)*140);
-    } else if(continent > 0.34){
-      // mountain range: amplify height sharply above the baseline.
-      // NOTE: mountainNoise*40 used to be added at full strength the instant
-      // continent crossed 0.34 — an on/off switch, not a ramp — which
-      // produced a sudden cliff (up to ~40 blocks) right at the mountain
-      // biome's edge. That's what made neighboring biomes look disconnected
-      // instead of blending into each other. Fading it in with smoothstep
-      // over a small band above the threshold removes that seam.
-      const mountainNoise = fbm2(wx*0.02, wz*0.02, s+8080, 4, 2.1, 0.5);
-      const bandWidth = 0.06;
-      const t = Math.min(1, (continent-0.34)/bandWidth);
-      const fade = t*t*(3-2*t); // smoothstep 0->1
-      h += Math.floor(((continent-0.34)*260 + mountainNoise*40) * fade);
+    const cache = this._heights || (this._heights = new Map());
+    const key = wx+','+wz;
+    let y = cache.get(key);
+    if(y === undefined){
+      if(cache.size > 60000) cache.clear();
+      cache.set(key, y = this._shapeHeight(wx,wz));
     }
-    return Math.max(3, Math.min(120, h));
+    return y;
   }
-  // Used only to decide whether a column whose ground pokes slightly (<=3
-  // blocks) above SEA_LEVEL should still be flooded, so a winding river/lake
-  // bed doesn't get chopped into disconnected pools by tiny ridges. Checks a
-  // small ring of neighbors a few blocks out for a column that's a "real"
-  // low/ocean spot (well below sea level) — if one exists nearby, this
-  // column is almost certainly sitting inside the same channel and should
-  // flood too, rather than standing as a dry step between two ponds.
-  _nearOceanOrLowChannel(wx,wz){
-    const R = 4;
-    for(let dx=-R; dx<=R; dx+=2){
-      for(let dz=-R; dz<=R; dz+=2){
-        if(dx===0 && dz===0) continue;
-        if(this.heightAt(wx+dx,wz+dz) <= SEA_LEVEL-1) return true;
-      }
-    }
-    return false;
+  // Pure terrain shape: continents + mountain ranges + hills + rivers, with warped coordinates for organic outlines.
+  _shapeHeight(wx,wz){
+    const s = this.seed;
+    const x = wx + sfbm2(wx*0.008, wz*0.008, s+11, 2)*28, z = wz + sfbm2(wx*0.008, wz*0.008, s+12, 2)*28;
+    const cont = sfbm2(x*0.0024, z*0.0024, s+4242, 4);
+    const range = smoothRange(0.04, 0.36, sfbm2(x*0.0032, z*0.0032, s+8080, 3)) * smoothRange(-0.04, 0.2, cont);
+    const ridge = 1 - Math.min(1, Math.abs(sfbm2(x*0.008, z*0.008, s+999, 4))*2.2);
+    let h = SEA_LEVEL + splineAt(CONTINENT_SPLINE, cont)
+          + range*(10 + ridge*ridge*58)
+          + sfbm2(x*0.022, z*0.022, s+55, 3)*(7 + range*12);
+    // rivers follow the zero line of a slow noise and fade out in the mountains
+    const river = (1 - smoothRange(0.018, 0.09, Math.abs(sfbm2(x*0.0028, z*0.0028, s+7070, 3)))) * (1 - smoothRange(0.1, 0.6, range));
+    const bed = SEA_LEVEL - 3;
+    if(h > bed) h += (bed - h)*river;
+    return Math.max(4, Math.min(120, Math.round(h)));
   }
   moistureAt(wx,wz){
     // Low frequency (0.008) + only 3 octaves already gives fairly coherent
@@ -3717,14 +3713,10 @@ class World{
     const surfaceY = this.heightAt(wx,wz);
     if(surfaceY <= SEA_LEVEL) return 'ocean';
     if(surfaceY <= SEA_LEVEL+1) return 'beach';
-    // Volcanic hotspots are checked before mountain/snow bands so a hotspot
-    // sitting under what would otherwise be a mountain range becomes a
-    // volcanic peak instead — mirrors how classic voxel biome layering lets
-    // a "special" region override the generic elevation bands.
-    const volcanic = this.volcanicAt(wx,wz);
-    if(volcanic > 0.36 && surfaceY > SEA_LEVEL+4) return 'volcanic';
-    if(surfaceY > SEA_LEVEL+34) return 'snowy_peak';
-    if(surfaceY > SEA_LEVEL+22) return 'mountains';
+    if(surfaceY > SEA_LEVEL+4 && this.volcanicAt(wx,wz) > 0.36) return 'volcanic';
+    const jitter = Math.round(sfbm2(wx*0.05, wz*0.05, this.seed+333, 2)*5); // ragged snow and rock lines
+    if(surfaceY + jitter > SEA_LEVEL+40) return 'snowy_peak';
+    if(surfaceY + jitter > SEA_LEVEL+25) return 'mountains';
     const temp = this.temperatureAt(wx,wz);
     const moisture = this.moistureAt(wx,wz);
     // temp/moisture both center around ~0.25-0.28 per the fbm2 note above,
@@ -3915,32 +3907,22 @@ class World{
     const CS = CHUNK_SIZE;
     if(cy*CS > 150) return null;
     const map = new Uint8Array(CS*CS*CS);
-    const x0 = cx*CS, y0 = cy*CS, z0 = cz*CS, seed = this.seed;
+    const y0 = cy*CS;
+    const DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
     let any = false;
     for(const t of ORE_VEIN_TYPES){
-      for(let dx=-1; dx<=1; dx++) for(let dy=-1; dy<=1; dy++) for(let dz=-1; dz<=1; dz++){
-        const kx = cx+dx, ky = cy+dy, kz = cz+dz;
-        for(let a=0; a<t.tries; a++){
-          const R = (i)=> hash3(kx*8+a, ky*32+t.id, kz*64+i, seed+9100) * 2; // 0..1
-          if(R(0) > t.chance) continue;
-          let px = kx*CS + R(1)*CS, py = ky*CS + R(2)*CS, pz = kz*CS + R(3)*CS;
-          let th = R(4)*Math.PI*2, ph = (R(5)-0.5)*1.4;
-          const steps = t.steps[0] + Math.floor(R(6)*(t.steps[1]-t.steps[0]+1));
-          for(let st=0; st<steps; st++){
-            const r = t.r[0] + R(10+st*3)*(t.r[1]-t.r[0]);
-            const minX = Math.max(x0, Math.floor(px-r)), maxX = Math.min(x0+CS-1, Math.ceil(px+r));
-            const minY = Math.max(y0, Math.floor(py-r)), maxY = Math.min(y0+CS-1, Math.ceil(py+r));
-            const minZ = Math.max(z0, Math.floor(pz-r)), maxZ = Math.min(z0+CS-1, Math.ceil(pz+r));
-            for(let bx=minX; bx<=maxX; bx++) for(let by=minY; by<=maxY; by++) for(let bz=minZ; bz<=maxZ; bz++){
-              const ddx = bx+0.5-px, ddy = by+0.5-py, ddz = bz+0.5-pz;
-              if(ddx*ddx + ddy*ddy + ddz*ddz > r*r) continue;
-              if(hash3(bx,by,bz,seed+55)*2 > t.fill) continue;
-              map[((by-y0)*CS + (bz-z0))*CS + (bx-x0)] = t.id; any = true;
-            }
-            th += (R(11+st*3)-0.5)*1.5; ph += (R(12+st*3)-0.5)*0.8;
-            const stepLen = r*1.1;
-            px += Math.cos(th)*Math.cos(ph)*stepLen; pz += Math.sin(th)*Math.cos(ph)*stepLen; py += Math.sin(ph)*stepLen;
-          }
+      if(y0 > t.maxY) continue;
+      for(let a=0; a<t.tries; a++){
+        let n = 0;
+        const R = ()=> ihash3(cx, cy*64 + t.id, cz, this.seed + 9100 + a*1009 + (n++)*7919);
+        if(R() > t.chance) continue;
+        const p = [Math.floor(R()*CS), Math.floor(R()*CS), Math.floor(R()*CS)];
+        const size = t.size[0] + Math.floor(R()*(t.size[1]-t.size[0]+1));
+        for(let placed=0, step=0; placed<size && step<size*4; step++){
+          const i = (p[1]*CS + p[2])*CS + p[0];
+          if(map[i] !== t.id && y0+p[1] <= t.maxY){ map[i] = t.id; placed++; any = true; }
+          const d = DIRS[Math.floor(R()*6)];
+          for(let k=0;k<3;k++) p[k] = Math.max(0, Math.min(CS-1, p[k]+d[k]));
         }
       }
     }
@@ -4008,7 +3990,8 @@ class World{
     if(wy <= MIN_Y+2) return false;
     const minD = entrance ? -3 : CAVE_MIN_DEPTH;
     if(depth > minD){
-      const r = CAVE_TUNNEL_R * Math.min(1, (depth-minD)/6); // taper in so tunnel mouths are not sheer cuts
+      const width = Math.max(0.6, Math.min(1.6, 1 + 0.35*c)); // narrow crawls and wide galleries
+      const r = CAVE_TUNNEL_R * width * Math.min(1, (depth-minD)/6); // taper in so tunnel mouths are not sheer cuts
       if(a*a + b*b < r*r) return true;
     }
     if(depth >= 14 && c > CAVERN_T) return true;
@@ -4072,9 +4055,7 @@ class World{
             else if(wy < FLAT_SURFACE_Y-4){
               id = 3;
               const ov = veinMap ? veinMap[(ly*CHUNK_SIZE+lz)*CHUNK_SIZE+lx] : 0;
-              if(ov===16){ if(wy < FLAT_SURFACE_Y-20) id = 16; }
-              else if(ov===15){ if(wy < FLAT_SURFACE_Y-12) id = 15; }
-              else if(ov) id = ov;
+              if(ov) id = ov;
             }
             else if(wy < FLAT_SURFACE_Y-1) id = 2;
             else if(wy === FLAT_SURFACE_Y-1) id = 1;
@@ -4095,28 +4076,31 @@ class World{
           } else if(wy < surfaceY-4){
             id = 3; // stone
             // ore veins (see _oreVeinMap): clustered chains of ore instead of single scattered blocks
-            if(id===3 && veinMap){
+            if(veinMap){
               const ov = veinMap[(ly*CHUNK_SIZE+lz)*CHUNK_SIZE+lx];
-              if(ov===16){ if(wy < surfaceY-20) id = 16; }       // diamond, deep only
-              else if(ov===15){ if(wy < surfaceY-12) id = 15; }  // gold
-              else if(ov) id = ov;                               // iron / coal
+              if(ov) id = ov;
             }
           } else if(wy < surfaceY-1){
             id = (biome==='desert' || biome==='beach') ? 5
                : (biome==='volcanic') ? 61 // volcanic_rock beneath the ash/basalt surface
                : 2; // sand or dirt beneath the surface layer
+            if(biome==='desert' && wy < surfaceY-2) id = 27; // sandstone under the dunes
           } else if(wy < surfaceY){
-            if(biome==='ocean' || biome==='beach') id = 5;       // sand — ocean floor / beach
+            if(biome==='beach') id = 5;
+            else if(biome==='ocean'){                              // sea and river beds: sand, gravel, clay
+              const bedNoise = sfbm2(wx*0.06, wz*0.06, this.seed+4141, 2);
+              id = bedNoise > 0.2 ? 26 : bedNoise < -0.25 ? 24 : 5;
+            }
             else if(biome==='desert') id = 5;                    // sand — desert surface
             else if(biome==='snowy_peak') id = 12;                // snow cap
-            else if(biome==='mountains') id = 3;                  // bare stone slopes
+            else if(biome==='mountains') id = sfbm2(wx*0.08, wz*0.08, this.seed+2121, 2) > 0.25 ? 26 : 3; // stone with gravel scree
             else if(biome==='volcanic'){
               // Mottled basalt/ash surface rather than a flat single block,
               // so volcanic ground reads visually distinct from mountains.
               id = (hash2(wx,wz,this.seed+6060) > 0.25) ? 59 : 60; // basalt or volcanic_ash
             }
             else id = 1;                                          // grass — plains/forest
-          } else if(biome==='volcanic' && wy >= surfaceY && wy <= surfaceY+2 && surfaceY > SEA_LEVEL+30){
+          } else if(biome==='volcanic' && wy >= surfaceY && wy <= surfaceY+2 && surfaceY > SEA_LEVEL+42){
             // Small crater lava pool right at the summit of tall volcanic
             // peaks — deterministic per-column so it's stable across reloads,
             // shallow (2 blocks) so it doesn't turn into a giant lava ocean.
@@ -4124,14 +4108,6 @@ class World{
             id = (craterRoll > 0.30) ? 52 : 0; // lava source, or open crater air
           } else if(wy <= SEA_LEVEL && wy>=surfaceY){
             id = 10; // water fill
-          } else if(wy <= SEA_LEVEL && biome!=='ocean' && biome!=='beach' && wy >= surfaceY-3 && this._nearOceanOrLowChannel(wx,wz)){
-            // Bridges narrow ridges that poke a block or two above sea level
-            // between two lower "channel" columns (e.g. a winding river/lake
-            // bed whose bottom occasionally rises slightly above SEA_LEVEL).
-            // Without this, those ridge columns generated as solid ground
-            // instead of water, splitting one connected body of water into
-            // several disconnected pools separated by dry steps.
-            id = 10; // water fill — connects the channel across the ridge
           } else {
             id = 0;
           }
@@ -4141,7 +4117,7 @@ class World{
             if(depth >= (caveEntrance ? 1 : CAVE_MIN_DEPTH)){
               if(!caveL) caveL = this._caveLattice(cx,cy,cz);
               this._caveBlend(caveL, lx,ly,lz, cv);
-              if(this._caveCarved(cv[0],cv[1],cv[2],depth,caveEntrance,wy)) id = 0;
+              if(this._caveCarved(cv[0],cv[1],cv[2],depth,caveEntrance,wy)) id = wy <= MIN_Y+4 ? 52 : 0; // lava pools on the deepest floors
             }
           }
           chunk.set(lx,ly,lz,id);
@@ -4185,6 +4161,9 @@ class World{
           // bordering desert/beach/mountain column right at a biome edge.
           if(roll > threshold && this._isFlatGrassPatch(wx, surfaceY, wz)){
             this._placeTree(wx, surfaceY, wz, distortion);
+          } else {
+            const extra = ihash3(wx, 1, wz, this.seed+606);
+            if(extra < 0.0012) this.setBlock(wx, surfaceY, wz, biome==='forest' ? 28 : 39, true); // mossy boulder / pumpkin
           }
         } else if(biome==='desert'){
           const roll = hash2(wx,wz,this.seed+31337);
