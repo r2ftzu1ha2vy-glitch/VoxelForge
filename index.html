@@ -6213,6 +6213,24 @@ const RECIPES = [
   { pattern:[[8,8,8],[8,0,8],[8,8,8]], out:{id:43,count:1} },
 ];
 
+// Oak planks (id 8) were hard-coded into the recipes below, so spruce / birch / jungle /
+// acacia / dark oak planks could not make them. These items have no per-wood variant, so
+// every plank type crafts the same item: wood tools, bed, door, chest. Each copy uses ONE
+// plank type in all its slots. Items that do have per-wood versions (stairs, trapdoors,
+// dark oak slab) keep their own recipes above and are deliberately not copied here.
+const PLANK_TYPES_ANY = [186, 187, 188, 189, 268];          // spruce, birch, acacia, dark oak, jungle
+const PLANK_GENERIC_OUTPUTS = new Set([101, 104, 107, 110, 150, 21, 43]); // pickaxe, axe, shovel, sword, bed, door, chest
+(function(){
+  const extra = [];
+  for(const r of RECIPES){
+    if(r.shapeless || !PLANK_GENERIC_OUTPUTS.has(r.out.id) || !r.pattern.some(row=>row.includes(8))) continue;
+    for(const pid of PLANK_TYPES_ANY){
+      extra.push({ pattern: r.pattern.map(row=>row.map(id=> id===8 ? pid : id)), out: r.out });
+    }
+  }
+  RECIPES.push(...extra);
+})();
+
 /* -------------------------------------------------------------------------
    FURNACE / SMELTING RECIPES
    Each entry: an input item/block id (the thing being smelted) -> output
@@ -8466,13 +8484,19 @@ class Game{
     const q = (document.getElementById('recipeSearchInput').value||'').trim().toLowerCase();
     const kind = this._bookKind||3;
     const entries = [];
-    const seen = new Set();
+    const byOut = new Map();
     (kind===2 ? RECIPES_2x2 : RECIPES).forEach(r=>{
-      if(seen.has(r.out.id)) return;   // mirrored variants of the same tool collapse into one entry
-      seen.add(r.out.id);
       const need = this._recipeNeeds(r);
       const can = Object.keys(need).every(id=> this._recipeHave(+id) >= need[id]);
-      entries.push({type:'craft', r, need, can, outId:r.out.id});
+      const prev = byOut.get(r.out.id);
+      if(prev){
+        // mirrored / per-wood variants of one item collapse into a single entry; show the one you can afford
+        if(!prev.can && can){ prev.r = r; prev.need = need; prev.can = true; }
+        return;
+      }
+      const en = {type:'craft', r, need, can, outId:r.out.id};
+      byOut.set(r.out.id, en);
+      entries.push(en);
     });
     if(kind===3){
       Object.keys(SMELT_RECIPES).forEach(k=>{
