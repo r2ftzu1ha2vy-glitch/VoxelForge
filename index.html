@@ -4663,11 +4663,11 @@ function mirrorLimb(ctx, srcCanvas, def, srcUV, dstUV){
   mirrorFaceTo(ctx, srcCanvas, s.right, d.left);
   mirrorFaceTo(ctx, srcCanvas, s.left, d.right);
 }
-// Slim ("Alex" style) skins use 3px-wide arms. Detected by the always-empty last column of both base arm fronts.
+// Slim ("Alex" style) skins use 3px-wide arms. Detected by the two columns they never use at the end of both base arm strips.
 function skinIsSlim(c){
   const x = c.getContext('2d', { willReadFrequently:true });
-  const empty = (px, py)=>{ const d = x.getImageData(px, py, 1, 12).data; for(let i=3;i<d.length;i+=4) if(d[i] > 8) return false; return true; };
-  return empty(47, 20) && empty(39, 52);
+  const empty = (px, py)=>{ const d = x.getImageData(px, py, 2, 12).data; for(let i=3;i<d.length;i+=4) if(d[i] > 8) return false; return true; };
+  return empty(54, 20) && empty(46, 52);
 }
 // Stretch the four slim arm strips (3px wide faces) into the classic 4px layout this model uses.
 function slimToWide(c){
