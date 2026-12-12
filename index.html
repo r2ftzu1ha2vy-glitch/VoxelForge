@@ -3216,6 +3216,11 @@ const CY_MAX = Math.floor(MAX_Y / CHUNK_SIZE);   // 16: highest chunk layer
 const CY_BASE_HI = 7;         // terrain tops out below y=128, so chunks above this are only streamed when the player is up high
 const CHUNKS_Y = CY_BASE_HI - CY_MIN + 1; // chunk layers always streamed
 const SEA_LEVEL = 30;
+// Grassland biomes and the one tree each of them grows.
+const BIOME_TREES = { plains:'oak', forest:'oak', birch_forest:'birch', spruce_forest:'spruce', jungle:'jungle', dark_forest:'dark_oak', savanna:'acacia' };
+// Tree roll must exceed this (roll spans about 0..0.5), so lower = denser.
+const TREE_THRESHOLD = { plains:0.478, savanna:0.472, forest:0.41, birch_forest:0.41, spruce_forest:0.405, jungle:0.385, dark_forest:0.39 };
+const SNOW_TEMP = 0.19;          // columns colder than this (temperatureAt) are snow biome, with frozen water
 // ---- Cave generation tuning (see World._caveNode / _caveCarved) ----
 // Caves are carved from real 3D noise: "spaghetti" tunnels where two noise
 // fields are both near their midline, plus big "cheese" caverns deep down.
@@ -3676,11 +3681,20 @@ class World{
     const s = this.seed;
     const x = wx + sfbm2(wx*0.008, wz*0.008, s+11, 2)*28, z = wz + sfbm2(wx*0.008, wz*0.008, s+12, 2)*28;
     const cont = sfbm2(x*0.0024, z*0.0024, s+4242, 4);
-    const range = smoothRange(0.04, 0.36, sfbm2(x*0.0032, z*0.0032, s+8080, 3)) * smoothRange(-0.04, 0.2, cont);
-    const ridge = 1 - Math.min(1, Math.abs(sfbm2(x*0.008, z*0.008, s+999, 4))*2.2);
+    const range = smoothRange(-0.06, 0.28, sfbm2(x*0.0032, z*0.0032, s+8080, 3)) * smoothRange(-0.04, 0.2, cont);
+    // ridged multifractal: sharp crests, with finer spurs only where a bigger ridge already is
+    let peaks = 0;
+    if(range > 0){
+      for(let i=0, f=0.0058, amp=0.62, w=1; i<3; i++, f*=2.2, amp*=0.5){
+        let r = 1 - Math.min(1, Math.abs(sfbm2(x*f, z*f, s+999+i*17, 2))*2.2);
+        r *= r; peaks += r*amp*w; w = Math.min(1, r*1.6);
+      }
+    }
     let h = SEA_LEVEL + splineAt(CONTINENT_SPLINE, cont)
-          + range*(10 + ridge*ridge*58)
-          + sfbm2(x*0.022, z*0.022, s+55, 3)*(7 + range*12);
+          + range*(8 + peaks*82)
+          + sfbm2(x*0.022, z*0.022, s+55, 3)*(7 + range*5);
+    const knee = SEA_LEVEL + 66;                     // soft ceiling, so summits stay pointed instead of clipping flat
+    if(h > knee) h = knee + 24*(1 - Math.exp((knee - h)/24));
     // rivers follow the zero line of a slow noise and fade out in the mountains
     const river = (1 - smoothRange(0.018, 0.09, Math.abs(sfbm2(x*0.0028, z*0.0028, s+7070, 3)))) * (1 - smoothRange(0.1, 0.6, range));
     const bed = SEA_LEVEL - 3;
@@ -3707,7 +3721,7 @@ class World{
   }
   // Classifies a world column into one biome, used to pick surface blocks,
   // tree/cactus placement, and (via heightAt's continent mask) terrain shape.
-  // Returns one of: 'ocean','beach','desert','volcanic','mountains','snowy_peak','forest','plains'.
+  // Returns one of: 'ocean','beach','desert','volcanic','mountains','snowy_peak','snow','forest','birch_forest','spruce_forest','jungle','dark_forest','savanna','plains'.
   biomeAt(wx,wz){
     if(WORLD_TYPE==='flat') return 'plains';
     const surfaceY = this.heightAt(wx,wz);
@@ -3717,6 +3731,7 @@ class World{
     const jitter = Math.round(sfbm2(wx*0.05, wz*0.05, this.seed+333, 2)*5); // ragged snow and rock lines
     if(surfaceY + jitter > SEA_LEVEL+40) return 'snowy_peak';
     if(surfaceY + jitter > SEA_LEVEL+25) return 'mountains';
+    if(this.temperatureAt(wx,wz) < SNOW_TEMP) return 'snow';
     const temp = this.temperatureAt(wx,wz);
     const moisture = this.moistureAt(wx,wz);
     // temp/moisture both center around ~0.25-0.28 per the fbm2 note above,
@@ -3730,7 +3745,13 @@ class World{
     // over large distances, those pockets are now big and contiguous
     // instead of speckled.
     if(temp > 0.34 && moisture < 0.20) return 'desert';
-    if(moisture > 0.27) return 'forest';
+    if(temp < 0.228) return 'spruce_forest';         // cool belt next to the snow
+    if(temp > 0.30 && moisture > 0.285) return 'jungle';
+    if(temp > 0.295 && moisture < 0.25) return 'savanna';
+    if(moisture > 0.25){                             // temperate woods, split by their own slow noise
+      const wood = sfbm2(wx*0.0045, wz*0.0045, this.seed+5252, 2);
+      return wood < -0.17 ? 'birch_forest' : wood > 0.17 ? 'dark_forest' : 'forest';
+    }
     return 'plains';
   }
 
@@ -3739,7 +3760,26 @@ class World{
   // only — not ocean/beach/desert/volcanic/mountains/snowy peak.
   isGrassSurface(wx,wz){
     const biome = this.biomeAt(wx,wz);
-    return biome==='plains' || biome==='forest';
+    if(BIOME_TREES[biome]) return true;
+    return biome==='mountains' && this._surfaceBlock(wx,wz,biome,this.heightAt(wx,wz)) === 1;
+  }
+  // Largest height step to the four neighbouring columns.
+  _slopeAt(wx,wz,y){
+    return Math.max(Math.abs(this.heightAt(wx+1,wz)-y), Math.abs(this.heightAt(wx-1,wz)-y),
+                    Math.abs(this.heightAt(wx,wz+1)-y), Math.abs(this.heightAt(wx,wz-1)-y));
+  }
+  // Top block of a land column (sea and river beds are chosen in generateChunk).
+  _surfaceBlock(wx,wz,biome,surfaceY){
+    if(BIOME_TREES[biome]) return 1;
+    if(biome==='snow') return 12;
+    if(biome==='desert' || biome==='ocean') return 5;
+    if(biome==='beach') return this.temperatureAt(wx,wz) < SNOW_TEMP ? 12 : 5;
+    if(biome==='volcanic') return hash2(wx,wz,this.seed+6060) > 0.25 ? 59 : 60;
+    const slope = this._slopeAt(wx,wz,surfaceY);
+    if(biome==='snowy_peak') return slope >= 4 ? 3 : 12;            // bare cliffs poke through the snow
+    if(slope >= 3) return 3;                                        // mountain cliffs
+    if(slope <= 1 && surfaceY < SEA_LEVEL+35) return 1;             // alpine meadows
+    return sfbm2(wx*0.08, wz*0.08, this.seed+2121, 2) > 0.25 ? 26 : 3; // scree and rock
   }
 
   // Would a tree be rooted at this exact column, per the same deterministic
@@ -3747,23 +3787,11 @@ class World{
   // Mirrors: biome gate, chunk-interior gate (lx/lz 2..13 only), the
   // roll/threshold formula, and the flat-grass-patch requirement.
   _treeThreshold(biome, moisture){
-    return biome==='forest' ? (0.405 + (1-moisture)*0.015) : (0.45 + (1-moisture)*0.015);
+    return TREE_THRESHOLD[biome] + (1-moisture)*0.015;
   }
-  // Which kind of tree grows at this column: warm+wet = jungle, cold = spruce, warm+dry = acacia (savanna),
-  // plus small "groves" of every type scattered through temperate land so each world has variety.
+  // Every biome grows exactly one kind of tree (see BIOME_TREES).
   _treeKindAt(wx, wz){
-    const temp = this.temperatureAt(wx,wz), moist = this.moistureAt(wx,wz);
-    const r = Math.min(0.999, hash2(wx,wz,this.seed+5150)*2);
-    const cell = Math.min(0.999, hash2(Math.floor(wx/28), Math.floor(wz/28), this.seed+6161)*2);
-    if(temp > 0.31 && moist > 0.30) return r < 0.8 ? 'jungle' : 'oak';
-    if(temp < 0.235) return r < 0.85 ? 'spruce' : 'birch';
-    if(temp > 0.30 && moist <= 0.30) return r < 0.7 ? 'acacia' : 'oak';
-    if(cell < 0.07) return r < 0.85 ? 'birch' : 'oak';
-    if(cell < 0.14) return r < 0.85 ? 'dark_oak' : 'oak';
-    if(cell < 0.21) return r < 0.85 ? 'spruce' : 'oak';
-    if(cell < 0.28) return r < 0.75 ? 'jungle' : 'oak';
-    if(cell < 0.35) return r < 0.75 ? 'acacia' : 'oak';
-    return r < 0.10 ? 'birch' : 'oak';
+    return BIOME_TREES[this.biomeAt(wx,wz)] || 'oak';
   }
   _treeRootedAt(wx, wz){
     if(WORLD_TYPE==='flat' || this.isFarlands(wx,wz)) return false;
@@ -3771,7 +3799,7 @@ class World{
     const lz = ((wz%CHUNK_SIZE)+CHUNK_SIZE)%CHUNK_SIZE;
     if(lx<2 || lx>=CHUNK_SIZE-2 || lz<2 || lz>=CHUNK_SIZE-2) return false;
     const biome = this.biomeAt(wx,wz);
-    if(biome!=='forest' && biome!=='plains') return false;
+    if(!BIOME_TREES[biome]) return false;
     const surfaceY = this.heightAt(wx,wz);
     const moisture = this.moistureAt(wx,wz);
     const roll = hash2(wx,wz,this.seed+9001);
@@ -4066,6 +4094,8 @@ class World{
         const surfaceY = this.heightAt(wx,wz);
         const biome = this.biomeAt(wx,wz);
         const caveEntrance = this._caveEntranceAt(wx,wz,surfaceY);
+        const top = this._surfaceBlock(wx,wz,biome,surfaceY);
+        const frozen = surfaceY <= SEA_LEVEL && this.temperatureAt(wx,wz) < SNOW_TEMP;
         for(let ly=0; ly<CHUNK_SIZE; ly++){
           const wy = cy*CHUNK_SIZE+ly;
           let id = 0;
@@ -4084,22 +4114,14 @@ class World{
             id = (biome==='desert' || biome==='beach') ? 5
                : (biome==='volcanic') ? 61 // volcanic_rock beneath the ash/basalt surface
                : 2; // sand or dirt beneath the surface layer
+            if(top===3 || top===26) id = 3;                          // rock all the way down under cliffs and scree
             if(biome==='desert' && wy < surfaceY-2) id = 27; // sandstone under the dunes
           } else if(wy < surfaceY){
-            if(biome==='beach') id = 5;
-            else if(biome==='ocean'){                              // sea and river beds: sand, gravel, clay
+            if(biome==='ocean'){                                   // sea and river beds: sand, gravel, clay
               const bedNoise = sfbm2(wx*0.06, wz*0.06, this.seed+4141, 2);
               id = bedNoise > 0.2 ? 26 : bedNoise < -0.25 ? 24 : 5;
             }
-            else if(biome==='desert') id = 5;                    // sand — desert surface
-            else if(biome==='snowy_peak') id = 12;                // snow cap
-            else if(biome==='mountains') id = sfbm2(wx*0.08, wz*0.08, this.seed+2121, 2) > 0.25 ? 26 : 3; // stone with gravel scree
-            else if(biome==='volcanic'){
-              // Mottled basalt/ash surface rather than a flat single block,
-              // so volcanic ground reads visually distinct from mountains.
-              id = (hash2(wx,wz,this.seed+6060) > 0.25) ? 59 : 60; // basalt or volcanic_ash
-            }
-            else id = 1;                                          // grass — plains/forest
+            else id = top;
           } else if(biome==='volcanic' && wy >= surfaceY && wy <= surfaceY+2 && surfaceY > SEA_LEVEL+42){
             // Small crater lava pool right at the summit of tall volcanic
             // peaks — deterministic per-column so it's stable across reloads,
@@ -4107,7 +4129,7 @@ class World{
             const craterRoll = hash2(wx,wz,this.seed+7171);
             id = (craterRoll > 0.30) ? 52 : 0; // lava source, or open crater air
           } else if(wy <= SEA_LEVEL && wy>=surfaceY){
-            id = 10; // water fill
+            id = (frozen && wy === SEA_LEVEL) ? 29 : 10; // water fill, iced over in the cold
           } else {
             id = 0;
           }
@@ -4147,7 +4169,7 @@ class World{
         // Thresholds below are set against that real ~0-0.5 range, not a
         // full 0..1 spread (an earlier >0.93 threshold could never be
         // crossed, so zero trees ever spawned).
-        if(biome==='forest' || biome==='plains'){
+        if(BIOME_TREES[biome]){
           const moisture = this.moistureAt(wx,wz);
           const roll = hash2(wx,wz,this.seed+9001);
           let threshold = this._treeThreshold(biome, moisture); // lower = more trees
@@ -4163,7 +4185,16 @@ class World{
             this._placeTree(wx, surfaceY, wz, distortion);
           } else {
             const extra = ihash3(wx, 1, wz, this.seed+606);
-            if(extra < 0.0012) this.setBlock(wx, surfaceY, wz, biome==='forest' ? 28 : 39, true); // mossy boulder / pumpkin
+            if(extra < 0.0012) this.setBlock(wx, surfaceY, wz, biome==='plains' || biome==='savanna' ? 39 : biome==='jungle' ? 38 : 28, true); // pumpkin / melon / mossy boulder
+          }
+        } else if(biome==='snow' || biome==='mountains'){ // sparse spruce on snowfields and alpine meadows
+          const pick = ihash3(wx, 2, wz, this.seed+808);
+          if(pick < (biome==='snow' ? 0.007 : 0.014)){
+            const top = this._surfaceBlock(wx,wz,biome,surfaceY);
+            if((top===1 || top===12) && this._slopeAt(wx,wz,surfaceY) <= 1) this._placeTypedTree('spruce', wx, surfaceY, wz);
+          } else if(biome==='snow' && pick > 0.9992 && this._slopeAt(wx,wz,surfaceY) <= 1){
+            const tall = 3 + Math.floor(ihash3(wx, 3, wz, this.seed+809)*6); // ice spike
+            for(let i=0;i<tall;i++) this.setBlock(wx, surfaceY+i, wz, 29, true);
           }
         } else if(biome==='desert'){
           const roll = hash2(wx,wz,this.seed+31337);
@@ -6203,7 +6234,7 @@ const CHAT_COMMANDS = [
 
 // Friendly names/aliases a player might type -> the actual biomeAt() id.
 // This world's biomeAt() only ever returns one of:
-//   'ocean','beach','desert','volcanic','mountains','snowy_peak','forest','plains'
+//   'ocean','beach','desert','volcanic','mountains','snowy_peak','snow','forest','birch_forest','spruce_forest','jungle','dark_forest','savanna','plains'
 // so "jungle"/"mesa" etc alias onto the closest real match rather than
 // pretending those biomes exist.
 const LOCATE_BIOME_ALIASES = {
@@ -6213,13 +6244,18 @@ const LOCATE_BIOME_ALIASES = {
   mesa:'desert', // no dedicated mesa biome — desert is the closest match
   volcanic:'volcanic', volcano:'volcanic', lava:'volcanic',
   mountain:'mountains', mountains:'mountains', hills:'mountains',
-  snowy_peak:'snowy_peak', snow:'snowy_peak', snowypeak:'snowy_peak', 'snowy peak':'snowy_peak', peak:'snowy_peak', ice:'snowy_peak',
-  forest:'forest', jungle:'forest', woods:'forest', // no dedicated jungle biome — forest is the closest match
+  snowy_peak:'snowy_peak', snow:'snow', snowy:'snow', tundra:'snow', snowypeak:'snowy_peak', 'snowy peak':'snowy_peak', peak:'snowy_peak', ice:'snow',
+  forest:'forest', woods:'forest', oak:'forest', jungle:'jungle',
+  birch:'birch_forest', birch_forest:'birch_forest', 'birch forest':'birch_forest',
+  spruce:'spruce_forest', taiga:'spruce_forest', spruce_forest:'spruce_forest', 'spruce forest':'spruce_forest',
+  dark_oak:'dark_forest', 'dark oak':'dark_forest', dark_forest:'dark_forest', 'dark forest':'dark_forest',
+  savanna:'savanna', acacia:'savanna',
   plains:'plains', grassland:'plains', grasslands:'plains', field:'plains', fields:'plains',
 };
 const LOCATE_BIOME_LABELS = {
   ocean:'ocean', beach:'beach', desert:'desert', volcanic:'volcanic biome',
-  mountains:'mountains', snowy_peak:'snowy peak', forest:'forest', plains:'plains',
+  mountains:'mountains', snowy_peak:'snowy peak', snow:'snow biome', forest:'oak forest', plains:'plains',
+  birch_forest:'birch forest', spruce_forest:'spruce forest', jungle:'jungle', dark_forest:'dark oak forest', savanna:'savanna',
 };
 
 class Game{
@@ -9587,7 +9623,7 @@ class Game{
         const ang = Math.random()*Math.PI*2, rad = 14 + Math.random()*24;
         const ax = px + Math.floor(Math.cos(ang)*rad), az = pz + Math.floor(Math.sin(ang)*rad);
         const biome = this.world.biomeAt(ax,az);
-        if(biome==='plains' || biome==='forest'){
+        if(BIOME_TREES[biome]){
           const ay = this.world.heightAt(ax,az)+1;
           if(this.isSolidAt(ax,ay-1,az) && !this.isSolidAt(ax,ay,az)){
             const wantCow = cows < 24 && (nearCows < 8 || Math.random() < 0.6);
@@ -13964,7 +14000,8 @@ function parseSeedInput(){
    of the seed field on the main menu and for saved-world thumbnails. */
 const BIOME_THUMB_COLORS = {
   ocean:'#2a5d8f', beach:'#d8c98a', desert:'#dcc879', volcanic:'#5a3a30',
-  mountains:'#8a8f9a', snowy_peak:'#eef2f7', forest:'#356b3a', plains:'#6fa851',
+  mountains:'#8a8f9a', snowy_peak:'#eef2f7', snow:'#d5e6f0', forest:'#356b3a', plains:'#6fa851',
+  birch_forest:'#6f9a5a', spruce_forest:'#2f5348', jungle:'#1f7a2e', dark_forest:'#213f22', savanna:'#a8a14e',
 };
 function renderWorldThumbnail(canvas, seed){
   if(!canvas) return;
