@@ -347,6 +347,37 @@
   .furnaceBurnOuter{width:120px; height:8px; background:#0e111acc; border:1px solid #000; border-radius:4px; overflow:hidden;}
   .furnaceBurnInner{width:0%; height:100%; background:linear-gradient(90deg,#d1495b,#e0742a); transition:width .1s linear;}
 
+  /* ---------- Carver ---------- */
+  #carverPanel{
+    position:fixed; inset:0; z-index:42; display:none; align-items:center; justify-content:center;
+    background:#00000070;
+  }
+  #carverBox{width:min(400px,94vw);}
+  #carverBox h2 span{color:#9aa4c0; font-size:13px; text-transform:capitalize; margin-left:6px;}
+  #carverTabs{display:flex; gap:8px; justify-content:center; margin-bottom:10px;}
+  .cvTab{
+    display:flex; flex-direction:column; align-items:center; gap:3px; padding:4px;
+    background:#0e111acc; border:2px solid #000; border-radius:4px; cursor:pointer;
+    color:#9aa4c0; font-size:10px; letter-spacing:.5px; text-transform:uppercase;
+  }
+  .cvTab canvas{width:56px; height:56px; image-rendering:pixelated; border:1px solid #000;}
+  .cvTab:hover{border-color:#6b7590;}
+  .cvTab.active{border-color:var(--vf-orange); color:#fff;}
+  #carverStage{display:flex; justify-content:center;}
+  #carverCanvas{
+    width:min(320px,80vw); aspect-ratio:1; image-rendering:pixelated; background:#000;
+    border:3px solid #000; border-radius:3px; touch-action:none; cursor:crosshair;
+  }
+  #carverTools{display:flex; flex-wrap:wrap; gap:6px; justify-content:center; align-items:center; margin-top:10px;}
+  .cvBtn{
+    padding:6px 10px; background:linear-gradient(#4a5169,#333a4d); color:#fff; font-size:12px;
+    border:2px solid #000; border-bottom-width:3px; border-radius:4px; cursor:pointer;
+  }
+  .cvBtn:hover{filter:brightness(1.15);}
+  .cvBtn.active{background:linear-gradient(#f0954a,var(--vf-orange)); border-bottom-color:#8f4517;}
+  .cvBtn:disabled{opacity:.4; cursor:default; filter:none;}
+  .cvSep{width:1px; height:20px; background:var(--vf-line);}
+
   /* ---------- Recipe book ---------- */
   #recipeBookPanel{
     position:fixed; inset:0; z-index:45; display:none; align-items:center; justify-content:center;
@@ -1031,6 +1062,29 @@
     </div>
     <div class="craftHint" id="furnaceHint">Add ore/raw food on the left and fuel below. It'll smelt automatically while you're nearby.</div>
     <div class="playerInvGrid" id="furnaceInvGrid"></div>
+  </div>
+</div>
+
+<div id="carverPanel">
+  <div class="panel-box" id="carverBox">
+    <span class="closeX" id="closeCarver" role="button" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
+    <h2>Carver <span id="carverTarget"></span></h2>
+    <div id="carverTabs"></div>
+    <div id="carverStage"><canvas id="carverCanvas" width="320" height="320"></canvas></div>
+    <div id="carverTools">
+      <button type="button" class="cvBtn active" data-tool="carve">Carve</button>
+      <button type="button" class="cvBtn" data-tool="restore">Restore</button>
+      <span class="cvSep"></span>
+      <button type="button" class="cvBtn active" data-brush="1">1px</button>
+      <button type="button" class="cvBtn" data-brush="2">2px</button>
+      <button type="button" class="cvBtn" data-brush="3">3px</button>
+      <span class="cvSep"></span>
+      <button type="button" class="cvBtn" id="cvMirror">Mirror</button>
+      <button type="button" class="cvBtn" id="cvUndo">Undo</button>
+      <button type="button" class="cvBtn" id="cvRedo">Redo</button>
+      <button type="button" class="cvBtn" id="cvClear">Clear side</button>
+    </div>
+    <div class="craftHint" id="carverHint"></div>
   </div>
 </div>
 
@@ -2104,6 +2158,7 @@ const ITEMS = {
   138: { name:'diamond_chestplate', isItem:true, icon:'diamond_chestplate', armorSlot:'chest', armorTier:'diamond', defense:8, durability:528 },
   139: { name:'diamond_leggings', isItem:true, icon:'diamond_leggings', armorSlot:'legs', armorTier:'diamond', defense:6, durability:495 },
   140: { name:'diamond_boots', isItem:true, icon:'diamond_boots', armorSlot:'feet', armorTier:'diamond', defense:3, durability:429 },
+  141: { name:'carver', isItem:true, icon:'carver', carver:true },
 };
 // Merge ITEMS into a combined lookup so BLOCKS[id] and ITEMS[id] can both be
 // resolved with one table where convenient (definitions, not the placeable list).
@@ -6006,6 +6061,8 @@ const RECIPES = [
   { pattern:[[4,0,0],[4,0,0],[100,0,0]], out:{id:111,count:1} },
   // iron sword
   { pattern:[[113,0,0],[113,0,0],[100,0,0]], out:{id:112,count:1} },
+  // carver: iron ingot over a stick
+  { pattern:[[113,0,0],[100,0,0],[0,0,0]], out:{id:141,count:1} },
   // bucket: 3 iron ingots in a V
   { pattern:[[113,0,113],[0,113,0],[0,0,0]], out:{id:126,count:1} },
   // armor: iron / gold / diamond  (helmet, chestplate, leggings, boots)
@@ -6141,6 +6198,7 @@ const RECIPES_2x2 = [
   { pattern:[[8,0],[8,0]], out:{id:100,count:4} },
   { pattern:[[8,8],[8,8]], out:{id:18,count:1} },
   { pattern:[[116,0],[100,0]], out:{id:41,count:4} },
+  { pattern:[[113,0],[100,0]], out:{id:141,count:1} }, // carver: iron ingot over a stick
   { pattern:[[258,0],[0,0]], out:{id:187,count:4}, shapeless:true, inputs:[258] },
   { pattern:[[259,0],[0,0]], out:{id:186,count:4}, shapeless:true, inputs:[259] },
   { pattern:[[260,0],[0,0]], out:{id:268,count:4}, shapeless:true, inputs:[260] },
@@ -6257,6 +6315,485 @@ const LOCATE_BIOME_LABELS = {
   mountains:'mountains', snowy_peak:'snowy peak', snow:'snow biome', forest:'oak forest', plains:'plains',
   birch_forest:'birch forest', spruce_forest:'spruce forest', jungle:'jungle', dark_forest:'dark oak forest', savanna:'savanna',
 };
+
+/* =========================================================================
+   CARVER  (item 141)
+   Right-click a carvable block with the carver to open a little pixel editor.
+   Each carvable block keeps one CARVE_RES x CARVE_RES bit grid per carvable face
+   (pumpkin: its four sides, so one pumpkin can hold four different faces). Cut
+   pixels are drawn as a thin overlay quad just outside each face, so the chunk
+   mesher and the block atlas are never touched.
+
+   Adding another material (snow next) = one CARVABLE entry: its block id, a
+   one-letter save code, the faces it can be carved on (indexes into CARVE_FACES,
+   so add the top face there first), and the colours of the cut. Everything else
+   (editor, overlay, saving, online sync) is generic.
+========================================================================= */
+const CARVE_RES = 16;                  // pixels along one face edge
+const CARVE_PX = CARVE_RES * CARVE_RES;
+const CARVE_EPS = 0.004;               // how far the overlay floats off the block face (blocks)
+// Face frames. n = outward normal, r = screen-right as seen from outside, up is always +y.
+// Index order matches SHAPE facing: 0 = -z (north), 1 = +x (east), 2 = +z (south), 3 = -x (west).
+const CARVE_FACES = [
+  { name:'North', n:[0,0,-1], r:[-1,0,0] },
+  { name:'East',  n:[1,0,0],  r:[0,0,-1] },
+  { name:'South', n:[0,0,1],  r:[1,0,0]  },
+  { name:'West',  n:[-1,0,0], r:[0,0,1]  },
+];
+const CARVABLE = {
+  39: {
+    blockId:39, name:'pumpkin', code:'p', faces:[0,1,2,3],
+    baseKey: ()=> faceMaterialKey(39, 'side'),                       // atlas tile the editor paints the face from
+    cut: { fill:'#1c0f04', rimTop:'#0b0602', rimBottom:'#2e1607' },  // hollow interior / shadowed top lip / faintly lit bottom lip (overlay is unlit, so keep it dark)
+  },
+};
+const CARVABLE_BY_CODE = {};
+for(const id in CARVABLE) CARVABLE_BY_CODE[CARVABLE[id].code] = CARVABLE[id];
+
+// ---- save format: one code letter + 4 bits per hex digit, faces back to back, row-major from the top-left ----
+function carveEncode(def, faces){
+  let any = false, s = def.code;
+  for(let f=0; f<def.faces.length; f++){
+    const b = faces[f];
+    for(let i=0; i<CARVE_PX; i+=4){
+      const v = (b[i]?8:0) | (b[i+1]?4:0) | (b[i+2]?2:0) | (b[i+3]?1:0);
+      if(v) any = true;
+      s += v.toString(16);
+    }
+  }
+  return any ? s : '';
+}
+// Returns { def, faces:[Uint8Array...] } or null for anything malformed.
+function carveDecode(str){
+  if(typeof str !== 'string' || str.length < 2) return null;
+  const def = CARVABLE_BY_CODE[str[0]];
+  if(!def) return null;
+  const per = CARVE_PX / 4;
+  if(str.length !== 1 + per*def.faces.length || !/^[0-9a-f]+$/i.test(str.slice(1))) return null;
+  const faces = [];
+  for(let f=0; f<def.faces.length; f++){
+    const b = new Uint8Array(CARVE_PX);
+    for(let k=0; k<per; k++){
+      const v = parseInt(str[1 + f*per + k], 16);
+      b[k*4] = (v>>3)&1; b[k*4+1] = (v>>2)&1; b[k*4+2] = (v>>1)&1; b[k*4+3] = v&1;
+    }
+    faces.push(b);
+  }
+  return { def, faces };
+}
+function carveBlank(def){ return def.faces.map(()=> new Uint8Array(CARVE_PX)); }
+function carveIsEmpty(faces){ return faces.every(b=> !b.some(v=>v)); }
+
+// Paints the cut pixels of one face. (ox,oy) = top-left on the canvas, s = canvas pixels per carve pixel.
+// Top row of a hole is shadowed and its bottom row catches light, which reads as depth on a flat quad.
+function paintCarveFace(ctx, bits, ox, oy, s, cut){
+  for(let y=0; y<CARVE_RES; y++) for(let x=0; x<CARVE_RES; x++){
+    if(!bits[y*CARVE_RES + x]) continue;
+    const above = y > 0 && bits[(y-1)*CARVE_RES + x];
+    const below = y < CARVE_RES-1 && bits[(y+1)*CARVE_RES + x];
+    ctx.fillStyle = !above ? cut.rimTop : (!below ? cut.rimBottom : cut.fill);
+    ctx.fillRect(ox + x*s, oy + y*s, s, s);
+  }
+}
+
+const _carveGeoCache = {};
+// One quad per face, positions local to the block's min corner; face f uses the f-th slice of the overlay canvas.
+function carveGeometry(nFaces, faceIdxs){
+  const key = faceIdxs.join(',');
+  if(_carveGeoCache[key]) return _carveGeoCache[key];
+  const pos = [], uv = [], idx = [];
+  faceIdxs.forEach((fi, k)=>{
+    const F = CARVE_FACES[fi], o = 0.5 + CARVE_EPS;
+    const c = [0.5 + F.n[0]*o, 0.5 + F.n[1]*o, 0.5 + F.n[2]*o];
+    const r = F.r;
+    const corner = (sr, su)=> [c[0] + r[0]*0.5*sr, c[1] + 0.5*su, c[2] + r[2]*0.5*sr];
+    const bl = corner(-1,-1), br = corner(1,-1), tr = corner(1,1), tl = corner(-1,1);
+    const u0 = k/nFaces, u1 = (k+1)/nFaces, b = pos.length/3;
+    pos.push(...bl, ...br, ...tr, ...tl);
+    uv.push(u0,0, u1,0, u1,1, u0,1);
+    idx.push(b,b+1,b+2, b,b+2,b+3);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  _carveGeoCache[key] = g;
+  return g;
+}
+
+class CarveManager{
+  constructor(game){
+    this.game = game;
+    this.entries = new Map();   // "x_y_z" -> { x,y,z, def, faces, canvas, ctx, tex, mat, mesh, seen }
+    this.group = new THREE.Group();
+    game.scene.add(this.group);
+    this._t = 0;
+    this.onChanged = null;      // editor hook: called with an entry whenever it changes from outside the editor
+  }
+  static key(x,y,z){ return x + '_' + y + '_' + z; }
+  get(x,y,z){ return this.entries.get(CarveManager.key(x,y,z)) || null; }
+
+  // Existing entry, or a new blank one (not saved/synced until something is carved and committed).
+  ensure(x,y,z, def){
+    const k = CarveManager.key(x,y,z);
+    let e = this.entries.get(k);
+    if(e && e.def === def) return e;
+    if(e) this._drop(k, e);
+    e = this._make(x,y,z, def, carveBlank(def));
+    this.entries.set(k, e);
+    return e;
+  }
+  _make(x,y,z, def, faces){
+    const n = def.faces.length;
+    const canvas = document.createElement('canvas');
+    canvas.width = CARVE_RES * n; canvas.height = CARVE_RES;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+    const mat = new THREE.MeshBasicMaterial({ map:tex, transparent:false, alphaTest:0.5, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2 });
+    const mesh = new THREE.Mesh(carveGeometry(n, def.faces), mat);
+    mesh.position.set(x, y, z);
+    mesh.visible = false;           // update() turns it on once the block is really there
+    this.group.add(mesh);
+    const e = { x, y, z, def, faces, canvas, ctx:canvas.getContext('2d'), tex, mat, mesh, seen:false };
+    this.paint(e);
+    return e;
+  }
+  paint(e){
+    e.ctx.clearRect(0, 0, e.canvas.width, e.canvas.height);
+    for(let f=0; f<e.def.faces.length; f++) paintCarveFace(e.ctx, e.faces[f], f*CARVE_RES, 0, 1, e.def.cut);
+    e.tex.needsUpdate = true;
+  }
+  _drop(k, e){
+    this.entries.delete(k);
+    this.group.remove(e.mesh);
+    e.tex.dispose(); e.mat.dispose();
+  }
+
+  // The editor calls this after every finished stroke / undo / clear: repaint, then save + sync the result.
+  commit(e){
+    const k = CarveManager.key(e.x,e.y,e.z);
+    const str = carveEncode(e.def, e.faces);
+    if(!str){ this._drop(k, e); this._sync(k, null); return; }
+    this.paint(e);
+    this._sync(k, str);
+  }
+  // Block was broken/replaced: forget its carving (and tell the room when we are the one who did it).
+  clearAt(x,y,z, sync){
+    const k = CarveManager.key(x,y,z), e = this.entries.get(k);
+    if(e) this._drop(k, e);
+    if(sync && (e || ONLINE_MODE)) this._sync(k, null);
+  }
+  _sync(k, str){
+    if(!ONLINE_MODE || !fbDB) return;
+    const ref = fbDB.ref(`worlds/${WORLD_ID}/carvings/${k}`);
+    (str ? ref.set(str) : ref.remove()).catch(err=> console.warn('Carving sync failed:', err));
+  }
+
+  // Online: value for one carving key from the room database (null = removed).
+  applyRemote(k, str){
+    const parts = k.split('_').map(Number);
+    if(parts.length !== 3 || parts.some(n=> !Number.isInteger(n))) return;
+    const [x,y,z] = parts;
+    const cur = this.entries.get(k);
+    if(str == null){ if(cur){ this._drop(k, cur); if(this.onChanged) this.onChanged(null, k); } return; }
+    if(cur && carveEncode(cur.def, cur.faces) === str) return;       // echo of our own write
+    const d = carveDecode(str);
+    if(!d){ console.warn('Ignoring malformed carving at', k); return; }
+    if(cur) this._drop(k, cur);
+    const e = this._make(x,y,z, d.def, d.faces);
+    this.entries.set(k, e);
+    if(this.onChanged) this.onChanged(e, k);
+  }
+
+  serialize(){
+    const out = {};
+    for(const [k,e] of this.entries){ const s = carveEncode(e.def, e.faces); if(s) out[k] = s; }
+    return out;
+  }
+  load(obj){
+    if(!obj || typeof obj !== 'object') return;
+    for(const k in obj){
+      const parts = k.split('_').map(Number);
+      const d = carveDecode(obj[k]);
+      if(parts.length !== 3 || parts.some(n=> !Number.isInteger(n)) || !d) continue;
+      const old = this.entries.get(k); if(old) this._drop(k, old);
+      this.entries.set(k, this._make(parts[0], parts[1], parts[2], d.def, d.faces));
+    }
+  }
+
+  // Twice a second: show a carving only while its block is a real, meshed block in range; drop it once the block is gone.
+  update(delta){
+    this._t += delta;
+    if(this._t < 0.5) return;
+    this._t = 0;
+    const g = this.game, w = g.world, cam = g.camera.position;
+    const lim = (RENDER_DISTANCE + 1) * CHUNK_SIZE, lim2 = lim*lim;
+    for(const [k,e] of this.entries){
+      const c = w.worldToChunk(e.x, e.y, e.z), ch = w.getChunk(c.cx, c.cy, c.cz);
+      let show = false;
+      if(ch && ch.generated){
+        if(w.getBlock(e.x, e.y, e.z) === e.def.blockId){
+          e.seen = true;
+          const dx = e.x + 0.5 - cam.x, dz = e.z + 0.5 - cam.z;
+          show = !!ch.mesh && dx*dx + dz*dz <= lim2;
+        } else if(e.seen || !ONLINE_MODE){
+          // online, a carving can arrive before the room's block edits do: only forget it after it has been seen on a real pumpkin
+          this._drop(k, e);
+          continue;
+        }
+      }
+      e.mesh.visible = show;
+    }
+  }
+  dispose(){
+    for(const [k,e] of [...this.entries]) this._drop(k, e);
+    this.game.scene.remove(this.group);
+  }
+}
+
+class CarverEditor{
+  constructor(game){
+    this.game = game;
+    this.panel = document.getElementById('carverPanel');
+    this.canvas = document.getElementById('carverCanvas');
+    this.ctx = this.canvas.getContext('2d');
+    this.tabsEl = document.getElementById('carverTabs');
+    this.hintEl = document.getElementById('carverHint');
+    this.entry = null; this.face = 0; this.hitFace = 0;
+    this.tool = 'carve'; this.brush = 1; this.mirror = false;
+    this.undoStack = []; this.redoStack = [];
+    this.stroke = null; this.hover = null;
+    this.base = null;                     // pumpkin face art, cached per open
+    this._buildTabs(4);
+    this._wire();
+    game.carvings.onChanged = (e, k)=>{   // someone else carved this block while the editor is open
+      if(!this.isOpen() || !this.entry || CarveManager.key(this.entry.x,this.entry.y,this.entry.z) !== k) return;
+      if(this.stroke) return;
+      if(e){ this.entry = e; this.undoStack.length = 0; this.redoStack.length = 0; this._render(); }
+      else this.close();
+    };
+  }
+  isOpen(){ return this.panel.style.display === 'flex'; }
+
+  open(x,y,z, def, face){
+    const g = this.game;
+    this.entry = g.carvings.ensure(x,y,z, def);
+    this.def = def;
+    this.hitFace = face; this.face = face;
+    this.undoStack.length = 0; this.redoStack.length = 0;
+    this.stroke = null; this.hover = null;
+    if(this.tabs.length !== def.faces.length) this._buildTabs(def.faces.length);
+    this._grabBase();
+    document.getElementById('carverTarget').textContent = def.name;
+    this.panel.style.display = 'flex';
+    if(g.locked) document.exitPointerLock();
+    g.stopMining && g.stopMining();
+    this._syncButtons();
+    this._render();
+  }
+  close(){
+    if(!this.isOpen()) return;
+    this.panel.style.display = 'none';
+    this._finishStroke();
+    // a block we only opened and never cut must not linger as an empty entry
+    if(this.entry && carveIsEmpty(this.entry.faces)) this.game.carvings.commit(this.entry);
+    this.entry = null;
+  }
+
+  // Face art straight from the block atlas, so the editor matches what the player sees in the world.
+  _grabBase(){
+    const c = document.createElement('canvas'); c.width = c.height = this.canvas.width;
+    const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+    try{
+      const r = BlockAtlas.rect(this.def.baseKey());
+      x.drawImage(BlockAtlas.texture.image, r[0]*ATLAS_SIZE, (1-r[3])*ATLAS_SIZE, ATLAS_TILE, ATLAS_TILE, 0, 0, c.width, c.height);
+    }catch(err){ x.fillStyle = '#d3801f'; x.fillRect(0,0,c.width,c.height); }
+    this.base = c;
+  }
+
+  _buildTabs(n){
+    this.tabsEl.innerHTML = '';
+    this.tabs = [];
+    for(let i=0; i<n; i++){
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'cvTab';
+      const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+      const lab = document.createElement('span');
+      b.append(cv, lab);
+      b.addEventListener('click', ()=>{ this._finishStroke(); this.face = i; this._render(); });
+      this.tabsEl.appendChild(b);
+      this.tabs.push({ b, cv, lab });
+    }
+  }
+
+  _wire(){
+    document.getElementById('closeCarver').addEventListener('click', ()=> this.close());
+    this.panel.addEventListener('mousedown', (e)=>{ if(e.target === this.panel) this.close(); });
+    document.querySelectorAll('#carverTools [data-tool]').forEach(b=> b.addEventListener('click', ()=>{ this.tool = b.dataset.tool; this._syncButtons(); }));
+    document.querySelectorAll('#carverTools [data-brush]').forEach(b=> b.addEventListener('click', ()=>{ this.brush = +b.dataset.brush; this._syncButtons(); }));
+    document.getElementById('cvMirror').addEventListener('click', ()=>{ this.mirror = !this.mirror; this._syncButtons(); });
+    document.getElementById('cvUndo').addEventListener('click', ()=> this.undo());
+    document.getElementById('cvRedo').addEventListener('click', ()=> this.redo());
+    document.getElementById('cvClear').addEventListener('click', ()=> this.clearFace());
+    const cv = this.canvas;
+    cv.addEventListener('contextmenu', (e)=> e.preventDefault());
+    cv.addEventListener('pointerdown', (e)=>{
+      if(!this.entry || this.stroke) return;
+      e.preventDefault();
+      try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+      const cell = this._cellAt(e);
+      // right button does the opposite of the selected tool: 1 = carve, 0 = restore
+      const value = ((this.tool === 'carve') !== (e.button === 2)) ? 1 : 0;
+      this.stroke = { id:e.pointerId, value, before:this._snapshot(), changed:false, last:cell };
+      this._paintCell(cell.x, cell.y);
+      this._render();
+    });
+    cv.addEventListener('pointermove', (e)=>{
+      const cell = this._cellAt(e);
+      this.hover = cell;
+      if(this.stroke && this.stroke.id === e.pointerId){
+        this._line(this.stroke.last, cell);
+        this.stroke.last = cell;
+      }
+      this._render();
+    });
+    const end = (e)=>{
+      if(this.stroke && this.stroke.id === e.pointerId) this._finishStroke();
+    };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+    cv.addEventListener('pointerleave', ()=>{ this.hover = null; this._render(); });
+  }
+
+  onKey(e){
+    const mod = e.ctrlKey || e.metaKey;
+    if(mod && e.code === 'KeyZ'){ e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); }
+    else if(mod && e.code === 'KeyY'){ e.preventDefault(); this.redo(); }
+    else if(!mod && /^Digit[1-9]$/.test(e.code) && +e.code.slice(5) <= this.def.faces.length){ this._finishStroke(); this.face = +e.code.slice(5) - 1; this._render(); }
+    else if(!mod && e.code === 'KeyX'){ this.tool = this.tool === 'carve' ? 'restore' : 'carve'; this._syncButtons(); }
+    else if(!mod && e.code === 'KeyM'){ this.mirror = !this.mirror; this._syncButtons(); }
+    else if(!mod && e.code === 'KeyB'){ this.brush = this.brush % 3 + 1; this._syncButtons(); }
+  }
+
+  _cellAt(e){
+    const r = this.canvas.getBoundingClientRect();
+    const x = Math.floor((e.clientX - r.left) / r.width * CARVE_RES);
+    const y = Math.floor((e.clientY - r.top) / r.height * CARVE_RES);
+    return { x: Math.max(0, Math.min(CARVE_RES-1, x)), y: Math.max(0, Math.min(CARVE_RES-1, y)) };
+  }
+  _bits(){ return this.entry.faces[this.face]; }
+  _snapshot(){ return this.entry.faces.map(b=> b.slice()); }
+  _restore(snap){ this.entry.faces = snap.map(b=> b.slice()); }
+
+  // Brush stamp centred on (cx,cy); with Mirror on, every cell is also set on the other side of the face.
+  _paintCell(cx, cy){
+    const s = this.stroke, b = this.brush, o = Math.floor((b-1)/2), bits = this._bits();
+    for(let dy=0; dy<b; dy++) for(let dx=0; dx<b; dx++){
+      const x = cx - o + dx, y = cy - o + dy;
+      if(x < 0 || y < 0 || x >= CARVE_RES || y >= CARVE_RES) continue;
+      const xs = this.mirror ? [x, CARVE_RES-1-x] : [x];
+      for(const px of xs){
+        const i = y*CARVE_RES + px;
+        if(bits[i] !== s.value){ bits[i] = s.value; s.changed = true; }
+      }
+    }
+    this.game.carvings.paint(this.entry);   // live preview on the pumpkin behind the panel
+  }
+  _line(a, b){   // Bresenham, so a fast drag never leaves gaps
+    let x = a.x, y = a.y;
+    const dx = Math.abs(b.x - x), dy = -Math.abs(b.y - y), sx = x < b.x ? 1 : -1, sy = y < b.y ? 1 : -1;
+    let err = dx + dy;
+    for(let n=0; n<64; n++){
+      this._paintCell(x, y);
+      if(x === b.x && y === b.y) break;
+      const e2 = 2*err;
+      if(e2 >= dy){ err += dy; x += sx; }
+      if(e2 <= dx){ err += dx; y += sy; }
+    }
+  }
+  _finishStroke(){
+    const s = this.stroke;
+    if(!s) return;
+    this.stroke = null;
+    if(s.changed){
+      this.undoStack.push(s.before);
+      if(this.undoStack.length > 60) this.undoStack.shift();
+      this.redoStack.length = 0;
+      this._commit();
+    }
+    this._syncButtons();
+    this._render();
+  }
+  // Save + sync the entry being edited. commit() drops a fully-clear block, so keep editing on a fresh blank entry then.
+  _commit(){
+    const e = this.entry, mgr = this.game.carvings;
+    mgr.commit(e);
+    this.entry = mgr.get(e.x, e.y, e.z) || mgr.ensure(e.x, e.y, e.z, this.def);
+  }
+  _applySnapshot(snap){
+    this._restore(snap);
+    this._commit();
+  }
+  undo(){
+    if(!this.entry || this.stroke || !this.undoStack.length) return;
+    this.redoStack.push(this._snapshot());
+    this._applySnapshot(this.undoStack.pop());
+    this._syncButtons(); this._render();
+  }
+  redo(){
+    if(!this.entry || this.stroke || !this.redoStack.length) return;
+    this.undoStack.push(this._snapshot());
+    this._applySnapshot(this.redoStack.pop());
+    this._syncButtons(); this._render();
+  }
+  clearFace(){
+    if(!this.entry || this.stroke || !this._bits().some(v=>v)) return;
+    this.undoStack.push(this._snapshot()); this.redoStack.length = 0;
+    this._bits().fill(0);
+    this._commit();
+    this._syncButtons(); this._render();
+  }
+
+  _syncButtons(){
+    document.querySelectorAll('#carverTools [data-tool]').forEach(b=> b.classList.toggle('active', b.dataset.tool === this.tool));
+    document.querySelectorAll('#carverTools [data-brush]').forEach(b=> b.classList.toggle('active', +b.dataset.brush === this.brush));
+    document.getElementById('cvMirror').classList.toggle('active', this.mirror);
+    document.getElementById('cvUndo').disabled = !this.undoStack.length;
+    document.getElementById('cvRedo').disabled = !this.redoStack.length;
+  }
+
+  _drawFace(ctx, bits, size){
+    const s = size / CARVE_RES;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.base, 0, 0, this.base.width, this.base.height, 0, 0, size, size);
+    paintCarveFace(ctx, bits, 0, 0, s, this.def.cut);
+  }
+  _render(){
+    if(!this.entry) return;
+    const ctx = this.ctx, size = this.canvas.width, s = size / CARVE_RES;
+    this._drawFace(ctx, this._bits(), size);
+    ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for(let i=1; i<CARVE_RES; i++){ ctx.moveTo(i*s+0.5, 0); ctx.lineTo(i*s+0.5, size); ctx.moveTo(0, i*s+0.5); ctx.lineTo(size, i*s+0.5); }
+    ctx.stroke();
+    if(this.mirror){ ctx.strokeStyle = 'rgba(95,191,106,0.9)'; ctx.setLineDash([6,4]); ctx.beginPath(); ctx.moveTo(size/2, 0); ctx.lineTo(size/2, size); ctx.stroke(); ctx.setLineDash([]); }
+    if(this.hover){   // brush footprint
+      const b = this.brush, o = Math.floor((b-1)/2);
+      ctx.strokeStyle = this.tool === 'carve' ? 'rgba(255,255,255,0.95)' : 'rgba(120,200,255,0.95)'; ctx.lineWidth = 2;
+      ctx.strokeRect((this.hover.x - o)*s + 1, (this.hover.y - o)*s + 1, b*s - 2, b*s - 2);
+      if(this.mirror) ctx.strokeRect((CARVE_RES - 1 - this.hover.x - (b-1-o))*s + 1, (this.hover.y - o)*s + 1, b*s - 2, b*s - 2);
+    }
+    this.def.faces.forEach((fi, i)=>{
+      const t = this.tabs[i];
+      this._drawFace(t.cv.getContext('2d'), this.entry.faces[i], t.cv.width);
+      t.b.classList.toggle('active', i === this.face);
+      t.lab.textContent = CARVE_FACES[fi].name + (i === this.hitFace ? ' •' : '');
+      t.b.title = CARVE_FACES[fi].name + ' side' + (i === this.hitFace ? ' (the side you clicked)' : '') + '  [' + (i+1) + ']';
+    });
+    this.hintEl.textContent = 'Drag to ' + (this.tool === 'carve' ? 'carve' : 'restore') + ', right-drag to do the opposite. Keys: 1-4 sides, X tool, M mirror, B brush, Ctrl+Z undo.';
+  }
+}
 
 class Game{
   constructor(){
@@ -6395,6 +6932,10 @@ class Game{
     // burn bar), smeltProgress (seconds into the current smelt job) }.
     this.furnaces = new Map();
     this.openFurnaceKey = null; // which furnace the panel is currently showing
+
+    // ---- carver: per-block carvings (pumpkin faces) + the pixel editor ----
+    this.carvings = new CarveManager(this);
+    this.carverEditor = new CarverEditor(this);
 
     this.spawnFound = false;
     this.lastSaveTime = 0;
@@ -6735,7 +7276,7 @@ class Game{
     this.canvas.addEventListener('click', ()=>{
       if(document.getElementById('chatInputWrap').style.display==='block') return;
       if(this.paused) return;
-      const panelOpen = ['inventoryPanel','craftingPanel','texturePanel','settingsPanel','furnacePanel','recipeBookPanel']
+      const panelOpen = ['inventoryPanel','craftingPanel','texturePanel','settingsPanel','furnacePanel','carverPanel','recipeBookPanel']
         .some(id=>document.getElementById(id).style.display==='flex');
       if(panelOpen) return;
       if(!this.locked) this.canvas.requestPointerLock();
@@ -6755,7 +7296,7 @@ class Game{
     // scrolling a menu or the chat box doesn't accidentally change slots.
     document.addEventListener('wheel', (e)=>{
       if(!this.locked) return;
-      const otherPanelOpen = ['inventoryPanel','craftingPanel','texturePanel','settingsPanel','furnacePanel','recipeBookPanel']
+      const otherPanelOpen = ['inventoryPanel','craftingPanel','texturePanel','settingsPanel','furnacePanel','carverPanel','recipeBookPanel']
         .some(id=>{ const el=document.getElementById(id); return el && el.style.display==='flex'; });
       if(otherPanelOpen) return;
       if(document.getElementById('chatInputWrap').style.display==='block') return;
@@ -6774,6 +7315,7 @@ class Game{
       }
       // typing in the creative search box must not trigger game hotkeys (E, C, Q, 1-9, WASD...)
       if(e.target && e.target.id==='invSearch' && e.code!=='Escape') return;
+      if(this.carverEditor && this.carverEditor.isOpen() && e.code!=='Escape'){ this.carverEditor.onKey(e); return; }
       KEY[e.code] = true;
       if(e.code==='KeyE'){ this.toggleInventory(); }
       // Custom texture panel (T key) removed — hardcoded block textures remain untouched.
@@ -6788,7 +7330,7 @@ class Game{
       if(e.code==='Enter'){ this.openChat(); }
       if(e.code==='Escape'){
         // any other panel open? close it, otherwise toggle the pause menu
-        const otherPanelOpen = ['inventoryPanel','craftingPanel','texturePanel','settingsPanel','furnacePanel','recipeBookPanel']
+        const otherPanelOpen = ['inventoryPanel','craftingPanel','texturePanel','settingsPanel','furnacePanel','carverPanel','recipeBookPanel']
           .some(id=>document.getElementById(id).style.display==='flex');
         if(otherPanelOpen){
           document.getElementById('inventoryPanel').style.display='none';
@@ -6797,6 +7339,7 @@ class Game{
           document.getElementById('settingsPanel').style.display='none';
           document.getElementById('furnacePanel').style.display='none';
           this.openFurnaceKey = null;
+          if(this.carverEditor) this.carverEditor.close();
           document.getElementById('recipeBookPanel').style.display='none';
           if(document.getElementById('craftingPanel')) this.returnCraftGridToInventory();
           this.returnCraftGrid2ToInventory();
@@ -8682,6 +9225,7 @@ class Game{
     this.world.setBlock(m.x,m.y,m.z,0);
     this.markChunkRebuildsAround(m.x,m.y,m.z);
     this.syncBlockChange(m.x,m.y,m.z,0);
+    this.carvings.clearAt(m.x,m.y,m.z,true); // a broken block loses its carving
     if(LOG_IDS.has(m.id)) this._scheduleLeafDecayAround(m.x,m.y,m.z); // cut a log: leaves that lose their wood start to rot
     this.addExhaustion(0.005);
     this._cactusCollapseFrom(m.x, m.y+1, m.z); // a cactus resting on what we just removed falls apart
@@ -8881,6 +9425,16 @@ class Game{
     else set(x,z,true);
   }
 
+  // Carver in hand, right-click: open the editor on the block's side you clicked (top/bottom -> the side facing you).
+  _useCarver(hit){
+    const def = CARVABLE[hit.id];
+    if(!def){ this.showCenterMsg('The carver works on pumpkins', 1400); return; }
+    let f = CARVE_FACES.findIndex(F=> hit.normal[1]===0 && F.n[0]===hit.normal[0] && F.n[2]===hit.normal[2]);
+    if(f < 0) f = (SHAPE.facingOf(this.getLookRay().dir) + 2) % 4;
+    this._swingOnce();
+    this.carverEditor.open(hit.x, hit.y, hit.z, def, def.faces.indexOf(f) >= 0 ? def.faces.indexOf(f) : 0);
+  }
+
   placeBlock(){
     const hit = this.raycastBlock(6);
     // Food in hand: right-click eats it (unless you are using a table / furnace / bed / door instead)
@@ -8905,6 +9459,7 @@ class Game{
     if(BLOCKS[hit.id].bedPart){ this._useBed(hit.x,hit.y,hit.z); return; } // bed: sleep / set spawn
     if(BLOCKS[hit.id].doorHalf){ this._toggleDoor(hit.x,hit.y,hit.z); this._swingOnce(); return; } // door: open/close
     if(BLOCKS[hit.id].trapBase){ this._toggleTrap(hit.x,hit.y,hit.z); this._swingOnce(); return; } // trapdoor: open/close
+    if(ITEMS[this.selectedBlock] && ITEMS[this.selectedBlock].carver){ this._useCarver(hit); return; } // carver: carve instead of place
     const px = hit.x+hit.normal[0], py = hit.y+hit.normal[1], pz = hit.z+hit.normal[2];
     // stairs go upside-down when you click the underside of a block or the top half of a wall
     this._placeNormal = hit.normal;
@@ -8951,6 +9506,7 @@ class Game{
       this.world.setBlock(px,py,pz,heldId);
       this.markChunkRebuildsAround(px,py,pz);
       this.syncBlockChange(px,py,pz,heldId);
+      if(CARVABLE[heldId]) this.carvings.clearAt(px,py,pz,true); // a fresh pumpkin starts uncarved
       if(LEAF_IDS.has(heldId)) this._scheduleLeafCheck(px,py,pz); // leaves placed with no wood nearby will rot away
     }
     if(heldId===41) this.addTorchLight(px,py,pz);
@@ -10074,6 +10630,7 @@ class Game{
       health: this.health, maxHealth: this.maxHealth,
       food: this.food, saturation: this.saturation,
       blockDiffs: this.blockDiffs,
+      carvings: this.carvings.serialize(),
       dayTime: this.dayTime,
       savedAt: Date.now(),
     };
@@ -10705,7 +11262,7 @@ class Game{
 
   /* ---------------- Dropped items ---------------- */
   _anyPanelOpen(){
-    return ['inventoryPanel','craftingPanel','texturePanel','settingsPanel','furnacePanel','recipeBookPanel','pausePanel']
+    return ['inventoryPanel','craftingPanel','texturePanel','settingsPanel','furnacePanel','carverPanel','recipeBookPanel','pausePanel']
       .some(id=>{ const el = document.getElementById(id); return el && el.style.display==='flex'; });
   }
   _dropSpriteMat(id){
@@ -11131,7 +11688,13 @@ class Game{
     fbDB.ref(`worlds/${WORLD_ID}/blocks`).on('child_removed', snap=>{
       const [x,y,z] = snap.key.split('_').map(Number);
       this.world.setBlock(x,y,z,0);
+      this.carvings.clearAt(x,y,z,false);
     });
+    // carvings (pumpkin faces) live next to the blocks; everyone sees everyone's carving
+    const carveRef = fbDB.ref(`worlds/${WORLD_ID}/carvings`);
+    carveRef.on('child_added',   snap=>this.carvings.applyRemote(snap.key, snap.val()));
+    carveRef.on('child_changed', snap=>this.carvings.applyRemote(snap.key, snap.val()));
+    carveRef.on('child_removed', snap=>this.carvings.applyRemote(snap.key, null));
 
     // listen for other players
     fbDB.ref(`worlds/${WORLD_ID}/players`).on('child_added', snap=>{
@@ -11365,6 +11928,7 @@ class Game{
     const id = snap.val();
     this.world._noFall = true;   // the editing player simulates any falling and syncs the result
     try{ this.world.setBlock(x,y,z, id==null?0:id); } finally { this.world._noFall = false; }
+    if(!CARVABLE[id]) this.carvings.clearAt(x,y,z,false);
   }
 
   _addOtherPlayer(uid, data){
@@ -11813,7 +12377,7 @@ class Game{
     this.dead = true;
     this.stopMineLoop();
     this._dropEverything();
-    ['inventoryPanel','craftingPanel','furnacePanel','recipeBookPanel'].forEach(id=>{ const el = document.getElementById(id); if(el) el.style.display = 'none'; });
+    ['inventoryPanel','craftingPanel','furnacePanel','carverPanel','recipeBookPanel'].forEach(id=>{ const el = document.getElementById(id); if(el) el.style.display = 'none'; });
     if(document.pointerLockElement) document.exitPointerLock();
     this._deathEye = this.camera.position.clone();
     this._deathT = 0;
@@ -12125,6 +12689,7 @@ class Game{
         if(!this.paused) this.updateDayNight(delta);
         if(!this.paused && !this.dead) this.updateMobs(delta);
         if(!this.paused) this.updateFurnaces(delta); // smelting ticks for every placed furnace, open or not
+        this.carvings.update(delta);
         if(!this.paused) this.updateFootsteps(delta);
 
         this.updateDebugPanel();
@@ -12500,6 +13065,12 @@ const ItemIconPainters = {
     ctx.strokeStyle='rgba(0,0,0,0.55)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(7,10); ctx.lineTo(25,10); ctx.lineTo(22,27); ctx.lineTo(10,27); ctx.closePath(); ctx.stroke();
   },
   bucket(ctx){ ItemIconPainters._bucket(ctx, null); },
+  carver(ctx){
+    ctx.strokeStyle='#5a3a1e'; ctx.lineWidth=4; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(6,27); ctx.lineTo(13,20); ctx.stroke();
+    ctx.fillStyle='#cdd3dd'; ctx.beginPath(); ctx.moveTo(12,17); ctx.lineTo(25,4); ctx.lineTo(28,5); ctx.lineTo(27,9); ctx.lineTo(16,21); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#9aa1ad'; ctx.beginPath(); ctx.moveTo(16,21); ctx.lineTo(27,9); ctx.lineTo(27,12); ctx.lineTo(18,22); ctx.closePath(); ctx.fill();
+  },
   water_bucket(ctx){ ItemIconPainters._bucket(ctx, '#3a6fd8'); },
   lava_bucket(ctx){ ItemIconPainters._bucket(ctx, '#f08a1c'); },
   egg_zombie(ctx){ ItemIconPainters._egg(ctx,'#4a8a4a','#2a5a7a'); },
@@ -13772,6 +14343,7 @@ async function launchGame(){
       if(id===41) gameInstance.addTorchLight(x,y,z);
     }
     gameInstance.blockDiffs = diffs;
+    gameInstance.carvings.load(PENDING_LOAD.carvings);
     gameInstance.dayTime = PENDING_LOAD.dayTime ?? gameInstance.dayTime;
     PENDING_LOAD = null;
   } else {
