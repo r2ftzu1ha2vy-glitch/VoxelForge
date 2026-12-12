@@ -10669,6 +10669,7 @@ class Game{
     safe(()=>this._leaveMultiplayer());
     safe(()=>{ if(this._autosaveInterval) clearInterval(this._autosaveInterval); });
     safe(()=>document.exitPointerLock());
+    safe(()=>{ if(document.fullscreenElement) document.exitFullscreen(); });
     safe(()=>{ if(this.meshPool) this.meshPool.dispose(); });
     safe(()=>{
       ['hud','pausePanel','settingsPanel','mobileControls'].forEach(id=>{
@@ -14305,7 +14306,23 @@ function warmAllBlockMaterialsOnGPU(game){
   geos.forEach(g=> g.dispose());
 }
 
+// Browsers only grant fullscreen from a user gesture, so this is called first thing
+// in launchGame() (still inside the click that started it). Failure (denied, iOS
+// Safari, gesture expired after a slow network step) is non-fatal: the game just
+// stays windowed. The existing window 'resize' handlers refit the canvas.
+function enterFullscreen(){
+  try{
+    if(document.fullscreenElement || document.webkitFullscreenElement) return;
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if(!req) return;
+    const p = req.call(el);
+    if(p && p.catch) p.catch(e=> console.warn('fullscreen refused', e));
+  }catch(e){ console.warn('fullscreen failed', e); }
+}
+
 async function launchGame(){
+  enterFullscreen();
   document.getElementById('menuScreen').style.display='none';
   document.getElementById('loadingScreen').style.display='flex';
   startLoadingTips();
