@@ -10798,8 +10798,18 @@ class Game{
     playBlockSound(BLOCKS[heldId].name);
   }
 
+  // Called right after the player edits a block. world.setBlock already marks the chunks dirty; this also
+  // flags them as urgent so they are re-meshed and swapped in at once, ahead of the streaming queue and its
+  // per-frame limits (otherwise a broken block's picture lingers while new terrain is still being meshed).
   markChunkRebuildsAround(wx,wy,wz){
-    // handled already by world.setBlock's dirty marking; kept here for symmetry/hooks
+    const S = CHUNK_SIZE, cx = Math.floor(wx/S), cy = Math.floor(wy/S), cz = Math.floor(wz/S);
+    const lx = wx - cx*S, ly = wy - cy*S, lz = wz - cz*S;
+    const list = [[cx,cy,cz]];
+    if(lx===0) list.push([cx-1,cy,cz]); if(lx===S-1) list.push([cx+1,cy,cz]);
+    if(ly===0) list.push([cx,cy-1,cz]); if(ly===S-1) list.push([cx,cy+1,cz]);
+    if(lz===0) list.push([cx,cy,cz-1]); if(lz===S-1) list.push([cx,cy,cz+1]);
+    const set = this._urgentChunks || (this._urgentChunks = new Set());
+    for(const [a,b,c] of list){ const ch = this.world.getChunk(a,b,c); if(ch) set.add(ch); }
   }
 
   /* ---------------- Cactus ----------------
@@ -12866,8 +12876,7 @@ class Game{
   // uploads are spread out instead of landing all in one frame.
   _drainMeshResults(maxPerFrame){
     let n = 0;
-    while(this._meshReady.length && n < maxPerFrame){
-      const {chunk, res} = this._meshReady.shift();
+    const take = ({chunk, res})=>{
       const s = this._stream;
       if(s && s.needed.has(chunkKey(chunk.cx,chunk.cy,chunk.cz))){
         this._installMesh(chunk, res);
@@ -12875,8 +12884,13 @@ class Game{
         // scrolled out of range while meshing: drop the result, rebuild if it is ever needed again
         chunk.dirty = true;
       }
-      n++;
+    };
+    // results for chunks the player just edited go first and do not count against the per-frame cap
+    const q = this._meshReady;
+    for(let i=0; i<q.length;){
+      if(q[i].urgent){ take(q.splice(i,1)[0]); } else i++;
     }
+    while(q.length && n < maxPerFrame){ take(q.shift()); n++; }
     return n;
   }
 
@@ -12925,6 +12939,17 @@ class Game{
   }
 
   updateChunkStreaming(){
+    // player-edited chunks: mesh them right away, outside the streaming limits below
+    const urgent = this._urgentChunks;
+    if(urgent && urgent.size){
+      const need = this._stream && this._stream.needed;
+      for(const c of urgent){
+        if(!c.generated || (need && !need.has(chunkKey(c.cx,c.cy,c.cz)))){ urgent.delete(c); continue; }
+        if(c._meshing) continue;                                   // a job is in flight: its result lands, then we re-check
+        if(c.dirty || !c.mesh) this._requestMesh(c).then(res=> this._meshReady.push({chunk:c, res, urgent:true}));
+        else urgent.delete(c);
+      }
+    }
     this._drainMeshResults(Math.min(3, this.meshPool.perFrame*2)); // a few GPU uploads per frame, not a burst
     const pcx = Math.floor(this.pos.x/CHUNK_SIZE);
     const pcz = Math.floor(this.pos.z/CHUNK_SIZE);
