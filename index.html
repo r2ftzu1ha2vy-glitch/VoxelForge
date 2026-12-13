@@ -213,7 +213,7 @@
   }
   /* Friends & Saved Worlds are opened from the main menu (z-index:50), so they
      need a higher stacking order or they'd render invisibly behind it. */
-  #friendsPanel, #savedWorldsPanel{
+  #friendsPanel, #savedWorldsPanel, #serversPanel{
     position:fixed; inset:0; z-index:55; display:none; align-items:center; justify-content:center;
     background:#00000070;
   }
@@ -228,6 +228,15 @@
     font-size:10px; padding:4px 8px; border-radius:3px; cursor:pointer;
   }
   .friendRow .frRemove:hover{filter:brightness(1.2);}
+  .friendRow .frBtns{display:flex; gap:6px; flex:none;}
+  .friendRow .frBtn{
+    flex:none; background:#2a4a35; border:1px solid #000; color:#fff;
+    font-size:10px; padding:4px 8px; border-radius:3px; cursor:pointer;
+  }
+  .friendRow .frBtn:hover{filter:brightness(1.2);}
+  .friendRow .frDot{display:inline-block; width:8px; height:8px; border-radius:50%; background:#6b7590; margin-right:6px;}
+  .friendRow .frDot.on{background:#5bd17a;}
+  .friendRow .frSub{color:#8892ab; font-size:10px;}
   .texRow{
     display:flex; align-items:center; gap:8px; background:#0e111a99; padding:6px 8px; border-radius:4px;
   }
@@ -993,14 +1002,14 @@
       <input id="seedInput" class="vf-input" style="margin-bottom:0;" placeholder="Seed (optional)" maxlength="20">
       <canvas id="seedThumbCanvas" width="40" height="40" title="Preview of this seed"></canvas>
     </div>
-    <div style="font-size:10px; color:#6b7590; margin-top:-8px; margin-bottom:12px;">Used for Create Room &amp; Play Offline — joined rooms use the host's world</div>
+    <div style="font-size:10px; color:#6b7590; margin-top:-8px; margin-bottom:12px;">Used when you create a server &amp; for Play Offline — joined servers use the owner's world</div>
 
     <div class="menu-row">
-      <button class="vf-btn primary" id="createRoomBtn">Create Room</button>
+      <button class="vf-btn primary" id="openServersBtn">Servers</button>
     </div>
     <div class="menu-row" style="margin-top:8px;">
-      <input id="roomCodeInput" class="vf-input" style="margin-bottom:0; text-transform:uppercase; letter-spacing:3px; text-align:center;" placeholder="CODE" maxlength="24" autocomplete="off" autocapitalize="characters">
-      <button class="vf-btn primary" id="joinRoomBtn" style="width:auto; flex:none; padding-left:16px; padding-right:16px;" >Join Room</button>
+      <input id="roomCodeInput" class="vf-input" style="margin-bottom:0; text-transform:uppercase; letter-spacing:3px; text-align:center;" placeholder="SERVER ID" maxlength="24" autocomplete="off" autocapitalize="characters">
+      <button class="vf-btn primary" id="joinRoomBtn" style="width:auto; flex:none; padding-left:16px; padding-right:16px;" >Join by ID</button>
     </div>
     <div class="menu-row" style="margin-top:8px;">
       <button class="vf-btn green" id="soloBtn">Play Offline (Solo)</button>
@@ -1176,20 +1185,41 @@
 </div>
 
 <div id="friendsPanel">
-  <div class="panel-box" style="width:400px;">
+  <div class="panel-box" style="width:420px;">
     <span class="closeX" id="closeFriends" role="button" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
     <h2>Friends</h2>
     <div class="uidNote" id="friendsUidNote" style="margin-bottom:12px;"></div>
     <div class="menu-row">
       <input id="friendIdInput" class="vf-input" style="margin-bottom:0; text-transform:uppercase; letter-spacing:2px;" placeholder="Friend ID (e.g. AB12CD34)" maxlength="8">
-    </div>
-    <div class="menu-row" style="margin-top:6px;">
-      <input id="friendNameInput" class="vf-input" style="margin-bottom:0;" placeholder="Nickname (optional)" maxlength="16">
-      <button class="vf-btn primary" id="addFriendBtn" style="width:auto; flex:none; padding-left:16px; padding-right:16px;">Add</button>
+      <button class="vf-btn primary" id="addFriendBtn" style="width:auto; flex:none; padding-left:16px; padding-right:16px;">Send request</button>
     </div>
     <div id="addFriendStatus" style="font-size:11px; color:#8892ab; min-height:14px; margin-top:6px;"></div>
+    <div id="friendImportRow" style="display:none; font-size:11px; color:#8892ab; margin-top:8px;"></div>
+    <div id="friendRequestsHead" style="display:none; font-size:11px; color:#8892ab; margin:12px 0 6px;">Requests</div>
+    <div id="friendRequests" style="display:flex; flex-direction:column; gap:6px; max-height:140px; overflow-y:auto;"></div>
     <div style="font-size:11px; color:#8892ab; margin:12px 0 6px;">Your friends</div>
     <div id="friendsList" style="display:flex; flex-direction:column; gap:6px; max-height:220px; overflow-y:auto;"></div>
+  </div>
+</div>
+
+<div id="serversPanel">
+  <div class="panel-box" style="width:460px;">
+    <span class="closeX" id="closeServers" role="button" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
+    <h2>Servers</h2>
+    <div style="font-size:11px; color:#8892ab; margin-bottom:10px;">Create a server once and rejoin it any time, no code needed. Joined servers are saved in My servers, and friends' servers show up here too. A new server uses the seed from the main menu.</div>
+    <div class="menu-row"><input id="serverNameInput" class="vf-input" style="margin-bottom:0;" placeholder="Server name" maxlength="24"></div>
+    <div class="menu-row" style="margin-top:6px;">
+      <select id="serverVisSelect" class="vf-input" style="margin-bottom:0;">
+        <option value="friends">Friends can see and join it</option>
+        <option value="private">Private: share the ID yourself</option>
+      </select>
+      <button class="vf-btn primary" id="createServerBtn" style="width:auto; flex:none; padding-left:16px; padding-right:16px;">Create &amp; play</button>
+    </div>
+    <div id="serverStatus" style="font-size:11px; color:#8892ab; min-height:14px; margin-top:6px;"></div>
+    <div style="font-size:11px; color:#8892ab; margin:12px 0 6px;">My servers</div>
+    <div id="myServersList" style="display:flex; flex-direction:column; gap:6px; max-height:200px; overflow-y:auto;"></div>
+    <div style="font-size:11px; color:#8892ab; margin:12px 0 6px;">Friends' servers</div>
+    <div id="friendServersList" style="display:flex; flex-direction:column; gap:6px; max-height:160px; overflow-y:auto;"></div>
   </div>
 </div>
 
@@ -6029,24 +6059,316 @@ function generatePlayerId(){
   return code;
 }
 
-// Simple local friends list, keyed by the other player's stable friend ID
-// (not their volatile Firebase auth uid). Lets "+ Friend" in the player
-// list persist across sessions even though room membership doesn't.
+// Legacy local-only list (pre server friends). Only read, to offer a one-time import.
 function getFriends(){
   try{ return JSON.parse(localStorage.getItem('vf_friends')||'[]'); }catch(e){ return []; }
 }
-function addFriend(friendId, name){
-  if(!friendId) return;
-  const list = getFriends();
-  if(!list.some(f=>f.id===friendId)){
-    list.push({ id:friendId, name:name||'Player', added:Date.now() });
-    localStorage.setItem('vf_friends', JSON.stringify(list));
+
+/* -------------------------------------------------------------------------
+   FRIENDS (server backed, Firebase Realtime Database)
+   users/<fid>            {uid, name}   claimed once by the owner's auth uid; public
+   uids/<uid>             <fid>         lets the rules know which fid a login owns
+   presence/<fid>         {online, room?, t}  readable by the owner and mutual friends only
+   friends/<fid>/<other>  true          mutual; written when a request is accepted
+   requests/<to>/<from>   {name, t}     inbox, readable by the recipient only
+------------------------------------------------------------------------- */
+const FriendsNet = (()=>{
+  const FID_RE = /^[A-HJ-NP-Z2-9]{8}$/;
+  const S = { ok:false, error:'', idChanged:false, connected:false, room:null,
+              friends:new Set(), names:{}, presence:{}, requests:{}, outgoing:new Set() };
+  const subs = [], friendSubs = new Map(), listeners = new Set();
+  let starting = null, firstRequests = true;
+  const emit = ()=> listeners.forEach(fn=>{ try{ fn(); }catch(e){ console.warn(e); } });
+  const TS = ()=> firebase.database.ServerValue.TIMESTAMP;
+  const nameNow = ()=>{
+    const el = document.getElementById('nameInput');
+    const v = ((el && el.value) || '').trim() || (PLAYER_NAME || '').trim() || 'Player';
+    return v.slice(0,16);
+  };
+  const say = (m)=>{ try{ if(typeof gameInstance !== 'undefined' && gameInstance) gameInstance.addChatLine('System', m, false); }catch(e){} };
+  function sub(ref, ev, fn, bucket){
+    ref.on(ev, fn, err=> console.warn('friends listener denied:', ref.toString(), err && err.code));
+    bucket.push([ref, ev, fn]);
   }
-}
-function removeFriend(friendId){
-  const list = getFriends().filter(f=>f.id!==friendId);
-  localStorage.setItem('vf_friends', JSON.stringify(list));
-}
+  function unsub(bucket){ bucket.forEach(([ref, ev, fn])=>{ try{ ref.off(ev, fn); }catch(e){} }); bucket.length = 0; }
+
+  async function ensureAuth(){
+    if(!fbDB && !initFirebase()) throw new Error('Firebase is not configured');
+    if(!fbAuth.currentUser){
+      const user = await new Promise(res=>{
+        let off = null, done = false;
+        off = fbAuth.onAuthStateChanged(u=>{ if(done) return; done = true; res(u); if(off) off(); });
+        if(done && off) off();
+      });
+      if(!user) await fbAuth.signInAnonymously();
+    }
+    fbUID = fbAuth.currentUser.uid;
+  }
+  async function claim(){
+    for(let i=0; i<6; i++){
+      const snap = await fbDB.ref(`users/${PLAYER_ID}`).get();
+      if(!snap.exists() || (snap.val() && snap.val().uid === fbUID)) break;
+      // this ID already belongs to another login: take a fresh one
+      PLAYER_ID = generatePlayerId(); localStorage.setItem('vf_playerid', PLAYER_ID); S.idChanged = true;
+    }
+    await fbDB.ref(`users/${PLAYER_ID}`).set({ uid: fbUID, name: nameNow() });
+    await fbDB.ref(`uids/${fbUID}`).set(PLAYER_ID);
+  }
+  function publish(){
+    if(!S.ok || !S.connected) return;
+    const ref = fbDB.ref(`presence/${PLAYER_ID}`);
+    ref.onDisconnect().set({ online:false, t:TS() });
+    ref.set(Object.assign({ online:true, t:TS() }, S.room ? { room:S.room } : {}))
+       .catch(e=> console.warn('presence write failed', e && e.code));
+    fbDB.ref(`users/${PLAYER_ID}/name`).set(nameNow()).catch(()=>{});
+  }
+  function watchFriend(f){
+    const b = [];
+    sub(fbDB.ref(`users/${f}/name`), 'value', s=>{ S.names[f] = s.val(); emit(); }, b);
+    sub(fbDB.ref(`presence/${f}`), 'value', s=>{
+      const v = s.val(), prev = S.presence[f];
+      S.presence[f] = v;
+      if(prev && !prev.online && v && v.online) say(`${S.names[f] || f} came online.`);
+      emit();
+    }, b);
+    friendSubs.set(f, b);
+  }
+  function start(){
+    if(starting) return starting;
+    starting = (async()=>{
+      try{
+        await ensureAuth(); await claim();
+        S.ok = true; S.error = '';
+        localStorage.setItem('vf_friends_net', '1');
+        const me = PLAYER_ID;
+        sub(fbDB.ref('.info/connected'), 'value', s=>{ S.connected = s.val() === true; if(S.connected) publish(); emit(); }, subs);
+        sub(fbDB.ref(`friends/${me}`), 'value', s=>{
+          const v = s.val() || {};
+          const next = new Set(Object.keys(v).filter(k=> v[k] === true && FID_RE.test(k)));
+          for(const f of [...friendSubs.keys()]) if(!next.has(f)){ unsub(friendSubs.get(f)); friendSubs.delete(f); delete S.names[f]; delete S.presence[f]; }
+          for(const f of next) if(!friendSubs.has(f)) watchFriend(f);
+          for(const f of next) S.outgoing.delete(f);
+          S.friends = next; emit();
+        }, subs);
+        sub(fbDB.ref(`requests/${me}`), 'value', s=>{
+          const v = s.val() || {}, next = {};
+          for(const k of Object.keys(v)) if(FID_RE.test(k) && v[k] && typeof v[k].name === 'string') next[k] = { name: v[k].name.slice(0,16), t: v[k].t };
+          if(!firstRequests) for(const k of Object.keys(next)) if(!S.requests[k]) say(`${next[k].name} sent you a friend request. Open Friends in the main menu.`);
+          firstRequests = false; S.requests = next; emit();
+        }, subs);
+      }catch(e){
+        S.ok = false;
+        S.error = (e && e.code === 'PERMISSION_DENIED') ? 'Database rules for friends are not published yet.' : 'Friends need a connection to the database.';
+        console.warn('FriendsNet start failed', e);
+        starting = null;
+      }
+      emit();
+    })();
+    return starting;
+  }
+  function setRoom(code){ S.room = code || null; publish(); }
+  async function sendRequest(raw){
+    const id = String(raw || '').trim().toUpperCase();
+    if(!FID_RE.test(id)) return { ok:false, text:'That is not a valid friend ID (8 characters).' };
+    await start();
+    if(!S.ok) return { ok:false, text:S.error || 'Friends need a connection to the database.' };
+    if(id === PLAYER_ID) return { ok:false, text:"That's your own friend ID." };
+    if(S.friends.has(id)) return { ok:false, text:'Already friends.' };
+    try{
+      if(S.requests[id]){ await accept(id); return { ok:true, text:'You are now friends.' }; } // they asked first
+      const u = await fbDB.ref(`users/${id}`).get();
+      if(!u.exists()) return { ok:false, text:'No player has that ID. They need to open the updated game once.' };
+      await fbDB.ref(`requests/${id}/${PLAYER_ID}`).set({ name:nameNow(), t:TS() });
+      S.outgoing.add(id); emit();
+      return { ok:true, text:'Request sent.' };
+    }catch(e){
+      if(e && e.code === 'PERMISSION_DENIED') return { ok:false, text:'Already requested, or that player cannot receive requests.' };
+      return { ok:false, text:'Could not send the request.' };
+    }
+  }
+  function accept(fid){
+    const me = PLAYER_ID;
+    return fbDB.ref().update({ [`friends/${me}/${fid}`]:true, [`friends/${fid}/${me}`]:true, [`requests/${me}/${fid}`]:null });
+  }
+  function decline(fid){ return fbDB.ref(`requests/${PLAYER_ID}/${fid}`).remove(); }
+  function remove(fid){
+    const me = PLAYER_ID;
+    return fbDB.ref().update({ [`friends/${me}/${fid}`]:null, [`friends/${fid}/${me}`]:null });
+  }
+  function statusOf(fid){
+    if(!fid) return 'none';
+    return S.friends.has(fid) ? 'friend' : (S.outgoing.has(fid) ? 'pending' : 'none');
+  }
+  function buttonHtml(fid){
+    const st = statusOf(fid), id = escapeHtml(fid);
+    if(st === 'friend')  return '<span class="plFriendBtn" style="opacity:.6; pointer-events:none;">Friends</span>';
+    if(st === 'pending') return '<span class="plFriendBtn" style="opacity:.6; pointer-events:none;">Requested</span>';
+    return `<span class="plFriendBtn" data-friendid="${id}">+ Friend</span>`;
+  }
+  function view(){
+    return {
+      ok:S.ok, error:S.error, idChanged:S.idChanged, connected:S.connected,
+      friends:[...S.friends].map(id=>({ id, name:S.names[id] || id, presence:S.presence[id] || null }))
+              .sort((a,b)=> ((b.presence&&b.presence.online)?1:0) - ((a.presence&&a.presence.online)?1:0) || a.name.localeCompare(b.name)),
+      requests:Object.keys(S.requests).map(id=>({ id, name:S.requests[id].name, t:S.requests[id].t }))
+    };
+  }
+  return { start, setRoom, sendRequest, accept, decline, remove, statusOf, buttonHtml, view, FID_RE,
+           subscribe:(fn)=>{ listeners.add(fn); return ()=>listeners.delete(fn); } };
+})();
+
+/* -------------------------------------------------------------------------
+   SERVERS (persistent, named, owned worlds on top of the existing worlds/<id> data)
+   worlds/<sid>/meta       {seed, created, owner}   world data as before; owner = auth uid of the creator
+   servers/<sid>           {name, owner, ownerFid, visibility, created}   readable by id only (no listing)
+   serverIndex/<fid>/<sid> {name}       only for visibility "friends"; readable by the owner and mutual friends
+   userServers/<uid>/<sid> {t, owner?}  each player's own "My servers" list, filled automatically on create/join
+   A server id is the same value as the old room code: 10 random characters for new servers, 4 for old rooms.
+------------------------------------------------------------------------- */
+const ServersNet = (()=>{
+  const SID_RE = /^[A-Z0-9]{4,10}$/;
+  const MAX_OWNED = 8;
+  const S = { ok:false, error:'', mine:{}, info:{}, idx:{}, cache:{} };
+  const subs = [], infoSubs = new Map(), idxSubs = new Map(), listeners = new Set(), fetched = new Set();
+  let starting = null;
+  const emit = ()=> listeners.forEach(fn=>{ try{ fn(); }catch(e){ console.warn(e); } });
+  const TS = ()=> firebase.database.ServerValue.TIMESTAMP;
+  function sub(ref, ev, fn, bucket){
+    ref.on(ev, fn, err=> console.warn('servers listener denied:', ref.toString(), err && err.code));
+    bucket.push([ref, ev, fn]);
+  }
+  function unsub(bucket){ bucket.forEach(([ref, ev, fn])=>{ try{ ref.off(ev, fn); }catch(e){} }); bucket.length = 0; }
+  function newId(){
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 symbols, so a byte-free modulo is unbiased
+    const a = new Uint32Array(10); crypto.getRandomValues(a);
+    let id = ''; for(let i=0;i<10;i++) id += chars[a[i] % 32];
+    return id;
+  }
+  function cleanName(n){ return String(n || '').replace(/\s+/g,' ').trim().slice(0,24); }
+
+  function watchInfo(sid){
+    const b = [];
+    sub(fbDB.ref(`servers/${sid}`), 'value', snap=>{
+      const v = snap.val();
+      S.info[sid] = v || null;
+      if(!v && S.mine[sid]){
+        // no server record: either an old room code (world still exists) or a server that was deleted
+        fbDB.ref(`worlds/${sid}/meta/seed`).get().then(w=>{
+          if(!w.exists()) fbDB.ref(`userServers/${fbUID}/${sid}`).remove().catch(()=>{});
+        }).catch(()=>{});
+      }
+      emit();
+    }, b);
+    infoSubs.set(sid, b);
+  }
+  function syncFriendIdx(){
+    if(!S.ok) return;
+    const fr = FriendsNet.view().friends.map(f=>f.id), want = new Set(fr);
+    for(const fid of [...idxSubs.keys()]) if(!want.has(fid)){ unsub(idxSubs.get(fid)); idxSubs.delete(fid); delete S.idx[fid]; }
+    for(const fid of want) if(!idxSubs.has(fid)){
+      const b = [];
+      sub(fbDB.ref(`serverIndex/${fid}`), 'value', snap=>{ S.idx[fid] = snap.val() || {}; emit(); }, b);
+      idxSubs.set(fid, b);
+    }
+    emit();
+  }
+  function start(){
+    if(starting) return starting;
+    starting = (async()=>{
+      try{
+        await FriendsNet.start();                       // auth + claimed friend ID (needed to own a server)
+        if(!FriendsNet.view().ok) throw new Error(FriendsNet.view().error || 'offline');
+        S.ok = true; S.error = '';
+        sub(fbDB.ref(`userServers/${fbUID}`), 'value', snap=>{
+          const v = snap.val() || {}, next = {};
+          for(const k of Object.keys(v)) if(SID_RE.test(k) && v[k] && Number.isFinite(v[k].t)) next[k] = { t:v[k].t, owner:!!v[k].owner };
+          for(const sid of [...infoSubs.keys()]) if(!next[sid]){ unsub(infoSubs.get(sid)); infoSubs.delete(sid); delete S.info[sid]; }
+          S.mine = next;
+          for(const sid of Object.keys(next)) if(!infoSubs.has(sid)) watchInfo(sid);
+          emit();
+        }, subs);
+        FriendsNet.subscribe(syncFriendIdx);
+        syncFriendIdx();
+      }catch(e){
+        S.ok = false;
+        S.error = (e && e.code === 'PERMISSION_DENIED') ? 'Database rules for servers are not published yet.' : 'Servers need a connection to the database.';
+        console.warn('ServersNet start failed', e);
+        starting = null;
+      }
+      emit();
+    })();
+    return starting;
+  }
+  // name of a server if it is known (fetches it once in the background otherwise)
+  function label(sid){
+    if(!sid) return null;
+    const i = S.info[sid]; if(i && i.name) return i.name;
+    if(sid in S.cache) return S.cache[sid];
+    if(fbDB && fbUID && !fetched.has(sid)){
+      fetched.add(sid);
+      fbDB.ref(`servers/${sid}`).get().then(snap=>{ const v = snap.val(); S.cache[sid] = (v && v.name) || null; emit(); }).catch(()=>{ S.cache[sid] = null; });
+    }
+    return null;
+  }
+  async function create(rawName, visibility, seed){
+    await start();
+    if(!S.ok) throw new Error(S.error || 'offline');
+    const name = cleanName(rawName); if(!name) throw new Error('Give the server a name.');
+    if(visibility !== 'friends' && visibility !== 'private') visibility = 'friends';
+    if(Object.values(S.mine).filter(m=>m.owner).length >= MAX_OWNED) throw new Error(`You can own up to ${MAX_OWNED} servers. Delete one first.`);
+    let sid = null;
+    for(let i=0;i<20;i++){
+      const c = newId();
+      const [w, sv] = await Promise.all([fbDB.ref(`worlds/${c}/meta`).get(), fbDB.ref(`servers/${c}`).get()]);
+      if(!w.exists() && !sv.exists()){ sid = c; break; }
+    }
+    if(!sid) throw new Error('Could not find a free server ID, try again.');
+    await fbDB.ref(`worlds/${sid}/meta`).set({ seed, created:TS(), owner:fbUID });
+    await fbDB.ref(`servers/${sid}`).set({ name, owner:fbUID, ownerFid:PLAYER_ID, visibility, created:TS() });
+    const up = { [`userServers/${fbUID}/${sid}`]: { t:TS(), owner:true } };
+    if(visibility === 'friends') up[`serverIndex/${PLAYER_ID}/${sid}`] = { name };
+    await fbDB.ref().update(up);
+    return { sid, seed };
+  }
+  function remember(sid){
+    if(!fbDB || !fbUID || !SID_RE.test(sid)) return;
+    fbDB.ref(`userServers/${fbUID}/${sid}/t`).set(TS()).catch(()=>{});
+  }
+  function forget(sid){ return fbDB.ref(`userServers/${fbUID}/${sid}`).remove(); }
+  function rename(sid, rawName){
+    const name = cleanName(rawName), i = S.info[sid];
+    if(!name || !i) return Promise.reject(new Error('Cannot rename'));
+    const up = { [`servers/${sid}/name`]: name };
+    if(i.visibility === 'friends') up[`serverIndex/${i.ownerFid}/${sid}/name`] = name;
+    return fbDB.ref().update(up);
+  }
+  function setVisibility(sid, vis){
+    const i = S.info[sid]; if(!i) return Promise.reject(new Error('Unknown server'));
+    return fbDB.ref().update({ [`servers/${sid}/visibility`]: vis, [`serverIndex/${i.ownerFid}/${sid}`]: vis === 'friends' ? { name:i.name } : null });
+  }
+  function destroy(sid){
+    const i = S.info[sid]; if(!i) return Promise.reject(new Error('Unknown server'));
+    try{ localStorage.removeItem('vf_room_' + sid); }catch(e){}
+    return fbDB.ref().update({ [`worlds/${sid}`]:null, [`servers/${sid}`]:null, [`serverIndex/${i.ownerFid}/${sid}`]:null, [`userServers/${fbUID}/${sid}`]:null });
+  }
+  function view(){
+    const fv = FriendsNet.view();
+    const inside = (sid)=> fv.friends.filter(f=> f.presence && f.presence.online && f.presence.room === sid).map(f=>f.name);
+    const mine = Object.keys(S.mine).map(sid=>{
+      const i = S.info[sid] || null;
+      return { sid, owner:!!S.mine[sid].owner, t:S.mine[sid].t, name:(i && i.name) || null, visibility:i ? i.visibility : null, legacy:!i, friendsInside:inside(sid) };
+    }).sort((a,b)=> (b.owner?1:0) - (a.owner?1:0) || b.t - a.t);
+    const friends = [];
+    for(const f of fv.friends){
+      const idx = S.idx[f.id] || {};
+      for(const sid of Object.keys(idx)) if(SID_RE.test(sid) && idx[sid] && typeof idx[sid].name === 'string')
+        friends.push({ sid, name:idx[sid].name.slice(0,24), ownerName:f.name, joined:!!S.mine[sid], friendsInside:inside(sid) });
+    }
+    return { ok:S.ok, error:S.error, mine, friends, ownedCount:mine.filter(m=>m.owner).length, MAX_OWNED };
+  }
+  return { start, create, remember, forget, rename, setVisibility, destroy, label, view, SID_RE,
+           subscribe:(fn)=>{ listeners.add(fn); return ()=>listeners.delete(fn); } };
+})();
 
 /* -------------------------------------------------------------------------
    CRAFTING SYSTEM — shaped 3x3 recipes (Minecraft-style: layout matters).
@@ -9471,6 +9793,7 @@ class Game{
         this._sleepBed = {x,y,z};
         this._sleepPos = {x:this.pos.x, y:this.pos.y, z:this.pos.z};
         this._sleepT = 0;
+        this._skipWarned = false;
         this._setSleepFlag(true);
         this.addChatLine('System', 'Spawn point set. You are sleeping. Move away or click the bed again to get up.', false);
         this._announceSleep();
@@ -9526,26 +9849,35 @@ class Game{
     const c = this._sleepCounts();
     this.addChatLine('System', `Sleeping: ${c.sleeping}/${c.total} players in bed.`, false);
   }
+  _setSleepVisual(p, on){ p.sleeping = !!on; this._drawTag(p); }
+  _drawTag(p){
+    const c = p.tagCanvas; if(!c || !p.tagTex) return;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    const txt = (p.name || 'Player') + (p.sleeping ? ' zzz' : '');
+    let fs = 32;
+    ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+    ctx.font = `${fs}px 'VoxelPixel', monospace`;
+    while(ctx.measureText(txt).width > 240 && fs > 14){ fs -= 2; ctx.font = `${fs}px 'VoxelPixel', monospace`; }
+    ctx.strokeText(txt, 128, 40); ctx.fillText(txt, 128, 40);
+    p.tagTex.needsUpdate = true;
+  }
   _checkAllAsleep(){
-    if(!ONLINE_MODE || !WORLD_CLOCK || !this.sleeping || this._skipPending || !fbDB) return;
+    // The skip itself is done by the Cloud Function (functions/index.js), which checks that every
+    // player in the room is asleep and then advances worlds/<room>/clock/skip. The client only
+    // watches: if everybody is in bed and the night is still there after 10s, say why.
+    if(!ONLINE_MODE || !WORLD_CLOCK || !this.sleeping || this._skipWatch || this._skipWarned) return;
     const c = this._sleepCounts();
     if(c.sleeping < c.total) return;
-    this._skipPending = true;
-    const guard = setTimeout(()=>{ this._skipPending = false; }, 10000);
-    fbDB.ref(`worlds/${WORLD_ID}/clock/skip`).transaction(cur=>{
-      const skip = (typeof cur === 'number' && Number.isFinite(cur) && cur >= 0) ? cur : 0;
-      const elapsed = (Date.now() + WORLD_CLOCK.offset - WORLD_CLOCK.created) / 1000 + skip;
-      const tm = (((0.28 + elapsed / this.DAY_LENGTH) % 1) + 1) % 1;
-      if(tm >= 0.25 && tm <= 0.75) return;                 // already day (another client got there first): abort
-      const frac = tm > 0.75 ? (1 - tm + 0.27) : (0.27 - tm); // forward to 0.27, same morning point as single player
-      return skip + frac * this.DAY_LENGTH;
-    }, (err)=>{
-      clearTimeout(guard); this._skipPending = false;
-      if(err){
-        console.warn('night skip rejected', err);
-        this.addChatLine('System', 'Could not skip the night: add the "clock" rule to your database rules.', false);
+    this._skipWatch = setTimeout(()=>{
+      this._skipWatch = null;
+      if(!this.sleeping || !(this.dayTime < 0.25 || this.dayTime > 0.75)) return;
+      const c2 = this._sleepCounts();
+      if(c2.sleeping >= c2.total){
+        this._skipWarned = true;
+        this.addChatLine('System', 'Everyone is in bed but the server did not skip the night. Is the Cloud Function deployed?', false);
       }
-    }, false);
+    }, 10000);
   }
   _tickSleep(delta){
     if(!this.sleeping) return;
@@ -10828,7 +11160,7 @@ class Game{
     safe(()=>this._leaveMultiplayer());
     safe(()=>{ if(this._autosaveInterval) clearInterval(this._autosaveInterval); });
     safe(()=>document.exitPointerLock());
-    FS_WANTED = false; FS_SYSTEM = false; fsDisarm();
+    FS_WANTED = false; FS_SYSTEM = false; fsDisarm(); wlRelease();
     safe(()=>{ if(document.fullscreenElement) document.exitFullscreen(); });
     safe(()=>{ if(this.meshPool) this.meshPool.dispose(); });
     safe(()=>{
@@ -11843,6 +12175,16 @@ class Game{
   /* ---------------- Multiplayer (Firebase Realtime Database) ---------------- */
   initMultiplayer(){
     if(!ONLINE_MODE) return;
+    FriendsNet.start(); FriendsNet.setRoom(WORLD_ID);
+    // the owner can delete a server while people are inside: send them back to the menu
+    let hadSeed = false;
+    fbDB.ref(`worlds/${WORLD_ID}/meta/seed`).on('value', snap=>{
+      if(snap.exists()){ hadSeed = true; return; }
+      if(hadSeed && !this._quitting){
+        this.addChatLine('System', 'This server was closed by its owner. Returning to the menu...', false);
+        setTimeout(()=>{ if(!this._quitting) this.saveAndQuit(); }, 3000);
+      }
+    });
     const myRef = fbDB.ref(`worlds/${WORLD_ID}/players/${fbUID}`);
     myRef.onDisconnect().remove();
 
@@ -11879,10 +12221,14 @@ class Game{
     const sleepRef = fbDB.ref(`worlds/${WORLD_ID}/sleeping`);
     sleepRef.on('child_added', snap=>{
       if(snap.key === fbUID) return;
-      this._sleepers.add(snap.key); this._announceSleep(); this._checkAllAsleep();
+      this._sleepers.add(snap.key);
+      const sp = this.otherPlayers.get(snap.key); if(sp) this._setSleepVisual(sp, true);
+      this._announceSleep(); this._checkAllAsleep();
     }, err=>console.warn('sleeping listener denied', err));
     sleepRef.on('child_removed', snap=>{
-      this._sleepers.delete(snap.key); this._announceSleep();
+      this._sleepers.delete(snap.key);
+      const sp = this.otherPlayers.get(snap.key); if(sp) this._setSleepVisual(sp, false);
+      this._announceSleep();
     });
     fbDB.ref(`worlds/${WORLD_ID}/clock/skip`).on('value', snap=>{
       if(!WORLD_CLOCK) return;
@@ -11891,6 +12237,7 @@ class Game{
       const old = WORLD_CLOCK.skip || 0;
       WORLD_CLOCK.skip = nv;
       if(nv > old && this.sleeping) this.addChatLine('System', 'Everyone is asleep: the night passes.', false);
+      if(nv > old && this._skipWatch){ clearTimeout(this._skipWatch); this._skipWatch = null; }
     }, err=>console.warn('clock listener denied', err));
 
     // PvP hits aimed at me, and what other players are currently breaking
@@ -11978,6 +12325,7 @@ class Game{
     this._connRef.on('value', s=>{
       if(s.val() === true){
         myRef.onDisconnect().remove();
+        if(this.sleeping) this._setSleepFlag(true); // onDisconnect removed my flag while offline
         const writeFull = ()=> myRef.set(fullRecord()).catch(err=>onWriteFail(err, writeFull));
         writeFull();
         this._publishMySkin();
@@ -12086,10 +12434,12 @@ class Game{
   // Leave the room cleanly (called when quitting to the menu)
   _leaveMultiplayer(){
     if(!ONLINE_MODE || !fbDB) return;
+    FriendsNet.setRoom(null);
     try{
       const base = `worlds/${WORLD_ID}`;
       ['blocks','players','chat','skins','bustpaints','drops','mining','mobs','sleeping'].forEach(p=> fbDB.ref(`${base}/${p}`).off());
       fbDB.ref(`${base}/clock/skip`).off();
+      fbDB.ref(`${base}/meta/seed`).off();
       const mySleep = fbDB.ref(`${base}/sleeping/${fbUID}`);
       mySleep.onDisconnect().cancel(); mySleep.remove().catch(()=>{});
       this.sleeping = false; this._sleepers = new Set();
@@ -12158,10 +12508,11 @@ class Game{
       buf: [{ t: performance.now(), x:x0, y:y0, z:z0, yaw: Number.isFinite(data.yaw)?data.yaw:0, pitch: Number.isFinite(data.pitch)?data.pitch:0 }],
       name: data.name||'Player', playerId: data.playerId||null,
       style: data.model === 'girl' ? 'girl' : 'boy', heldId: 0, heldObj: null, lastData: data, heldRaw: data.held,
-      crouching: !!data.crouch, _crouchPose: data.crouch ? 1 : 0, tag: tagSprite,
+      crouching: !!data.crouch, _crouchPose: data.crouch ? 1 : 0, tag: tagSprite, tagCanvas, tagTex,
       swingSeq: Number.isFinite(data.swing) ? data.swing : null, mineT: 0,
     });
     this.otherPlayers.get(uid).lastSeen = performance.now();
+    if(this._sleepers && this._sleepers.has(uid)) this._setSleepVisual(this.otherPlayers.get(uid), true);
     setModelHeld(this.otherPlayers.get(uid), data.held);
     setModelArmor(this.otherPlayers.get(uid), data.armor);
   }
@@ -12360,7 +12711,7 @@ class Game{
         else p.current.set(x,y,z);
         const spd = Math.hypot(dx, dz) / Math.max(0.001, delta);
         p.spd += (spd - p.spd) * Math.min(1, delta*12);
-        p.moving = p.spd > 0.6;
+        p.moving = !p.sleeping && p.spd > 0.6;
         p.ryaw = yaw; p.rpitch = pitch;
       } else {
         p.current.lerp(p.target, Math.min(1, delta*10));
@@ -12372,11 +12723,12 @@ class Game{
       }
       p.group.position.copy(p.current);
       p.group.rotation.y = p.ryaw;
-      p.group.rotation.x += ((p.swimming ? -1.25 : 0) - p.group.rotation.x) * Math.min(1, delta*8);
-      p.group.position.y += (-p.group.rotation.x)*0.35;
+      // swimming tips the model face-down (negative x); a sleeper lies on its back (positive x)
+      p.group.rotation.x += ((p.sleeping ? 1.45 : (p.swimming ? -1.25 : 0)) - p.group.rotation.x) * Math.min(1, delta*8);
+      { const rx = p.group.rotation.x; p.group.position.y += rx > 0 ? 0.3*Math.min(1, rx/1.45) : (-rx)*0.35; }
       const kc = p._crouchPose = (p._crouchPose||0) + ((p.crouching && !p.swimming ? 1 : 0) - (p._crouchPose||0)) * ANIM.k(12, delta);
       if(p.tag) p.tag.position.y = 2.15 - 0.3*kc;
-      p.parts.head.rotation.x = Math.max(-1.2, Math.min(1.2, p.rpitch)) - p.group.rotation.x*0.8;
+      p.parts.head.rotation.x = p.sleeping ? 0 : (Math.max(-1.2, Math.min(1.2, p.rpitch)) - p.group.rotation.x*0.8);
       if(p.moving) p.animT += delta*(4 + 1.2*Math.min(p.spd, 8));
       if(p.mining || p.mineT > 0){ // finish the current swing after mining stops
         p.mineT = (p.mineT || 0) + delta/0.4;
@@ -12405,7 +12757,7 @@ class Game{
     // Rebuild the rows only when the roster changes. Rebuilding every few frames
     // (as before) swallowed taps on "+ Friend"; coordinates are updated in place.
     let sig = ONLINE_MODE + '|' + PLAYER_NAME;
-    for(const [uid,p] of this.otherPlayers) sig += '|' + uid + ':' + (p.name||'') + ':' + (p.playerId||'');
+    for(const [uid,p] of this.otherPlayers) sig += '|' + uid + ':' + (p.name||'') + ':' + (p.playerId||'') + ':' + FriendsNet.statusOf(p.playerId);
     if(sig !== this._plSig){
       this._plSig = sig;
       let html = `<div class="plEntry"><span class="plName"><span class="plDot"></span>${escapeHtml(PLAYER_NAME)} (you)</span><span class="plPos" data-self="1"></span></div>`;
@@ -12414,18 +12766,17 @@ class Game{
         const friendId = p.playerId || null;
         html += `<div class="plEntry">
         <span class="plName"><span class="plDot" style="background:#7fd0ff"></span>${escapeHtml(displayName)}</span>
-        ${friendId ? `<span class="plFriendBtn" data-friendid="${escapeHtml(friendId)}" data-friendname="${escapeHtml(displayName)}">+ Friend</span>` : ''}
+        ${friendId && friendId !== PLAYER_ID ? FriendsNet.buttonHtml(friendId) : ''}
         <span class="plPos" data-uid="${escapeHtml(uid)}"></span>
       </div>`;
       }
       body.innerHTML = html;
-      body.querySelectorAll('.plFriendBtn').forEach(btn=>{
-        btn.addEventListener('click', ()=>{
-          const id = btn.dataset.friendid, name = btn.dataset.friendname;
-          addFriend(id, name);
-          btn.innerHTML = 'Added ' + ic('check');
-          btn.style.pointerEvents = 'none';
-          btn.style.opacity = '0.6';
+      body.querySelectorAll('.plFriendBtn[data-friendid]').forEach(btn=>{
+        btn.addEventListener('click', async ()=>{
+          btn.style.pointerEvents = 'none'; btn.style.opacity = '0.6';
+          const r = await FriendsNet.sendRequest(btn.dataset.friendid);
+          btn.textContent = r.ok ? 'Sent' : 'Failed';
+          if(!r.ok){ btn.title = r.text; btn.style.pointerEvents = 'auto'; }
         });
       });
     }
@@ -12437,7 +12788,7 @@ class Game{
       if(p) el.textContent = this._fmtPos(p.current.x, p.current.y, p.current.z);
     });
     const hdr = document.querySelector('#playerListPanel h4');
-    if(hdr) hdr.textContent = ONLINE_MODE ? ('ROOM ' + WORLD_ID) : 'PLAYERS';
+    if(hdr) hdr.textContent = ONLINE_MODE ? ('SERVER ' + (ServersNet.label(WORLD_ID) || WORLD_ID)) : 'PLAYERS';
     const myRow = document.getElementById('myUidRow');
     if(myRow) myRow.textContent = `Your friend ID: ${PLAYER_ID}`;
   }
@@ -14521,6 +14872,7 @@ function warmAllBlockMaterialsOnGPU(game){
 // stays windowed. The existing window 'resize' handlers refit the canvas.
 function enterFullscreen(){
   FS_WANTED = true; FS_SYSTEM = false;
+  wlAcquire();
   try{
     if(document.fullscreenElement || document.webkitFullscreenElement) return;
     const el = document.documentElement;
@@ -14585,10 +14937,31 @@ document.addEventListener('visibilitychange', ()=>{
     if(FS_WANTED && now - FS_EXIT_AT < 2000) fsMarkSystem();
   } else {
     fsRetry(null); // may be refused without a gesture; the armed listeners cover that
+    if(WL_WANTED) wlAcquire();
   }
 });
 window.addEventListener('pageshow', ()=> fsRetry(null));
 window.addEventListener('focus', ()=> fsRetry(null));
+
+// Screen Wake Lock: keeps the screen on while a game session runs, so the device does not
+// auto-lock mid-game (which also drops fullscreen). The browser releases it whenever the
+// page is hidden, so it is requested again when the page becomes visible.
+let WL_SENTINEL = null, WL_WANTED = false;
+async function wlAcquire(){
+  WL_WANTED = true;
+  try{
+    if(!('wakeLock' in navigator) || WL_SENTINEL || document.hidden) return;
+    const sentinel = await navigator.wakeLock.request('screen');
+    if(!WL_WANTED){ sentinel.release().catch(()=>{}); return; }
+    WL_SENTINEL = sentinel;
+    sentinel.addEventListener('release', ()=>{ if(WL_SENTINEL === sentinel) WL_SENTINEL = null; });
+  }catch(e){ /* unsupported, insecure context or denied: harmless */ }
+}
+function wlRelease(){
+  WL_WANTED = false;
+  const sentinel = WL_SENTINEL; WL_SENTINEL = null;
+  if(sentinel) sentinel.release().catch(()=>{});
+}
 
 // Shared day/night clock for online rooms. Every client derives dayTime from the
 // room's server-side creation time (meta/created, already required by the rules),
@@ -14757,60 +15130,33 @@ async function launchGame(){
   gameInstance.canvas.focus();
 }
 
-// Generates a 4-character room code (uppercase letters + digits, no
-// ambiguous 0/O/1/I) e.g. "K7QZ".
-function generateRoomCode(){
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for(let i=0;i<4;i++) code += chars[Math.floor(Math.random()*chars.length)];
-  return code;
-}
-
-async function createRoom(){
-  const status = document.getElementById('menuStatus');
-  const ok = initFirebase();
-  if(!ok){
-    status.textContent = 'No Firebase config set — starting offline instead.';
-    status.style.color = '#e0a24a';
-    ONLINE_MODE = false;
-    setTimeout(launchGame, 700);
-    return;
-  }
+// Creates a persistent, named server (see ServersNet) and starts playing in it.
+async function createServer(name, visibility){
+  const status = document.getElementById('serverStatus');
+  const say = (t, c)=>{ status.textContent = t; status.style.color = c || '#8892ab'; };
+  if(!initFirebase()){ say('No Firebase config set: servers need the database.', '#e0a24a'); return; }
   try{
-    status.textContent = 'Creating room…';
-    const cred = await fbAuth.signInAnonymously();
-    fbUID = cred.user.uid;
+    say('Creating server...');
+    const r = await ServersNet.create(name, visibility, parseSeedInput() ?? Math.floor(Math.random()*1000000));
     ONLINE_MODE = true;
-
-    // pick a fresh 4-char code, retrying on the rare collision with an existing room
-    let code;
-    for(let tries=0; tries<20; tries++){
-      code = generateRoomCode();
-      const snap = await fbDB.ref(`worlds/${code}/meta`).get();
-      if(!snap.exists()) break;
-    }
-    WORLD_ID = code;
-    WORLD_SEED = parseSeedInput() ?? Math.floor(Math.random()*1000000);
+    WORLD_ID = r.sid;
+    WORLD_SEED = r.seed;
     WORLD_TYPE = 'default'; // online worlds don't sync a world type yet
-    await fbDB.ref(`worlds/${WORLD_ID}/meta`).set({ seed: WORLD_SEED, created: firebase.database.ServerValue.TIMESTAMP });
-
-    status.textContent = `Room created: ${WORLD_ID} — share this code with friends!`;
-    status.style.color = 'var(--vf-green)';
+    document.getElementById('serversPanel').style.display = 'none';
+    const ms = document.getElementById('menuStatus');
+    ms.textContent = 'Server created. Loading world...'; ms.style.color = 'var(--vf-green)';
     launchGame();
   }catch(e){
     console.warn(e);
-    status.textContent = 'Could not create room — starting offline instead.';
-    status.style.color = '#d1495b';
-    ONLINE_MODE = false;
-    setTimeout(launchGame, 900);
+    say((e && e.message) ? e.message : 'Could not create the server.', '#d1495b');
   }
 }
 
 async function joinRoom(rawCode){
   const status = document.getElementById('menuStatus');
   const code = (rawCode||'').trim().toUpperCase();
-  if(code.length !== 4){
-    status.textContent = 'Enter the 4-character room code.';
+  if(code.length < 4 || code.length > 10){
+    status.textContent = 'Enter a server ID (4 to 10 characters).';
     status.style.color = '#e0a24a';
     return;
   }
@@ -14829,12 +15175,13 @@ async function joinRoom(rawCode){
 
     const seedSnap = await fbDB.ref(`worlds/${code}/meta/seed`).get();
     if(!seedSnap.exists()){
-      status.textContent = `Room "${code}" not found.`;
+      status.textContent = `Server "${code}" not found.`;
       status.style.color = '#d1495b';
       return;
     }
     ONLINE_MODE = true;
     WORLD_ID = code;
+    ServersNet.remember(code); // lands in My servers, so no code is needed next time
     WORLD_SEED = seedSnap.val();
     WORLD_TYPE = 'default';
 
@@ -15174,9 +15521,9 @@ window.addEventListener('DOMContentLoaded', ()=>{
     PLAYER_NAME = name || ('Player'+Math.floor(Math.random()*1000));
     localStorage.setItem('vf_name', PLAYER_NAME);
   };
-  document.getElementById('createRoomBtn').addEventListener('click', ()=>{
+  document.getElementById('openServersBtn').addEventListener('click', ()=>{
     prepOnline();
-    createRoom();
+    window.vfOpenServers();
   });
   document.getElementById('joinRoomBtn').addEventListener('click', ()=>{
     const rc = document.getElementById('roomCodeInput');
@@ -15189,7 +15536,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
   });
   document.getElementById('roomCodeInput').addEventListener('input', (e)=>{
     const v = e.target.value.toUpperCase();
-    e.target.value = /^[\d=\-]*$/.test(v) ? v.slice(0,24) : v.slice(0,4); // digits, = and - are allowed up to 24 only so the secret codes fit
+    e.target.value = /^[\d=\-]*$/.test(v) ? v.slice(0,24) : v.slice(0,10); // digits, = and - are allowed up to 24 only so the secret codes fit
   });
   document.getElementById('soloBtn').addEventListener('click', ()=>{
     const name = document.getElementById('nameInput').value.trim();
@@ -15237,68 +15584,183 @@ window.addEventListener('DOMContentLoaded', ()=>{
     document.getElementById('savedWorldsPanel').style.display = 'none';
   });
 
-  // ---------- Friends panel (manual add-by-ID, works fully offline) ----------
-  function renderFriendsList(){
-    const list = getFriends();
-    const body = document.getElementById('friendsList');
-    if(list.length===0){
-      body.innerHTML = '<div style="font-size:11px; color:#6b7590; text-align:center; padding:10px 0;">No friends added yet. Ask a friend for their ID and add it above.</div>';
-      return;
-    }
-    body.innerHTML = '';
-    list.slice().sort((a,b)=>b.added-a.added).forEach(f=>{
-      const row = document.createElement('div');
-      row.className = 'friendRow';
-      row.innerHTML = `<span><span class="frName">${escapeHtml(f.name)}</span><br><span class="frId">${escapeHtml(f.id)}</span></span>`;
-      const rm = document.createElement('button');
-      rm.className = 'frRemove'; rm.textContent = 'Remove';
-      rm.onclick = ()=>{ removeFriend(f.id); renderFriendsList(); };
-      row.appendChild(rm);
-      body.appendChild(row);
-    });
+  // ---------- Friends panel (server backed: requests, presence, join) ----------
+  const friendsPanelEl = document.getElementById('friendsPanel');
+  const relTime = (t)=>{
+    if(!Number.isFinite(t)) return '';
+    const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if(m < 1) return 'just now';
+    if(m < 60) return m + ' min ago';
+    if(m < 1440) return Math.round(m/60) + ' h ago';
+    return Math.round(m/1440) + ' d ago';
+  };
+  function joinFriendRoom(code){
+    friendsPanelEl.style.display = 'none';
+    const name = document.getElementById('nameInput').value.trim();
+    PLAYER_NAME = name || ('Player'+Math.floor(Math.random()*1000));
+    localStorage.setItem('vf_name', PLAYER_NAME);
+    joinRoom(code);
   }
+  function renderFriends(){
+    const v = FriendsNet.view();
+    document.getElementById('friendsUidNote').textContent = `Your friend ID: ${PLAYER_ID} - share it so others can add you` + (v.idChanged ? ' (new ID: the old one belonged to another account)' : '');
+    const btn = document.getElementById('menuFriendsBtn');
+    btn.textContent = v.requests.length ? `Friends (${v.requests.length})` : 'Friends';
+
+    const reqHead = document.getElementById('friendRequestsHead'), reqBody = document.getElementById('friendRequests');
+    reqHead.style.display = v.requests.length ? '' : 'none';
+    reqBody.innerHTML = '';
+    v.requests.forEach(r=>{
+      const row = document.createElement('div'); row.className = 'friendRow';
+      row.innerHTML = `<span><span class="frName">${escapeHtml(r.name)}</span><br><span class="frId">${escapeHtml(r.id)}</span></span><span class="frBtns"></span>`;
+      const box = row.querySelector('.frBtns');
+      const yes = document.createElement('button'); yes.className = 'frBtn'; yes.textContent = 'Accept';
+      yes.onclick = ()=>{ yes.disabled = true; FriendsNet.accept(r.id).catch(()=>{ yes.disabled = false; }); };
+      const no = document.createElement('button'); no.className = 'frRemove'; no.textContent = 'Decline';
+      no.onclick = ()=>{ FriendsNet.decline(r.id).catch(()=>{}); };
+      box.appendChild(yes); box.appendChild(no);
+      reqBody.appendChild(row);
+    });
+
+    const body = document.getElementById('friendsList');
+    if(!v.ok){
+      body.innerHTML = `<div style="font-size:11px; color:#e0a24a; text-align:center; padding:10px 0;">${escapeHtml(v.error || 'Connecting...')}</div>`;
+    } else if(v.friends.length === 0){
+      body.innerHTML = '<div style="font-size:11px; color:#6b7590; text-align:center; padding:10px 0;">No friends yet. Send a request with their ID, or use + Friend in a room.</div>';
+    } else {
+      body.innerHTML = '';
+      v.friends.forEach(f=>{
+        const pr = f.presence, online = !!(pr && pr.online), room = online && pr.room ? pr.room : null;
+        const sub = online ? (room ? `In server ${ServersNet.label(room) || room}` : 'Online') : (pr && pr.t ? 'Last seen ' + relTime(pr.t) : 'Offline');
+        const row = document.createElement('div'); row.className = 'friendRow';
+        row.innerHTML = `<span><span class="frDot${online ? ' on' : ''}"></span><span class="frName">${escapeHtml(f.name)}</span><br><span class="frId">${escapeHtml(f.id)}</span> <span class="frSub">${escapeHtml(sub)}</span></span><span class="frBtns"></span>`;
+        const box = row.querySelector('.frBtns');
+        if(room){
+          const j = document.createElement('button'); j.className = 'frBtn'; j.textContent = 'Join';
+          j.onclick = ()=> joinFriendRoom(room);
+          box.appendChild(j);
+        }
+        const rm = document.createElement('button'); rm.className = 'frRemove'; rm.textContent = 'Remove';
+        rm.onclick = ()=>{ if(confirm(`Remove ${f.name} from your friends?`)) FriendsNet.remove(f.id).catch(()=>{}); };
+        box.appendChild(rm);
+        body.appendChild(row);
+      });
+    }
+
+    // one-time import of the old local-only list
+    const imp = document.getElementById('friendImportRow');
+    const legacy = getFriends().filter(f=> f && FriendsNet.FID_RE.test(f.id) && f.id !== PLAYER_ID && !v.friends.some(x=>x.id===f.id));
+    if(v.ok && legacy.length && !localStorage.getItem('vf_friends_imported')){
+      imp.style.display = '';
+      imp.innerHTML = `Found ${legacy.length} friend(s) from the old list. <span class="plFriendBtn" id="importFriendsBtn" style="font-size:10px; padding:3px 8px;">Send requests</span>`;
+      document.getElementById('importFriendsBtn').onclick = async ()=>{
+        imp.textContent = 'Sending...';
+        let sent = 0;
+        for(const f of legacy){ const r = await FriendsNet.sendRequest(f.id); if(r.ok) sent++; }
+        localStorage.setItem('vf_friends_imported', '1');
+        imp.textContent = `Sent ${sent} of ${legacy.length} requests. The rest were not found or already pending.`;
+      };
+    } else if(!imp.textContent.startsWith('Sent')) {
+      imp.style.display = 'none';
+    }
+  }
+  FriendsNet.subscribe(renderFriends);
   document.getElementById('menuFriendsBtn').addEventListener('click', ()=>{
-    document.getElementById('friendsUidNote').textContent = `Your friend ID: ${PLAYER_ID} — share this so others can add you`;
     document.getElementById('addFriendStatus').textContent = '';
     document.getElementById('friendIdInput').value = '';
-    renderFriendsList();
-    document.getElementById('friendsPanel').style.display = 'flex';
+    renderFriends();
+    friendsPanelEl.style.display = 'flex';
+    FriendsNet.start();
   });
   document.getElementById('closeFriends').addEventListener('click', ()=>{
-    document.getElementById('friendsPanel').style.display = 'none';
+    friendsPanelEl.style.display = 'none';
   });
   document.getElementById('friendIdInput').addEventListener('input', (e)=>{
     e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);
   });
-  function submitAddFriend(){
+  async function submitAddFriend(){
     const status = document.getElementById('addFriendStatus');
     const id = document.getElementById('friendIdInput').value.trim();
-    if(!id || id.length<4){
-      status.textContent = 'Enter a valid friend ID (at least 4 characters).';
-      status.style.color = '#e0a24a';
-      return;
-    }
-    if(id === PLAYER_ID){
-      status.textContent = "That's your own friend ID.";
-      status.style.color = '#e0a24a';
-      return;
-    }
-    if(getFriends().some(f=>f.id===id)){
-      status.textContent = 'Already in your friends list.';
-      status.style.color = '#e0a24a';
-      return;
-    }
-    addFriend(id, (document.getElementById('friendNameInput').value.trim()) || ('Player '+id.slice(0,4)));
-    document.getElementById('friendIdInput').value = '';
-    document.getElementById('friendNameInput').value = '';
-    status.innerHTML = 'Friend added ' + ic('check');
-    status.style.color = 'var(--vf-green)';
-    renderFriendsList();
+    status.style.color = '#8892ab'; status.textContent = 'Sending...';
+    const r = await FriendsNet.sendRequest(id);
+    status.textContent = r.text;
+    status.style.color = r.ok ? 'var(--vf-green)' : '#e0a24a';
+    if(r.ok) document.getElementById('friendIdInput').value = '';
   }
   document.getElementById('addFriendBtn').addEventListener('click', submitAddFriend);
   document.getElementById('friendIdInput').addEventListener('keydown', (e)=>{
     if(e.key==='Enter') submitAddFriend();
   });
+  // ---------- Servers panel ----------
+  const serversPanelEl = document.getElementById('serversPanel');
+  function joinServerById(sid){
+    serversPanelEl.style.display = 'none';
+    const name = document.getElementById('nameInput').value.trim();
+    PLAYER_NAME = name || ('Player'+Math.floor(Math.random()*1000));
+    localStorage.setItem('vf_name', PLAYER_NAME);
+    joinRoom(sid);
+  }
+  function srvRow(title, subText, buttons){
+    const row = document.createElement('div'); row.className = 'friendRow';
+    row.innerHTML = `<span><span class="frName">${escapeHtml(title)}</span><br><span class="frSub">${escapeHtml(subText)}</span></span><span class="frBtns"></span>`;
+    const box = row.querySelector('.frBtns');
+    buttons.forEach(([text, cls, fn])=>{
+      const b = document.createElement('button'); b.className = cls; b.textContent = text; b.onclick = fn; box.appendChild(b);
+    });
+    return row;
+  }
+  const srvFail = (e)=>{ const st = document.getElementById('serverStatus'); st.style.color = '#d1495b'; st.textContent = 'That did not work: ' + ((e && e.message) || 'permission denied'); };
+  function renderServers(){
+    const v = ServersNet.view();
+    const mineBox = document.getElementById('myServersList'), frBox = document.getElementById('friendServersList');
+    document.getElementById('createServerBtn').disabled = !v.ok;
+    if(!v.ok){
+      const msg = `<div style="font-size:11px; color:#e0a24a; text-align:center; padding:10px 0;">${escapeHtml(v.error || 'Connecting...')}</div>`;
+      mineBox.innerHTML = msg; frBox.innerHTML = '';
+      return;
+    }
+    mineBox.innerHTML = '';
+    if(!v.mine.length) mineBox.innerHTML = '<div style="font-size:11px; color:#6b7590; text-align:center; padding:10px 0;">No servers yet. Create one above, or join with an ID from the main menu and it will be saved here.</div>';
+    v.mine.forEach(m=>{
+      const title = m.name || ('Room ' + m.sid);
+      const bits = [m.owner ? 'Yours' : (m.legacy ? 'Old room' : 'Joined'), m.visibility === 'friends' ? 'visible to friends' : (m.visibility === 'private' ? 'private' : null), 'ID ' + m.sid];
+      if(m.friendsInside.length) bits.push('inside: ' + m.friendsInside.join(', '));
+      const btns = [['Join', 'frBtn', ()=> joinServerById(m.sid)]];
+      if(m.owner && !m.legacy){
+        btns.push(['Rename', 'frBtn', ()=>{ const n = prompt('New server name', m.name || ''); if(n && n.trim()) ServersNet.rename(m.sid, n).catch(srvFail); }]);
+        btns.push([m.visibility === 'friends' ? 'Hide' : 'Share', 'frBtn', ()=> ServersNet.setVisibility(m.sid, m.visibility === 'friends' ? 'private' : 'friends').catch(srvFail)]);
+        btns.push(['Delete', 'frRemove', ()=>{ if(confirm(`Delete "${title}" and its world for everyone? This cannot be undone.`)) ServersNet.destroy(m.sid).catch(srvFail); }]);
+      } else {
+        btns.push(['Forget', 'frRemove', ()=>{ ServersNet.forget(m.sid).catch(srvFail); }]);
+      }
+      mineBox.appendChild(srvRow(title, bits.filter(Boolean).join(' - '), btns));
+    });
+    frBox.innerHTML = '';
+    if(!v.friends.length) frBox.innerHTML = '<div style="font-size:11px; color:#6b7590; text-align:center; padding:10px 0;">None yet. Friends who share a server will show up here.</div>';
+    v.friends.forEach(f=>{
+      const bits = [`by ${f.ownerName}`]; if(f.friendsInside.length) bits.push('inside: ' + f.friendsInside.join(', '));
+      frBox.appendChild(srvRow(f.name, bits.join(' - '), [['Join', 'frBtn', ()=> joinServerById(f.sid)]]));
+    });
+  }
+  ServersNet.subscribe(renderServers);
+  window.vfOpenServers = ()=>{
+    document.getElementById('serverStatus').textContent = '';
+    if(!document.getElementById('serverNameInput').value) document.getElementById('serverNameInput').value = (PLAYER_NAME + "'s server").slice(0,24);
+    renderServers();
+    serversPanelEl.style.display = 'flex';
+    ServersNet.start();
+  };
+  document.getElementById('closeServers').addEventListener('click', ()=>{ serversPanelEl.style.display = 'none'; });
+  document.getElementById('createServerBtn').addEventListener('click', ()=>{
+    createServer(document.getElementById('serverNameInput').value, document.getElementById('serverVisSelect').value);
+  });
+  document.getElementById('serverNameInput').addEventListener('keydown', (e)=>{
+    if(e.key === 'Enter') document.getElementById('createServerBtn').click();
+  });
+
+  // players who used friends before reconnect on load so requests and the badge show up in the menu
+  if(localStorage.getItem('vf_friends_net') === '1') FriendsNet.start();
+  renderFriends();
 
   // ---------- Menu "Settings" (accessible before joining any world) ----------
   document.getElementById('menuSettingsBtn').addEventListener('click', ()=>{
