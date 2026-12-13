@@ -1472,6 +1472,9 @@
       <button class="vf-btn primary" id="createServerBtn" style="width:auto; flex:none; padding-left:16px; padding-right:16px;">Create &amp; play</button>
     </div>
     <div id="serverStatus" style="font-size:11px; color:#8892ab; min-height:14px; margin-top:6px;"></div>
+    <div id="myAccountId" style="font-size:10px; color:#6b7590; margin-top:2px; user-select:text; -webkit-user-select:text; word-break:break-all;"></div>
+    <div style="font-size:11px; color:#e0742a; margin:12px 0 6px;">Featured</div>
+    <div id="featuredServersList" style="display:flex; flex-direction:column; gap:6px;"></div>
     <div style="font-size:11px; color:#8892ab; margin:12px 0 6px;">My servers</div>
     <div id="myServersList" style="display:flex; flex-direction:column; gap:6px; max-height:200px; overflow-y:auto;"></div>
     <div style="font-size:11px; color:#8892ab; margin:12px 0 6px;">Friends' servers</div>
@@ -6644,6 +6647,11 @@ const FriendsNet = (()=>{
    userServers/<uid>/<sid> {t, owner?}  each player's own "My servers" list, filled automatically on create/join
    A server id is the same value as the old room code: 10 random characters for new servers, 4 for old rooms.
 ------------------------------------------------------------------------- */
+// Always-available official server, pinned at the top of the Servers panel. It is an ordinary world
+// (worlds/MINEPLEX) with a fixed seed. Only an account listed in `admins` can open it the first time, and that
+// account becomes its owner (meta/owner), which unlocks gamemodes, kicks, bans and rules for them. Everyone
+// else just joins. `admins` are Firebase auth uids; database.rules.json enforces the same list server-side.
+const MINEPLEX = { sid:'MINEPLEX', name:'Mineplex', seed:20240613, admins:['r2ftzu1ha2vy'], blurb:'Official public server. Everyone plays in the same shared world.' };
 const ServersNet = (()=>{
   const SID_RE = /^[A-Z0-9]{4,10}$/;
   const MAX_OWNED = 8;
@@ -6721,6 +6729,7 @@ const ServersNet = (()=>{
   // name of a server if it is known (fetches it once in the background otherwise)
   function label(sid){
     if(!sid) return null;
+    if(sid === MINEPLEX.sid) return MINEPLEX.name;
     const i = S.info[sid]; if(i && i.name) return i.name;
     if(sid in S.cache) return S.cache[sid];
     if(fbDB && fbUID && !fetched.has(sid)){
@@ -6750,7 +6759,7 @@ const ServersNet = (()=>{
     return { sid, seed };
   }
   function remember(sid){
-    if(!fbDB || !fbUID || !SID_RE.test(sid)) return;
+    if(!fbDB || !fbUID || !SID_RE.test(sid) || sid === MINEPLEX.sid) return; // Mineplex is always pinned, never a saved entry
     fbDB.ref(`userServers/${fbUID}/${sid}/t`).set(TS()).catch(()=>{});
   }
   function forget(sid){ return fbDB.ref(`userServers/${fbUID}/${sid}`).remove(); }
@@ -6773,7 +6782,7 @@ const ServersNet = (()=>{
   function view(){
     const fv = FriendsNet.view();
     const inside = (sid)=> fv.friends.filter(f=> f.presence && f.presence.online && f.presence.room === sid).map(f=>f.name);
-    const mine = Object.keys(S.mine).map(sid=>{
+    const mine = Object.keys(S.mine).filter(sid=> sid !== MINEPLEX.sid).map(sid=>{
       const i = S.info[sid] || null;
       return { sid, owner:!!S.mine[sid].owner, t:S.mine[sid].t, name:(i && i.name) || null, visibility:i ? i.visibility : null, legacy:!i, friendsInside:inside(sid) };
     }).sort((a,b)=> (b.owner?1:0) - (a.owner?1:0) || b.t - a.t);
@@ -6783,7 +6792,8 @@ const ServersNet = (()=>{
       for(const sid of Object.keys(idx)) if(SID_RE.test(sid) && idx[sid] && typeof idx[sid].name === 'string')
         friends.push({ sid, name:idx[sid].name.slice(0,24), ownerName:f.name, joined:!!S.mine[sid], friendsInside:inside(sid) });
     }
-    return { ok:S.ok, error:S.error, mine, friends, ownedCount:mine.filter(m=>m.owner).length, MAX_OWNED };
+    const featured = [{ sid:MINEPLEX.sid, name:MINEPLEX.name, blurb:MINEPLEX.blurb, friendsInside:inside(MINEPLEX.sid) }];
+    return { ok:S.ok, error:S.error, featured, mine, friends, ownedCount:mine.filter(m=>m.owner).length, MAX_OWNED };
   }
   function reset(){
     unsub(subs); for(const b of infoSubs.values()) unsub(b); infoSubs.clear(); for(const b of idxSubs.values()) unsub(b); idxSubs.clear();
@@ -16077,7 +16087,17 @@ async function joinRoom(rawCode){
     const known = await new Promise(res=>{ const off = fbAuth.onAuthStateChanged(u=>{ setTimeout(()=>off()); res(u); }); });
     fbUID = (known || (await fbAuth.signInAnonymously()).user).uid;
 
-    const seedSnap = await fbDB.ref(`worlds/${code}/meta/seed`).get();
+    let seedSnap = await fbDB.ref(`worlds/${code}/meta/seed`).get();
+    if(!seedSnap.exists() && code === MINEPLEX.sid){
+      if(!MINEPLEX.admins.includes(fbUID)){
+        status.textContent = 'Mineplex is not open yet. Its owner has to open it first.';
+        status.style.color = '#e0a24a';
+        return;
+      }
+      // the owner opens Mineplex: fixed seed, and they become its owner
+      await fbDB.ref(`worlds/${code}/meta`).set({ seed:MINEPLEX.seed, created:firebase.database.ServerValue.TIMESTAMP, owner:fbUID }).catch(e=>console.warn('Mineplex open failed', e));
+      seedSnap = await fbDB.ref(`worlds/${code}/meta/seed`).get();
+    }
     if(!seedSnap.exists()){
       status.textContent = `Server "${code}" not found.`;
       status.style.color = '#d1495b';
@@ -16712,6 +16732,13 @@ window.addEventListener('DOMContentLoaded', ()=>{
     const v = ServersNet.view();
     const mineBox = document.getElementById('myServersList'), frBox = document.getElementById('friendServersList');
     document.getElementById('createServerBtn').disabled = !v.ok;
+    document.getElementById('myAccountId').textContent = fbUID ? 'Your account ID: ' + fbUID : '';
+    const featBox = document.getElementById('featuredServersList');
+    featBox.innerHTML = '';
+    v.featured.forEach(f=>{                         // pinned: always listed, cannot be renamed, forgotten or deleted
+      const bits = ['Official', f.blurb]; if(f.friendsInside.length) bits.push('inside: ' + f.friendsInside.join(', '));
+      featBox.appendChild(srvRow(f.name, bits.join(' - '), [['Join', 'frBtn', ()=> joinServerById(f.sid)]]));
+    });
     if(!v.ok){
       const msg = `<div style="font-size:11px; color:#e0a24a; text-align:center; padding:10px 0;">${escapeHtml(v.error || 'Connecting...')}</div>`;
       mineBox.innerHTML = msg; frBox.innerHTML = '';
