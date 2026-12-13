@@ -47,10 +47,10 @@
     background:#0a0c12;
     overflow:hidden;
   }
-  /* river-valley backdrop (assets/menu_bg.jpg) with a slow drift, then a soft vignette so the panels stay readable */
+  /* river-valley backdrop (assets/ui/Background.png) with a slow drift, then a soft vignette so the panels stay readable */
   #menuScreen::before{
     content:""; position:absolute; inset:-3%; z-index:0;
-    background:#7ec4f6 url('assets/menu_bg.jpg') center / cover no-repeat;
+    background:#7ec4f6 url('assets/ui/Background.png') center / cover no-repeat;
     animation:vfMenuDrift 46s ease-in-out infinite alternate;
   }
   #menuScreen::after{
