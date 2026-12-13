@@ -17235,25 +17235,21 @@ function parseFill(a, here){
   if(!(volume <= FILL_MAX)) return { error: 'Too big: ' + volume + ' blocks, the limit is ' + FILL_MAX + '.' };
   return { lo, hi, id, filter, volume };
 }
-function runFill(g, f){
-  const w = g.world, S = CHUNK_SIZE, changes = {}, small = f.volume <= 64;
-  let changed = 0, skipped = 0;
-  for(let x=f.lo[0]; x<=f.hi[0]; x++) for(let y=f.lo[1]; y<=f.hi[1]; y++) for(let z=f.lo[2]; z<=f.hi[2]; z++){
-    const ch = w.getChunk(Math.floor(x/S), Math.floor(y/S), Math.floor(z/S));
-    // an unloaded cell reads as air, so it can't be trusted for a filter or for filling with air
-    if(!(ch && ch.generated) && (f.filter !== null || f.id === 0)){ skipped++; continue; }
-    const cur = w.getBlock(x,y,z);
-    if(cur === f.id || (f.filter !== null && cur !== f.filter)) continue;
-    w.setBlock(x,y,z,f.id);
-    if(small) g.markChunkRebuildsAround(x,y,z); // big fills ride the normal rebuild queue that setBlock already feeds
-    const key = `${x}_${y}_${z}`;
-    g.blockDiffs[key] = f.id; changes[key] = f.id; changed++;
-    if(cur === 41) g.removeTorchLight(x,y,z);
-    if(f.id === 41) g.addTorchLight(x,y,z);
-    if(CARVABLE[cur] || CARVABLE[f.id]) g.carvings.clearAt(x,y,z,true);
-    if(LEAF_IDS.has(f.id)) g._scheduleLeafCheck(x,y,z);
-  }
-  const msg = (changed ? `Filled ${changed} block${changed === 1 ? '' : 's'}.` : 'Nothing to fill.') + (skipped ? ` ${skipped} skipped (chunk not loaded).` : '');
+// /fill history for /undo and /redo: per session, newest last, UNDO_MAX fills deep. Each entry is a flat list of
+// x, y, z, before, after. Only cells in generated chunks are recorded: an unloaded cell reads as air, so its real "before" is unknown.
+const UNDO_MAX = 20;
+const fillHist = g => g._fillHist || (g._fillHist = { undo: [], redo: [] });
+function setCell(g, x, y, z, cur, id, changes, urgent){
+  g.world.setBlock(x,y,z,id);
+  if(urgent) g.markChunkRebuildsAround(x,y,z); // big edits ride the normal rebuild queue that setBlock already feeds
+  const key = `${x}_${y}_${z}`;
+  g.blockDiffs[key] = id; changes[key] = id;
+  if(cur === 41) g.removeTorchLight(x,y,z);
+  if(id === 41) g.addTorchLight(x,y,z);
+  if(CARVABLE[cur] || CARVABLE[id]) g.carvings.clearAt(x,y,z,true);
+  if(LEAF_IDS.has(id)) g._scheduleLeafCheck(x,y,z);
+}
+function finishEdit(g, changes, changed, msg){
   if(!ONLINE_MODE || !changed){ g._say(msg); return; }
   const keys = Object.keys(changes).filter(k => FILL_SYNC_KEY.test(k)), local = changed - keys.length, jobs = [];
   for(let i=0;i<keys.length;i+=FILL_BATCH){
@@ -17261,6 +17257,132 @@ function runFill(g, f){
     jobs.push(fbDB.ref(`worlds/${WORLD_ID}/blocks`).update(part));
   }
   g._modWrite(Promise.all(jobs), msg + (local ? ` ${local} below y=0 stay local (server rule).` : ''));
+}
+const plural = n => `${n} block${n === 1 ? '' : 's'}`;
+function runFill(g, f){
+  const w = g.world, S = CHUNK_SIZE, changes = {}, rec = [], small = f.volume <= 64;
+  let changed = 0, skipped = 0, unrecorded = 0;
+  for(let x=f.lo[0]; x<=f.hi[0]; x++) for(let y=f.lo[1]; y<=f.hi[1]; y++) for(let z=f.lo[2]; z<=f.hi[2]; z++){
+    const ch = w.getChunk(Math.floor(x/S), Math.floor(y/S), Math.floor(z/S)), gen = !!(ch && ch.generated);
+    // an unloaded cell reads as air, so it can't be trusted for a filter or for filling with air
+    if(!gen && (f.filter !== null || f.id === 0)){ skipped++; continue; }
+    const cur = w.getBlock(x,y,z);
+    if(cur === f.id || (f.filter !== null && cur !== f.filter)) continue;
+    setCell(g, x, y, z, cur, f.id, changes, small);
+    changed++;
+    if(gen) rec.push(x, y, z, cur, f.id); else unrecorded++;
+  }
+  if(rec.length){
+    const h = fillHist(g);
+    h.undo.push(rec); if(h.undo.length > UNDO_MAX) h.undo.shift();
+    h.redo.length = 0; // a new fill ends the redo chain
+  }
+  finishEdit(g, changes, changed, (changed ? `Filled ${plural(changed)}.` : 'Nothing to fill.')
+    + (skipped ? ` ${skipped} skipped (chunk not loaded).` : '')
+    + (unrecorded ? ` ${unrecorded} in unloaded chunks can't be undone.` : ''));
+}
+function runHistory(g, undo){
+  const h = fillHist(g), from = undo ? h.undo : h.redo, to = undo ? h.redo : h.undo;
+  if(!from.length){ g._say(undo ? 'Nothing to undo.' : 'Nothing to redo.'); return; }
+  const rec = from.pop(), w = g.world, S = CHUNK_SIZE, changes = {}, small = rec.length <= 64 * 5;
+  let changed = 0, skipped = 0;
+  for(let i = undo ? rec.length - 5 : 0; undo ? i >= 0 : i < rec.length; i += undo ? -5 : 5){
+    const x = rec[i], y = rec[i+1], z = rec[i+2], target = undo ? rec[i+3] : rec[i+4];
+    const ch = w.getChunk(Math.floor(x/S), Math.floor(y/S), Math.floor(z/S));
+    if(!(ch && ch.generated)){ skipped++; continue; }
+    const cur = w.getBlock(x,y,z);
+    if(cur === target) continue;
+    setCell(g, x, y, z, cur, target, changes, small);
+    changed++;
+  }
+  to.push(rec); if(to.length > UNDO_MAX) to.shift();
+  finishEdit(g, changes, changed, (changed ? `${undo ? 'Undid' : 'Redid'} ${plural(changed)}.` : 'Nothing changed.')
+    + (skipped ? ` ${skipped} skipped (chunk not loaded).` : ''));
+}
+// /hub: builds the Mineplex spawn hub around the shared spawn column (worlds/<room>/meta/spawn). Offline it builds around you.
+// The floor top sits at the natural surface height of the spawn column, because players spawn at heightAt+2 and fall onto it.
+// hubBlueprint is pure: dx/dz are relative to the spawn column, dy 0 is the floor top, `stack` holds dy 1.. (a hole means air).
+function hubBlueprint(){
+  const R = 24, H = 14, ARM = R + 6, cols = new Map();
+  const col = (x, z) => { const k = x + ',' + z; let c = cols.get(k); if(!c){ c = { floor: 191, under: 0, stack: [] }; cols.set(k, c); } return c; };
+  const put = (x, y, z, id) => { const c = col(x, z); if(y === 0) c.floor = id; else c.stack[y-1] = id; };
+  // ids: 191 smooth_stone, 190 quartz_block, 197 gold_block, 222 concrete_gray, 42 stone_bricks, 10 water, 196 sea_lantern,
+  //      262 dark_oak_log, 186 spruce_planks, 187 birch_planks, 189 dark_oak_planks, 9 glass, 30 bookshelf
+  for(let x = -ARM; x <= ARM; x++) for(let z = -ARM; z <= ARM; z++){
+    const d = Math.hypot(x, z), arm = Math.abs(x) <= 2 || Math.abs(z) <= 2, inDisk = d < R;
+    if(!inDisk && !arm) continue;
+    const c = col(x, z), cut = Math.abs(x) <= 1 || Math.abs(z) <= 1;
+    let f = 191;
+    if(d <= 1.5) f = 197; else if(d <= 3.5) f = 190; else if(d >= 9 && d < 10) f = 190; else if(d >= R-4 && d < R-3) f = 222;
+    if(d >= R-1.5) f = 42;
+    if(d < 4.5) c.floor = f;
+    else if(d < 6.5 && !cut){ c.floor = 10; c.under = 190; }     // moat around the spawn pad, four bridges cross it
+    else if(arm) c.floor = (x === 0 || z === 0) ? 190 : 42;      // the four paths
+    else c.floor = f;
+  }
+  for(const [k, c] of cols){                                      // boundary wall, open where the paths leave
+    const [x, z] = k.split(',').map(Number), d = Math.hypot(x, z);
+    if(d >= R-1.5 && d < R && !(Math.abs(x) <= 2 || Math.abs(z) <= 2)) c.stack = [42, 42, 42];
+  }
+  for(const [x, z] of [[3,3],[3,-3],[-3,3],[-3,-3]]){ for(let y = 1; y <= 3; y++) put(x, y, z, 190); put(x, 4, z, 196); } // pad pillars
+  for(const [ax, az] of [[0,-1],[0,1],[1,0],[-1,0]]){             // gate arches
+    const lx = Math.abs(az), lz = Math.abs(ax), D = R - 1;
+    for(const l of [-3, 3]) for(let y = 1; y <= 5; y++) put(ax*D + lx*l, y, az*D + lz*l, 262);
+    for(let l = -2; l <= 2; l++) put(ax*D + lx*l, 5, az*D + lz*l, 42);
+    put(ax*D, 4, az*D, 196);
+  }
+  [[1,1,212],[1,-1,213],[-1,1,215],[-1,-1,214]].forEach(([sx, sz, roof]) => {   // four 7x7 huts
+    for(let lx = -3; lx <= 3; lx++) for(let lz = -3; lz <= 3; lz++){
+      const x = 12*sx + lx, z = 12*sz + lz, edge = Math.max(Math.abs(lx), Math.abs(lz)) === 3, corner = Math.abs(lx) === 3 && Math.abs(lz) === 3;
+      put(x, 0, z, 186);
+      if(edge) for(let y = 1; y <= 4; y++){
+        const side = Math.abs(lx) === 3 ? lz : lx;
+        let id = corner ? 262 : 187;
+        if(!corner && y >= 2 && y <= 3 && Math.abs(side) <= 1) id = 9;
+        if(lz === -sz*3 && lx === 0 && y <= 2) id = 0;            // doorway, facing the paths
+        put(x, y, z, id);
+      }
+      put(x, 5, z, 189);
+      if(Math.abs(lx) <= 2 && Math.abs(lz) <= 2) put(x, 6, z, roof);
+      if(Math.abs(lx) <= 1 && Math.abs(lz) <= 1) put(x, 7, z, roof);
+      if(lx === 0 && lz === 0){ put(x, 4, z, 196); put(x, 8, z, 196); }
+      if(lz === sz*2 && Math.abs(lx) <= 2){ put(x, 1, z, 30); put(x, 2, z, 30); }
+    }
+  });
+  for(let k = 0; k < 8; k++){                                      // lamp posts
+    const a = (22.5 + 45*k) * Math.PI / 180, x = Math.round(20*Math.cos(a)), z = Math.round(20*Math.sin(a));
+    for(let y = 1; y <= 3; y++) put(x, y, z, 262); put(x, 4, z, 196);
+  }
+  return { cols, R, H };
+}
+function runHub(g, cx, cz, y0){
+  const bp = hubBlueprint(), w = g.world, S = CHUNK_SIZE, changes = {}, rec = [];
+  let changed = 0, skipped = 0;
+  const put = (x, y, z, id) => {
+    if(y < MIN_Y || y > MAX_Y) return false;
+    const ch = w.getChunk(Math.floor(x/S), Math.floor(y/S), Math.floor(z/S));
+    if(!(ch && ch.generated)){ skipped++; return false; }
+    const cur = w.getBlock(x, y, z);
+    if(cur === id) return true;
+    setCell(g, x, y, z, cur, id, changes, false);
+    rec.push(x, y, z, cur, id); changed++;
+    return true;
+  };
+  for(const [k, c] of bp.cols){
+    const [dx, dz] = k.split(',').map(Number), x = cx + dx, z = cz + dz;
+    put(x, y0, z, c.floor);
+    for(let dy = 1; dy <= bp.H; dy++) put(x, y0 + dy, z, c.stack[dy-1] ?? 0);
+    let y = y0 - 1;
+    if(c.under){ put(x, y, z, c.under); y--; }
+    for(let n = 0; n < 24 && y >= MIN_Y; n++, y--){               // where the terrain is lower, build a column down to ground
+      const def = BLOCKS[w.getBlock(x, y, z)];
+      if(def && def.solid !== false && !def.liquid && !def.leafy) break;
+      if(!put(x, y, z, n < 3 ? 2 : 3)) break;
+    }
+  }
+  if(rec.length){ const h = fillHist(g); h.undo.push(rec); if(h.undo.length > UNDO_MAX) h.undo.shift(); h.redo.length = 0; }
+  finishEdit(g, changes, changed, (changed ? `Hub built around ${cx} ${cz}, floor at y ${y0}: ${plural(changed)}. /undo reverts it.` : (skipped ? 'Nothing was built.' : 'The hub is already there.'))
+    + (skipped ? ` ${skipped} cells skipped (chunk not loaded): stand near ${cx} ${cz} and run /hub again.` : ''));
 }
 const base = P._adminCommand;
 P._adminCommand = function(t){
@@ -17277,7 +17399,7 @@ P._adminCommand = function(t){
     }
     return true;
   }
-  if(!['/tp','/tphere','/give','/time','/pvp','/fill','/alwaysday','/peaceful'].includes(c)) return base.call(this, t);
+  if(!['/tp','/tphere','/give','/time','/pvp','/fill','/undo','/redo','/hub','/alwaysday','/peaceful'].includes(c)) return base.call(this, t);
   if(!this.canEditGamemodes()){ this._say('Only the server owner can do that.'); return true; }
   const one = name => { const m = ONLINE_MODE ? findPlayer(this,name) : []; if(m.length===1) return m[0][0]; this._say('Need exactly one player named ' + name); return null; };
   if(c==='/tp'){
@@ -17304,6 +17426,16 @@ P._adminCommand = function(t){
     // commas are allowed as separators: /fill 165, 36, 622 185, 36, 605 air gravel
     const f = parseFill(a.join(' ').replace(/,/g,' ').trim().split(/\s+/), [this.pos.x, this.pos.y, this.pos.z]);
     if(f.error) this._say(f.error); else runFill(this, f);
+  } else if(c==='/hub'){
+    const build = (x, z) => runHub(this, x, z, Math.floor(this.world.heightAt(x, z)));
+    if(!ONLINE_MODE) build(Math.floor(this.pos.x), Math.floor(this.pos.z));
+    else fbDB.ref(`worlds/${WORLD_ID}/meta/spawn`).get().then(snap => {
+      const v = snap.val();
+      if(v && Number.isFinite(v.x) && Number.isFinite(v.z)) build(Math.floor(v.x), Math.floor(v.z));
+      else this._say('No shared spawn is published for this server yet, so I will not guess where the hub goes.');
+    }).catch(() => this._say('Could not read the shared spawn, so I will not guess where the hub goes.'));
+  } else if(c==='/undo' || c==='/redo'){
+    runHistory(this, c==='/undo');
   } else if(c==='/alwaysday' || c==='/peaceful'){
     const key = c==='/alwaysday' ? 'alwaysDay' : 'peaceful', label = c==='/alwaysday' ? 'Always day' : 'Peaceful';
     if(a[0]!=='on' && a[0]!=='off') this._say(label + ' is ' + (this._ruleOn(key) ? 'on' : 'off') + '. Usage: ' + c + ' on|off');
@@ -17340,7 +17472,7 @@ P._initModeration = function(){
   }, warn);
 };
 CHAT_COMMANDS.push(...[['/wp','add|del|list name'],['/tp','Owner: x y z, x z, or player'],['/tphere','Owner: bring a player'],
-  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/alwaysday','Owner: on|off'],['/peaceful','Owner: on|off'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
+  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/hub','Owner: build the spawn hub'],['/undo','Owner: undo your last /fill or /hub'],['/redo','Owner: redo an undone /fill'],['/alwaysday','Owner: on|off'],['/peaceful','Owner: on|off'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
 
 // gamepad (standard mapping). Releases only the keys it pressed itself.
 const held = new Set(); let prev = [], last = performance.now(), mining = false;
