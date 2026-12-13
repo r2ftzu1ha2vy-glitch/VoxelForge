@@ -11640,33 +11640,42 @@ class Game{
       dayTime: this.dayTime,
       savedAt: Date.now(),
     };
-    try{
-      saveWorldSlot(save);
-      // The per-world slot is the source of truth. The old single-slot copy only
-      // doubled the storage used (a common cause of "save failed" on phones), and
-      // migration ignores it once the world is in the index, so drop it.
-      try{ localStorage.removeItem('vf_world_save'); }catch(e){}
-      if(showMsg) this.showCenterMsg('World saved {{check}}', 1500);
-      this.showSaveToast(autosave ? 'World autosaved' : 'World saved {{check}}', false);
-      const note = document.getElementById('saveNote');
-      if(note){ note.textContent = 'Saved!'; note.style.color = 'var(--vf-green)'; setTimeout(()=>note.textContent='',1800); }
-      return true;
-    }catch(e){
+    const fail = (e)=>{
       console.warn('Save failed', e);
       if(showMsg) this.showCenterMsg('{{warn}} Could not save (storage full?)', 2500);
       this.showSaveToast('Save failed — storage full?', true);
       const note = document.getElementById('saveNote');
       if(note){ note.textContent = 'Save failed — storage full?'; note.style.color = 'var(--vf-red)'; }
       return false;
-    }
+    };
+    let write;
+    try{ write = saveWorldSlot(save); }catch(e){ return Promise.resolve(fail(e)); }
+    return write.then(()=>{
+      // the old single-slot copy only takes up space
+      try{ localStorage.removeItem('vf_world_save'); }catch(e){}
+      if(showMsg) this.showCenterMsg('World saved {{check}}', 1500);
+      this.showSaveToast(autosave ? 'World autosaved' : 'World saved {{check}}', false);
+      const note = document.getElementById('saveNote');
+      if(note){ note.textContent = 'Saved!'; note.style.color = 'var(--vf-green)'; setTimeout(()=>note.textContent='',1800); }
+      return true;
+    }, fail);
   }
 
   saveAndQuit(){
-    if(this._quitting) return;
-    let saved = true;
-    try{ saved = this.saveWorld(false) !== false; }catch(e){ console.warn('save threw', e); saved = false; }
-    if(!saved && !ONLINE_MODE){
-      if(!confirm('Could not save (storage may be full). Quit WITHOUT saving?')) return;
+    if(this._quitting || this._quitSaving) return;
+    if(ONLINE_MODE){
+      try{ this.saveWorld(false); }catch(e){ console.warn('save threw', e); }
+    } else if(!this._quitSaved){
+      // wait for the write to commit before the page reloads
+      this._quitSaving = true;
+      new Promise(r=> r(this.saveWorld(false))).catch(e=>{ console.warn('save threw', e); return false; }).then(ok=>{
+        this._quitSaving = false;
+        if(!ok && !confirm('Could not save (storage may be full). Quit WITHOUT saving?')) return;
+        this._quitSaved = true;
+        this.saveAndQuit();
+        this._quitSaved = false;
+      });
+      return;
     }
     this._quitting = true;
     this._quit = true; // main loop stops rendering
@@ -15846,27 +15855,60 @@ function getWorldIndex(){
 function setWorldIndex(list){
   localStorage.setItem('vf_worlds_index', JSON.stringify(list));
 }
+const WorldStore = { db:null, cache:new Map(), pending:Promise.resolve() };
+const idbDone = tx => new Promise((ok, bad)=>{ tx.oncomplete = ()=>ok(); tx.onerror = tx.onabort = ()=>bad(tx.error || new Error('IndexedDB aborted')); });
+function idbWrite(fn){
+  const tx = WorldStore.db.transaction('worlds', 'readwrite');
+  fn(tx.objectStore('worlds'));
+  return idbDone(tx);
+}
+const savedAtOf = raw => { try{ return JSON.parse(raw).savedAt || 0; }catch(e){ return -1; } };
+WorldStore.ready = (async ()=>{
+  try{
+    WorldStore.db = await new Promise((ok, bad)=>{
+      const r = indexedDB.open('vf_saves', 1);
+      r.onupgradeneeded = ()=> r.result.createObjectStore('worlds');
+      r.onsuccess = ()=> ok(r.result); r.onerror = ()=> bad(r.error);
+    });
+    const tx = WorldStore.db.transaction('worlds'), st = tx.objectStore('worlds');
+    const keys = st.getAllKeys(), vals = st.getAll();
+    await idbDone(tx);
+    keys.result.forEach((k,i)=> WorldStore.cache.set(k, vals.result[i]));
+  }catch(e){ console.warn('IndexedDB unavailable, saves stay in localStorage', e); WorldStore.db = null; return; }
+  // move old records out of localStorage; each is removed only after its IndexedDB write committed
+  for(const w of getWorldIndex()){
+    const key = 'vf_world_' + w.worldId, raw = localStorage.getItem(key);
+    if(raw===null) continue;
+    try{
+      const have = WorldStore.cache.get(w.worldId);
+      if(!have || savedAtOf(raw) > savedAtOf(have)){ await idbWrite(st=> st.put(raw, w.worldId)); WorldStore.cache.set(w.worldId, raw); }
+      localStorage.removeItem(key);
+    }catch(e){ console.warn('could not move save', w.worldId, e); }
+  }
+})();
 function saveWorldSlot(save){
-  localStorage.setItem('vf_world_' + save.worldId, JSON.stringify(save));
-  const idx = getWorldIndex().filter(w=>w.worldId!==save.worldId);
-  idx.push({
-    worldId: save.worldId,
-    worldName: save.worldName,
-    mode: save.mode,
-    worldType: save.worldType,
-    savedAt: save.savedAt,
-    seed: save.seed, // kept in the lightweight index too, so the Saved
-                      // Worlds list can render a thumbnail without having
-                      // to parse every save's full (potentially large)
-                      // blockDiffs payload just to find the seed
-  });
-  setWorldIndex(idx);
+  const raw = JSON.stringify(save), id = save.worldId;   // snapshot now, write after
+  const entry = { worldId:id, worldName:save.worldName, mode:save.mode, worldType:save.worldType, savedAt:save.savedAt, seed:save.seed };
+  const run = async ()=>{
+    await WorldStore.ready;
+    if(WorldStore.db){
+      await idbWrite(st=> st.put(raw, id));
+      localStorage.removeItem('vf_world_' + id);
+    } else localStorage.setItem('vf_world_' + id, raw);
+    WorldStore.cache.set(id, raw);
+    setWorldIndex(getWorldIndex().filter(w=>w.worldId!==id).concat(entry));
+  };
+  const p = WorldStore.pending.then(run, run);   // writes stay in order
+  WorldStore.pending = p.catch(()=>{});
+  return p;
 }
 function loadWorldSlot(worldId){
-  try{ return JSON.parse(localStorage.getItem('vf_world_' + worldId)); }catch(e){ return null; }
+  try{ return JSON.parse(localStorage.getItem('vf_world_' + worldId) || WorldStore.cache.get(worldId) || 'null'); }catch(e){ return null; }
 }
 function deleteWorldSlot(worldId){
   localStorage.removeItem('vf_world_' + worldId);
+  WorldStore.cache.delete(worldId);
+  if(WorldStore.db) idbWrite(st=> st.delete(worldId)).catch(e=>console.warn('delete failed', e));
   setWorldIndex(getWorldIndex().filter(w=>w.worldId!==worldId));
 }
 // One-time migration: if there's a legacy single save with no matching
@@ -15878,7 +15920,7 @@ function migrateLegacySave(){
   if(legacy.worldId && getWorldIndex().some(w=>w.worldId===legacy.worldId)) return;
   if(!legacy.worldId) legacy.worldId = 'w_legacy_' + (legacy.savedAt || Date.now());
   if(!legacy.worldName) legacy.worldName = (legacy.name || 'Player') + "'s World";
-  saveWorldSlot(legacy);
+  saveWorldSlot(legacy).catch(e=>console.warn('legacy save migration failed', e));
 }
 
 // Backfills `seed` onto any index entries saved before that field was added
@@ -15935,7 +15977,7 @@ function startLoadedWorld(save){
   status.style.color = '#9aa4c0';
   launchGame();
 }
-function loadSavedWorld(){
+async function loadSavedWorld(){
   // "Load Saved World" quick button: loads the most recently saved world
   const status = document.getElementById('menuStatus');
   migrateLegacySave();
@@ -15946,6 +15988,7 @@ function loadSavedWorld(){
     return;
   }
   const latest = idx.slice().sort((a,b)=>b.savedAt-a.savedAt)[0];
+  await WorldStore.ready;
   const save = loadWorldSlot(latest.worldId);
   if(!save){
     status.textContent = 'That save could not be read.';
@@ -15983,11 +16026,13 @@ function renderSavedWorldsList(){
     const loadBtn = document.createElement('button');
     loadBtn.className = 'texBtn'; loadBtn.textContent = 'Load';
     loadBtn.onclick = ()=>{
+      WorldStore.ready.then(()=>{
       const save = loadWorldSlot(w.worldId);
       if(save){
         document.getElementById('savedWorldsPanel').style.display = 'none';
         startLoadedWorld(save);
       }
+      });
     };
     const delBtn = document.createElement('button');
     delBtn.className = 'frRemove'; delBtn.textContent = 'Delete';
