@@ -8261,6 +8261,20 @@ class Game{
      (worlds/<id>/modes/<uid>) plus an optional default for everyone else (worlds/<id>/defaultMode). */
   _gmName(m){ return m==='creative' ? 'Creative' : 'Survival'; }
   canEditGamemodes(){ return !ONLINE_MODE || IS_WORLD_OWNER; }
+  // Server rules. Online they live in worlds/<room>/rules (owner-written); offline they are plain session flags.
+  // Mineplex defaults alwaysDay and peaceful to on until its owner writes an explicit true/false.
+  _ruleOn(k){
+    const v = this._rules && this._rules[k];
+    return typeof v === 'boolean' ? v : (ONLINE_MODE && WORLD_ID === MINEPLEX.sid);
+  }
+  // Mineplex is build-locked for everyone but its owner. database.rules.json enforces it; this stops the attempt locally.
+  _buildLocked(){ return ONLINE_MODE && WORLD_ID === MINEPLEX.sid && !IS_WORLD_OWNER; }
+  _buildDenied(){
+    const now = performance.now();
+    if(this._buildMsgT !== undefined && now - this._buildMsgT < 1500) return;
+    this._buildMsgT = now;
+    this.showCenterMsg('Only the owner can build on Mineplex', 1400);
+  }
   setGameMode(mode, opts){
     opts = opts || {};
     if(mode!=='creative' && mode!=='survival') return false;
@@ -10356,6 +10370,11 @@ class Game{
       if(bar) bar.style.opacity = '0';
       return;
     }
+    if(this._buildLocked()){ // Mineplex, not the owner: no breaking
+      this.mining = null; this.stopMineLoop(); this._buildDenied();
+      const lb = document.getElementById('mineBarOuter'); if(lb) lb.style.opacity = '0';
+      return;
+    }
     if(!this.mining || hit.x!==this.mining.x || hit.y!==this.mining.y || hit.z!==this.mining.z){
       // looked at a different block while still holding — retarget and
       // restart progress on the new block instead of stopping
@@ -10492,7 +10511,7 @@ class Game{
   _setShaped(x,y,z,id){
     this.world.setBlock(x,y,z,id);
     this.markChunkRebuildsAround(x,y,z);
-    this.syncBlockChange(x,y,z,id);
+    this.syncBlockChange(x,y,z,id,true);
   }
   // 0 = not a shaped item, 1 = placed, -1 = refused (no room)
   _placeShaped(x,y,z,heldId){
@@ -10757,6 +10776,7 @@ class Game{
       this._swingOnce();
       return;
     }
+    if(this._buildLocked()){ this._buildDenied(); return; } // Mineplex, not the owner: no placing (doors, tables and beds above still work)
     if(!BLOCKS[heldId] || BLOCKS[heldId].name==='air') return; // tools/items can't be placed
     if(BLOCKS[heldId].creativeOnly && GAME_MODE!=='creative') return; // barrier etc: level-design tool, not a survival block
     if(heldId===40 && !this.canPlaceCactusAt(px,py,pz)){ // cactus only grows on sand (or on more cactus that is itself on sand)
@@ -10956,10 +10976,13 @@ class Game{
     row.title = 'Hunger ' + this.food + '/' + this.maxFood;
   }
 
-  syncBlockChange(x,y,z,id){
+  syncBlockChange(x,y,z,id,interact){
     // record locally for offline world-save, regardless of online/offline mode
     this.blockDiffs[`${x}_${y}_${z}`] = id;
     if(!ONLINE_MODE) return;
+    // build-locked server: only door/trapdoor/stair re-shapes (interact) reach the database from a non-owner;
+    // simulation changes (leaf decay, falling sand) stay local there and the owner's client publishes them
+    if(!interact && this._buildLocked()) return;
     fbDB.ref(`worlds/${WORLD_ID}/blocks/${x}_${y}_${z}`).set(id)
       .catch(err=>{
         console.error('Block sync failed:', err);
@@ -11193,6 +11216,7 @@ class Game{
         if(!r || !Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.z)) continue;
         const kind = r.k;
         if(kind!=='cow' && kind!=='pig' && kind!=='zombie') continue;
+        if(kind==='zombie' && this._ruleOn('peaceful')) continue; // peaceful: don't draw anyone else's zombies either
         const key = uid + ':' + id;
         seen.add(key);
         if(this._deadGhosts && this._deadGhosts[key] > now) continue; // I just killed it; wait for the owner to catch up
@@ -11288,6 +11312,7 @@ class Game{
   _useBucket(){
     const held = this.selectedBlock, it = ITEMS[held];
     if(!it || !it.bucket || this.dead) return;
+    if(this._buildLocked()){ this._buildDenied(); return; } // buckets place and remove liquid blocks
     const creative = GAME_MODE === 'creative';
     if(it.bucket === 'empty'){
       const hit = this.raycastBlock(6, true);
@@ -11501,6 +11526,7 @@ class Game{
     });
   }
   spawnHostile(x,y,z,persist){
+    if(this._ruleOn('peaceful')) return; // peaceful: nothing hostile spawns, natural or from an egg
     const { group, parts } = this.buildMobModel('hostile');
     group.position.set(x,y,z);
     this.scene.add(group);
@@ -11643,6 +11669,11 @@ class Game{
     m.pos.y = ny;
   }
   updateHostiles(delta){
+    if(this._ruleOn('peaceful')){ // peaceful switched on: clear what is already out there
+      for(const m of this.hostiles) this.scene.remove(m.group);
+      this.hostiles.length = 0;
+      return;
+    }
     const despawnDist = (RENDER_DISTANCE+2)*CHUNK_SIZE;
     const dt = Math.min(delta, 0.05);
     const ZOMBIE_DAMAGE = 2, WALK = 1.0, CHASE = 2.9;
@@ -14215,6 +14246,7 @@ class Game{
     } else {
       this.dayTime = (this.dayTime + delta/this.DAY_LENGTH) % 1;
     }
+    if(this._ruleOn('alwaysDay')) this.dayTime = 0.45; // pinned before lighting runs, so sky, sun and dayTime always agree
 
     // Arch B's clearing: fixed, sunless atmosphere instead of the normal
     // day/night blend — dim sickly ambient light, tight cold fog so the
@@ -17244,7 +17276,7 @@ P._adminCommand = function(t){
     }
     return true;
   }
-  if(!['/tp','/tphere','/give','/time','/pvp','/fill'].includes(c)) return base.call(this, t);
+  if(!['/tp','/tphere','/give','/time','/pvp','/fill','/alwaysday','/peaceful'].includes(c)) return base.call(this, t);
   if(!this.canEditGamemodes()){ this._say('Only the server owner can do that.'); return true; }
   const one = name => { const m = ONLINE_MODE ? findPlayer(this,name) : []; if(m.length===1) return m[0][0]; this._say('Need exactly one player named ' + name); return null; };
   if(c==='/tp'){
@@ -17270,9 +17302,15 @@ P._adminCommand = function(t){
   } else if(c==='/fill'){
     const f = parseFill(a, [this.pos.x, this.pos.y, this.pos.z]);
     if(f.error) this._say(f.error); else runFill(this, f);
+  } else if(c==='/alwaysday' || c==='/peaceful'){
+    const key = c==='/alwaysday' ? 'alwaysDay' : 'peaceful', label = c==='/alwaysday' ? 'Always day' : 'Peaceful';
+    if(a[0]!=='on' && a[0]!=='off') this._say(label + ' is ' + (this._ruleOn(key) ? 'on' : 'off') + '. Usage: ' + c + ' on|off');
+    else if(!ONLINE_MODE){ (this._rules || (this._rules = {}))[key] = a[0]==='on'; this._say(label + (a[0]==='on' ? ' on.' : ' off.')); }
+    else setRule(this, key, a[0]==='on');
   } else if(c==='/time'){
     const t2 = { day:0.3, noon:0.5, night:0.85, midnight:0 }[a[0]];
     if(t2===undefined) this._say('Usage: /time day|noon|night|midnight');
+    else if(this._ruleOn('alwaysDay')) this._say('Always day is on. Use /alwaysday off first.');
     else if(!ONLINE_MODE || !WORLD_CLOCK) this.dayTime = t2;
     else setRule(this, 'timeShift', (((t2 - this.dayTime + (this._timeShift||0)) % 1) + 1) % 1);
   } else {
@@ -17288,6 +17326,9 @@ P._initModeration = function(){
   mod.call(this);
   const room = fbDB.ref(`worlds/${WORLD_ID}`), warn = e=>console.warn('publish database.rules.json', e);
   room.child('rules/pvp').on('value', s=>{ this._pvp = s.val()!==false; }, warn);
+  for(const k of ['alwaysDay','peaceful']){
+    room.child('rules/' + k).on('value', s=>{ (this._rules || (this._rules = {}))[k] = typeof s.val() === 'boolean' ? s.val() : undefined; }, warn);
+  }
   room.child('rules/timeShift').on('value', s=>{ this._timeShift = +s.val() || 0; }, warn);
   room.child(`cmds/${fbUID}`).on('child_added', s=>{
     const m = s.val(); s.ref.remove().catch(()=>{});
@@ -17297,7 +17338,7 @@ P._initModeration = function(){
   }, warn);
 };
 CHAT_COMMANDS.push(...[['/wp','add|del|list name'],['/tp','Owner: x y z, x z, or player'],['/tphere','Owner: bring a player'],
-  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
+  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/alwaysday','Owner: on|off'],['/peaceful','Owner: on|off'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
 
 // gamepad (standard mapping). Releases only the keys it pressed itself.
 const held = new Set(); let prev = [], last = performance.now(), mining = false;
