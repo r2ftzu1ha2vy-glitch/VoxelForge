@@ -1036,6 +1036,30 @@
     #carverTools{grid-column:2; grid-row:3; margin-top:0; justify-content:flex-start;}
     #carverBox .craftHint{grid-column:2; grid-row:4; margin:6px 0 0; text-align:left; font-size:10px;}
   }
+
+  /* main menu: three "blocks", each capped with its own material */
+  .menu-card.mm{width:min(1120px,100%); max-width:calc(100vw - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; margin:auto; padding:4px; background:none; border:0; box-shadow:none;
+    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; align-items:stretch;}
+  .mm .mmHead,.mm .mmFoot{grid-column:1/-1;}
+  .mm h1{font-size:clamp(34px,6vw,68px); line-height:1; letter-spacing:4px; text-shadow:0 4px 0 #7a3a10, 0 8px 0 #0008; margin-bottom:12px;}
+  .mm .subtitle{margin-bottom:0; font-size:13px;}
+  .mm #menuStatus:empty{display:none;}
+  .mmPanel{--cap:#5fbf6a; --under:#6b4a2f; position:relative; display:flex; flex-direction:column; background:var(--vf-panel); border:3px solid #0a0c12; border-radius:4px; padding:30px 18px 18px; box-shadow:0 10px 0 #0006;}
+  .mmPanel::before{content:""; position:absolute; left:0; right:0; top:0; height:14px;
+    background:repeating-linear-gradient(90deg,transparent 0 12px,#0003 12px 24px,#fff2 24px 36px), linear-gradient(var(--cap) 0 60%,var(--under) 60%);}
+  .mmWho{--cap:#e0742a; --under:#8a5a30;}
+  .mmNet{--cap:#9aa0ad; --under:#5b606c;}
+  .mmPanel h2{font-size:16px; margin:0 0 14px; color:#e8ecf5;}
+  .mmPanel .menu-row{margin-top:8px;}
+  .mm #soloBtn{padding-top:18px; padding-bottom:18px; font-size:16px;}
+  .mm .mmFoot{display:flex; gap:10px; justify-content:center; flex-wrap:wrap;}
+  .mm .mmFoot .menu-row{margin:0 !important; display:flex; gap:10px;}
+  .mm .mmFoot .vf-btn{width:auto; margin:0; padding-left:20px; padding-right:20px;}
+  @media (max-width:900px){
+    .menu-card.mm{grid-template-columns:1fr; width:min(440px,100%); max-height:none; overflow:visible;}
+    .mmSolo{order:1;} .mmNet{order:2;} .mmWho{order:3;} .mm .mmFoot{order:4;}
+  }
+  @media (max-width:900px) and (pointer:fine){ #menuScreen{overflow-y:auto; align-items:flex-start; padding:12px;} }
 </style>
 </head>
 <body>
@@ -1056,10 +1080,13 @@
 
 <div id="menuScreen" style="display:none;">
   <canvas class="bgcanvas" id="menuBgCanvas"></canvas>
-  <div class="menu-card">
-    <h1 class="vf-title">VOXEL FORGE</h1>
-    <div class="subtitle">A blocky world, built by everyone</div>
-
+  <div class="menu-card mm">
+    <header class="mmHead">
+      <h1 class="vf-title">VOXEL FORGE</h1>
+      <div class="subtitle">A blocky world, built by everyone</div>
+      <div id="menuStatus" role="status"></div>
+    </header>
+    <section class="mmPanel mmWho" aria-label="Your character"><h2>Your character</h2>
     <input id="nameInput" class="vf-input" placeholder="Your name" maxlength="16">
     <div class="uidNote" id="uidNote"></div>
     <div class="skin-select" id="skinSelect"></div>
@@ -1071,6 +1098,8 @@
     <button class="vf-btn" id="importSkinMenu" style="margin:0 0 12px;">Import skin PNG</button>
     <input type="file" id="importSkinMenuFile" accept="image/png,image/*" multiple style="display:none">
 
+    </section>
+    <section class="mmPanel mmSolo" aria-label="Your world"><h2>Your world</h2>
     <div class="modeRow" id="modeRow">
       <div class="modeBtn selected" data-mode="survival">SURVIVAL</div>
       <div class="modeBtn" data-mode="creative">CREATIVE</div>
@@ -1086,13 +1115,6 @@
     </div>
     <div style="font-size:10px; color:#6b7590; margin-top:-8px; margin-bottom:12px;">Used when you create a server &amp; for Play Offline — joined servers use the owner's world</div>
 
-    <div class="menu-row">
-      <button class="vf-btn primary" id="openServersBtn">Servers</button>
-    </div>
-    <div class="menu-row" style="margin-top:8px;">
-      <input id="roomCodeInput" class="vf-input" style="margin-bottom:0; text-transform:uppercase; letter-spacing:3px; text-align:center;" placeholder="SERVER ID" maxlength="24" autocomplete="off" autocapitalize="characters">
-      <button class="vf-btn primary" id="joinRoomBtn" style="width:auto; flex:none; padding-left:16px; padding-right:16px;" >Join by ID</button>
-    </div>
     <div class="menu-row" style="margin-top:8px;">
       <button class="vf-btn green" id="soloBtn">Play Offline (Solo)</button>
     </div>
@@ -1100,11 +1122,22 @@
       <button class="vf-btn" id="loadWorldBtn">Load Saved World</button>
       <button class="vf-btn" id="savedWorldsBtn" aria-label="Saved worlds" style="flex:none; width:auto; padding-left:14px; padding-right:14px;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
     </div>
+    </section>
+    <section class="mmPanel mmNet" aria-label="Play together"><h2>Play together</h2>
+    <div class="menu-row">
+      <button class="vf-btn primary" id="openServersBtn">Servers</button>
+    </div>
+    <div class="menu-row" style="margin-top:8px;">
+      <input id="roomCodeInput" class="vf-input" style="margin-bottom:0; text-transform:uppercase; letter-spacing:3px; text-align:center;" placeholder="SERVER ID" maxlength="24" autocomplete="off" autocapitalize="characters">
+      <button class="vf-btn primary" id="joinRoomBtn" style="width:auto; flex:none; padding-left:16px; padding-right:16px;" >Join by ID</button>
+    </div>
+    </section>
+    <footer class="mmFoot" id="menuExtra">
     <div class="menu-row" style="margin-top:8px;">
       <button class="vf-btn" id="menuSettingsBtn">Settings</button>
       <button class="vf-btn" id="menuFriendsBtn" style="flex:none; width:auto; padding-left:16px; padding-right:16px;">Friends</button>
     </div>
-    <div id="menuStatus"></div>
+    </footer>
   </div>
 </div>
 
@@ -16888,13 +16921,12 @@ const box = el('div', {}, btn('Close', ()=>{ box.style.display='none'; }), who, 
   el('hr', {}), pick, btn('Export world', exportWorld), el('label', {}, 'Import world ', file), msg);
 box.style.cssText = 'position:fixed;inset:0;margin:auto;width:min(300px,90vw);height:max-content;max-height:90vh;overflow:auto;display:none;flex-direction:column;gap:6px;padding:14px;background:#1b1f2e;color:#fff;border:2px solid #555;z-index:60';
 const open = el('button', { type:'button', className:'vf-btn', textContent:'Account & world files' });
-open.style.cssText = 'width:auto;margin:8px auto';
 open.onclick = async () => {
   box.style.display = 'flex'; await WorldStore.ready; fill();
   if(!initFirebase()) return;
   fbAuth.onAuthStateChanged(u=>{ who.textContent = u && !u.isAnonymous ? 'Signed in as ' + (u.email || u.displayName) : 'Playing as guest'; });
 };
-$('menuScreen').append(open); document.body.append(box);
+$('menuExtra').append(open); document.body.append(box);
 })();
 </script>
 </body>
