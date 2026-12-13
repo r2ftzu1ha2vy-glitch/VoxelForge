@@ -170,6 +170,18 @@
             "$other": { ".validate": false }
           }
         },
+        "modes": {
+          ".read": "auth != null && root.child('worlds').child($room).child('meta/seed').exists()",
+          "$uid": {
+            ".write": "auth != null && root.child('worlds').child($room).child('meta/owner').val() === auth.uid",
+            ".validate": "newData.val() === 'creative' || newData.val() === 'survival'"
+          }
+        },
+        "defaultMode": {
+          ".read": "auth != null && root.child('worlds').child($room).child('meta/seed').exists()",
+          ".write": "auth != null && root.child('worlds').child($room).child('meta/owner').val() === auth.uid",
+          ".validate": "newData.val() === 'creative' || newData.val() === 'survival'"
+        },
         "sleeping": {
           ".read": "auth != null && root.child('worlds').child($room).child('meta/seed').exists()",
           "$uid": {
