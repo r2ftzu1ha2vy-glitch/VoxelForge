@@ -6648,10 +6648,10 @@ const FriendsNet = (()=>{
    A server id is the same value as the old room code: 10 random characters for new servers, 4 for old rooms.
 ------------------------------------------------------------------------- */
 // Always-available official server, pinned at the top of the Servers panel. It is an ordinary world
-// (worlds/MINEPLEX) with a fixed seed. Only an account listed in `admins` can open it the first time, and that
-// account becomes its owner (meta/owner), which unlocks gamemodes, kicks, bans and rules for them. Everyone
-// else just joins. `admins` are Firebase auth uids; database.rules.json enforces the same list server-side.
-const MINEPLEX = { sid:'MINEPLEX', name:'Mineplex', seed:20240613, admins:['r2ftzu1ha2vy'], blurb:'Official public server. Everyone plays in the same shared world.' };
+// (worlds/MINEPLEX) with a fixed seed. It is always open: whoever joins first creates the world record, and
+// nobody has to wait for the owner. The account signed in with `adminEmail` (verified) is made the owner on
+// join (meta/owner), which unlocks gamemodes, kicks, bans and rules for them. database.rules.json enforces the same email.
+const MINEPLEX = { sid:'MINEPLEX', name:'Mineplex', seed:20240613, adminEmail:'r2ftzu1ha2vy@gmail.com', blurb:'Official public server. Everyone plays in the same shared world.' };
 const ServersNet = (()=>{
   const SID_RE = /^[A-Z0-9]{4,10}$/;
   const MAX_OWNED = 8;
@@ -16088,15 +16088,17 @@ async function joinRoom(rawCode){
     fbUID = (known || (await fbAuth.signInAnonymously()).user).uid;
 
     let seedSnap = await fbDB.ref(`worlds/${code}/meta/seed`).get();
-    if(!seedSnap.exists() && code === MINEPLEX.sid){
-      if(!MINEPLEX.admins.includes(fbUID)){
-        status.textContent = 'Mineplex is not open yet. Its owner has to open it first.';
-        status.style.color = '#e0a24a';
-        return;
+    if(code === MINEPLEX.sid){
+      // Mineplex is always open: the first player in creates the world record (fixed seed), a simultaneous first join just re-reads
+      if(!seedSnap.exists()){
+        await fbDB.ref(`worlds/${code}/meta`).set({ seed:MINEPLEX.seed, created:firebase.database.ServerValue.TIMESTAMP }).catch(e=>console.warn('Mineplex open failed', e));
+        seedSnap = await fbDB.ref(`worlds/${code}/meta/seed`).get();
       }
-      // the owner opens Mineplex: fixed seed, and they become its owner
-      await fbDB.ref(`worlds/${code}/meta`).set({ seed:MINEPLEX.seed, created:firebase.database.ServerValue.TIMESTAMP, owner:fbUID }).catch(e=>console.warn('Mineplex open failed', e));
-      seedSnap = await fbDB.ref(`worlds/${code}/meta/seed`).get();
+      // the owner's account (verified email) claims ownership on join, whoever created the world record
+      const cu = fbAuth.currentUser;
+      if(seedSnap.exists() && cu && cu.email && cu.emailVerified && cu.email.toLowerCase() === MINEPLEX.adminEmail){
+        await fbDB.ref(`worlds/${code}/meta/owner`).set(fbUID).catch(e=>console.warn('Mineplex owner claim failed (publish database.rules.json)', e));
+      }
     }
     if(!seedSnap.exists()){
       status.textContent = `Server "${code}" not found.`;
@@ -16732,7 +16734,8 @@ window.addEventListener('DOMContentLoaded', ()=>{
     const v = ServersNet.view();
     const mineBox = document.getElementById('myServersList'), frBox = document.getElementById('friendServersList');
     document.getElementById('createServerBtn').disabled = !v.ok;
-    document.getElementById('myAccountId').textContent = fbUID ? 'Your account ID: ' + fbUID : '';
+    { const cu = (typeof fbAuth !== 'undefined' && fbAuth) ? fbAuth.currentUser : null;
+      document.getElementById('myAccountId').textContent = fbUID ? ((cu && cu.email ? 'Signed in as ' + cu.email + (cu.emailVerified ? '' : ' (email not verified)') : 'Guest account') + ' - ID ' + fbUID) : ''; }
     const featBox = document.getElementById('featuredServersList');
     featBox.innerHTML = '';
     v.featured.forEach(f=>{                         // pinned: always listed, cannot be renamed, forgotten or deleted
