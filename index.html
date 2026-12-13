@@ -6155,7 +6155,7 @@ const KEY = {};
 // Key rebinding. Game code keeps testing the DEFAULT code; vfKey() translates the physical key at the input boundary.
 const BIND_DEFS = [['Forward','KeyW'],['Back','KeyS'],['Left','KeyA'],['Right','KeyD'],['Jump','Space'],['Sprint','ShiftLeft'],
   ['Crouch','KeyZ'],['Fly down / dive','ControlLeft'],['Inventory','KeyE'],['Crafting','KeyC'],['Toggle fly','KeyF'],['Drop','KeyQ'],
-  ['Camera view','KeyV'],['Chat','Enter'],...[1,2,3,4,5,6,7,8,9].map(n=>['Hotbar '+n,'Digit'+n])];
+  ['Camera view','KeyV'],['Map','KeyM'],['Chat','Enter'],...[1,2,3,4,5,6,7,8,9].map(n=>['Hotbar '+n,'Digit'+n])];
 let BINDS = {};
 try{ const v = JSON.parse(localStorage.getItem('vf_keys')||'{}'); for(const [,d] of BIND_DEFS) if(v && typeof v[d]==='string') BINDS[d]=v[d]; }catch(e){}
 const boundKey = d => BINDS[d] || d;
@@ -15742,8 +15742,8 @@ async function joinRoom(rawCode){
   }
   try{
     status.textContent = 'Joining room…';
-    const cred = await fbAuth.signInAnonymously();
-    fbUID = cred.user.uid;
+    const known = await new Promise(res=>{ const off = fbAuth.onAuthStateChanged(u=>{ setTimeout(()=>off()); res(u); }); });
+    fbUID = (known || (await fbAuth.signInAnonymously()).user).uid;
 
     const seedSnap = await fbDB.ref(`worlds/${code}/meta/seed`).get();
     if(!seedSnap.exists()){
@@ -16672,6 +16672,229 @@ window.addEventListener('DOMContentLoaded', ()=>{
     if(m && st){ st.textContent = m; st.style.color = '#d1495b'; sessionStorage.removeItem('vf_ejected'); }
   }catch(e){}
   window.vfSettingsContext(false);
+})();
+</script>
+<script>
+/* ---- extras: paper + map, waypoints, minimap, gamepad, owner commands, account, world files ---- */
+(function(){
+const P = Game.prototype, $ = id => document.getElementById(id);
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+
+// paper (3 planks in a column) and map (3 paper in a row)
+const PAPER = 142, MAP = 143;
+ITEMS[PAPER] = ALL_DEFS[PAPER] = { name:'paper', isItem:true, icon:'paper' };
+ITEMS[MAP]   = ALL_DEFS[MAP]   = { name:'map', isItem:true, icon:'map' };
+for(const [id, bg, ink] of [[PAPER,'#f4efdc','#c9c2a6'], [MAP,'#d8c590','#4f7d46']]){
+  const c = el('canvas', { width:16, height:16 }), x = c.getContext('2d');
+  x.fillStyle = bg; x.fillRect(3,2,10,12); x.fillStyle = ink;
+  for(const [px,py] of [[5,4],[7,6],[8,7],[9,10],[5,11]]) x.fillRect(px,py,3,1);
+  EMBEDDED_ITEM_ICONS[id] = c.toDataURL();
+}
+for(const p of [8, ...PLANK_TYPES_ANY]) RECIPES.push({ pattern:[[p,0,0],[p,0,0],[p,0,0]], out:{id:PAPER,count:3} });
+RECIPES.push({ pattern:[[PAPER,PAPER,PAPER],[0,0,0],[0,0,0]], out:{id:MAP,count:1} });
+
+// waypoints (kept in this browser, per world)
+const wpKey = () => 'vf_wp_' + (ONLINE_MODE ? WORLD_ID : WORLD_SEED);
+const wps = () => { try{ return JSON.parse(localStorage.getItem(wpKey())) || []; }catch(e){ return []; } };
+
+// minimap: north (-z) up, 2 blocks per sample
+const map = el('canvas', { width:64, height:64 });
+map.style.cssText = 'position:fixed;top:56px;right:10px;width:128px;height:128px;image-rendering:pixelated;border:2px solid #222;z-index:15;display:none;pointer-events:none';
+document.body.appendChild(map);
+let mapOn = true;
+window.addEventListener('keydown', e=>{ if(vfKey(e.code)==='KeyM' && !e.repeat && !/INPUT|TEXTAREA/.test(e.target.tagName)) mapOn = !mapOn; });
+setInterval(()=>{
+  const g = gameInstance;
+  const show = !!(g && mapOn && !g._quitting && !g.dead && $('hud').style.display==='block' && (GAME_MODE==='creative' || g.inventoryCounts[MAP] > 0));
+  map.style.display = show ? 'block' : 'none';
+  if(!show) return;
+  const x = map.getContext('2d'), px = Math.floor(g.pos.x), pz = Math.floor(g.pos.z);
+  for(let j=0;j<64;j++) for(let i=0;i<64;i++){
+    const wx = px+(i-32)*2, wz = pz+(j-32)*2, h = Math.floor(g.world.heightAt(wx,wz));
+    let top = h + 20; while(top > h && !g.world.getBlock(wx,top,wz)) top--;
+    x.fillStyle = top > h+1 ? '#8a7260' : (BIOME_THUMB_COLORS[g.world.biomeAt(wx,wz)] || '#444');
+    x.fillRect(i,j,1,1);
+  }
+  for(const w of wps()){
+    const c = v => Math.max(1, Math.min(61, 32+v/2));
+    x.fillStyle = '#ffe14d'; x.fillRect(c(w.x-px), c(w.z-pz), 2, 2);
+  }
+  const d = g.camera.getWorldDirection(new THREE.Vector3()), n = Math.hypot(d.x,d.z) || 1;
+  x.fillStyle = '#fff'; x.fillRect(31,31,3,3);
+  x.fillStyle = '#e33'; x.fillRect(32+d.x/n*3, 32+d.z/n*3, 2, 2);
+}, 500);
+
+// owner commands
+const teleport = (g,x,y,z) => { g.pos.set(x,y,z); g.vel.set(0,0,0); g._fallPeakY = null; };
+const give = (g,id,n) => { if(ALL_DEFS[id] && n>0){ g._giveItem(id, Math.min(999, n|0)); g._refreshAll(); } };
+const findPlayer = (g,name) => [...g.otherPlayers].filter(([,p])=>String(p.name||'').toLowerCase()===String(name).toLowerCase());
+const send = (g,uid,msg) => g._modWrite(fbDB.ref(`worlds/${WORLD_ID}/cmds/${uid}`).push(msg), 'Sent.');
+const setRule = (g,k,v) => g._modWrite(fbDB.ref(`worlds/${WORLD_ID}/rules/${k}`).set(v), k + ' updated.');
+const base = P._adminCommand;
+P._adminCommand = function(t){
+  const [cmd, ...a] = t.trim().split(/\s+/), c = cmd.toLowerCase();
+  if(c==='/wp'){
+    const name = a.slice(1).join(' ').slice(0,24), list = wps();
+    if((a[0]==='add' || a[0]==='del') && name){
+      const next = list.filter(w=>w.name!==name);
+      if(a[0]==='add') next.push({ name, x:Math.round(this.pos.x), y:Math.round(this.pos.y), z:Math.round(this.pos.z) });
+      try{ localStorage.setItem(wpKey(), JSON.stringify(next)); this._say('Waypoints saved.'); }catch(e){ this._say('Storage is full.'); }
+    } else {
+      if(!list.length) this._say('No waypoints. Use /wp add name');
+      list.forEach(w=>this._say(`${w.name}: ${w.x} ${w.y} ${w.z}`));
+    }
+    return true;
+  }
+  if(!['/tp','/tphere','/give','/time','/pvp'].includes(c)) return base.call(this, t);
+  if(!this.canEditGamemodes()){ this._say('Only the server owner can do that.'); return true; }
+  const one = name => { const m = ONLINE_MODE ? findPlayer(this,name) : []; if(m.length===1) return m[0][0]; this._say('Need exactly one player named ' + name); return null; };
+  if(c==='/tp'){
+    const v = a.map(Number);
+    if(a.length===3 && v.every(Number.isFinite)) teleport(this, v[0], v[1], v[2]);
+    else if(a.length===2 && v.every(Number.isFinite)) teleport(this, v[0], this.world.heightAt(v[0],v[1])+2, v[1]);
+    else {
+      const uid = one(a.join(' '));
+      if(uid) fbDB.ref(`worlds/${WORLD_ID}/players/${uid}`).get().then(s=>{ const p = s.val(); if(p) teleport(this, p.x, p.y, p.z); });
+    }
+  } else if(c==='/tphere'){
+    const uid = one(a.join(' '));
+    if(uid) send(this, uid, { a:'tp', x:this.pos.x, y:this.pos.y, z:this.pos.z });
+  } else if(c==='/give'){
+    const args = a.slice(), n = args.length>1 && /^\d+$/.test(args[args.length-1]) ? +args.pop() : 1;
+    let uid = null;
+    if(args.length>1 && ONLINE_MODE){ const m = findPlayer(this, args[0]); if(m.length===1){ uid = m[0][0]; args.shift(); } }
+    const want = args.join('_').toLowerCase();
+    const id = ALL_DEFS[want] ? +want : +Object.keys(ALL_DEFS).find(k=>String(ALL_DEFS[k].name).toLowerCase().replace(/ /g,'_')===want);
+    if(!id) this._say('Usage: /give [player] item_name_or_id [count]');
+    else if(uid) send(this, uid, { a:'give', id, n });
+    else give(this, id, n);
+  } else if(c==='/time'){
+    const t2 = { day:0.3, noon:0.5, night:0.85, midnight:0 }[a[0]];
+    if(t2===undefined) this._say('Usage: /time day|noon|night|midnight');
+    else if(!ONLINE_MODE) this.dayTime = t2;
+    else setRule(this, 'timeShift', (((t2 - this.dayTime + (this._timeShift||0)) % 1) + 1) % 1);
+  } else {
+    if(!ONLINE_MODE || (a[0]!=='on' && a[0]!=='off')) this._say('Usage in a server: /pvp on|off');
+    else setRule(this, 'pvp', a[0]==='on');
+  }
+  return true;
+};
+const day = P.updateDayNight;
+P.updateDayNight = function(delta){
+  day.call(this, delta);
+  if(ONLINE_MODE && this._timeShift) this.dayTime = (this.dayTime + this._timeShift) % 1;
+};
+const hit = P._onHitReceived;
+P._onHitReceived = function(snap){ if(this._pvp===false){ snap.ref.remove().catch(()=>{}); return; } return hit.call(this, snap); };
+const mod = P._initModeration;
+P._initModeration = function(){
+  mod.call(this);
+  const room = fbDB.ref(`worlds/${WORLD_ID}`), warn = e=>console.warn('publish database.rules.json', e);
+  room.child('rules/pvp').on('value', s=>{ this._pvp = s.val()!==false; }, warn);
+  room.child('rules/timeShift').on('value', s=>{ this._timeShift = +s.val() || 0; }, warn);
+  room.child(`cmds/${fbUID}`).on('child_added', s=>{
+    const m = s.val(); s.ref.remove().catch(()=>{});
+    if(!m) return;
+    if(m.a==='tp' && [m.x,m.y,m.z].every(Number.isFinite)) teleport(this, m.x, m.y, m.z);
+    else if(m.a==='give') give(this, m.id, m.n);
+  }, warn);
+};
+CHAT_COMMANDS.push(...[['/wp','add|del|list name'],['/tp','Owner: x y z, x z, or player'],['/tphere','Owner: bring a player'],
+  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
+
+// gamepad (standard mapping). Releases only the keys it pressed itself.
+const held = new Set(); let prev = [], last = performance.now(), mining = false;
+function pad(now){
+  requestAnimationFrame(pad);
+  const dt = Math.min(0.05, (now-last)/1000); last = now;
+  const g = gameInstance, p = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(q=>q && q.mapping==='standard');
+  const live = !!(p && g && !g._quitting && document.hasFocus() && $('chatInputWrap').style.display!=='block');
+  const b = live ? p.buttons.map(x=>x.pressed) : [], ax = i => live && Math.abs(p.axes[i])>0.2 ? p.axes[i] : 0;
+  const hit = i => b[i] && !prev[i];
+  const play = live && !g.paused && !g.dead && !g._anyPanelOpen();
+  const want = play ? { KeyW:ax(1)<-0.3, KeyS:ax(1)>0.3, KeyA:ax(0)<-0.3, KeyD:ax(0)>0.3, Space:b[0], KeyZ:b[1], ShiftLeft:b[10], ControlLeft:b[13] } : {};
+  for(const k of new Set([...held, ...Object.keys(want)])){
+    if(want[k]){ KEY[k] = true; held.add(k); } else if(held.delete(k)) KEY[k] = false;
+  }
+  if(play){
+    g.yaw -= ax(2)*2.8*dt; g.pitch = Math.max(-1.55, Math.min(1.55, g.pitch - ax(3)*2.2*dt));
+    if(hit(6)) g.placeBlock();
+    if(hit(2)) g.toggleCraftingPanel();
+    if(hit(11)) g.cycleView();
+    for(const [i,dir] of [[4,-1],[5,1]]) if(hit(i)){
+      g.selectedSlot = (g.selectedSlot+dir+g.hotbar.length)%g.hotbar.length; g.selectedBlock = g.hotbar[g.selectedSlot]; g.updateHotbarUI();
+    }
+  }
+  const dig = play && !!b[7];
+  if(dig && !mining) g.startMining();
+  if(!dig && mining && g) g.stopMining();
+  mining = dig;
+  if(live && !g.dead){ if(hit(3)) g.toggleInventory(); if(hit(9)) g.togglePause(); }
+  prev = b;
+}
+requestAnimationFrame(pad);
+
+// account + world files (main menu)
+const msg = el('small', {}), who = el('div', {});
+const email = el('input', { type:'email', placeholder:'Email', autocomplete:'email' });
+const pass = el('input', { type:'password', placeholder:'Password (6+)', autocomplete:'current-password' });
+const pick = el('select', {}), file = el('input', { type:'file', accept:'.json' });
+const btn = (text, fn) => el('button', { type:'button', className:'vf-btn', textContent:text, onclick:()=>{ msg.textContent = ''; try{ Promise.resolve(fn()).catch(fail); }catch(e){ fail(e); } } });
+const fail = e => { msg.textContent = (e && e.message) || String(e); };
+const user = () => { if(!initFirebase()) throw new Error('Firebase is not configured'); return fbAuth.currentUser; };
+const signedIn = async () => {
+  const f = (await fbDB.ref(`uids/${fbAuth.currentUser.uid}`).get()).val();   // restore this account's friend ID
+  if(f) localStorage.setItem('vf_playerid', f);
+  location.reload();
+};
+const google = () => {
+  const u = user(), prov = new firebase.auth.GoogleAuthProvider();
+  const run = u && u.isAnonymous   // linking keeps the uid, so owned servers stay yours
+    ? u.linkWithPopup(prov).catch(e=>{ if(e.code==='auth/credential-already-in-use') return fbAuth.signInWithCredential(e.credential); throw e; })
+    : fbAuth.signInWithPopup(prov);
+  return run.then(signedIn);
+};
+const signUp = () => {
+  const u = user();
+  return (u && u.isAnonymous ? u.linkWithCredential(firebase.auth.EmailAuthProvider.credential(email.value, pass.value))
+    : fbAuth.createUserWithEmailAndPassword(email.value, pass.value)).then(signedIn);
+};
+const exportWorld = async () => {
+  await WorldStore.ready;
+  const save = loadWorldSlot(pick.value); if(!save) throw new Error('No world selected');
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ format:'voxelforge-world', v:1, save })], { type:'application/json' }));
+  el('a', { href:url, download:String(save.worldName||'world').replace(/[^\w -]/g,'') + '.json' }).click();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+};
+file.onchange = async () => {
+  try{
+    const d = JSON.parse(await file.files[0].text()), s = d && d.save;
+    if(d.format!=='voxelforge-world' || d.v!==1 || !s || !Number.isFinite(s.seed) || !s.blockDiffs ||
+       !Object.entries(s.blockDiffs).every(([k,v])=>/^-?\d+_-?\d+_-?\d+$/.test(k) && (v===null || (Number.isInteger(v) && v>=0 && v<=65535))) ||
+       !s.pos || ![s.pos.x,s.pos.y,s.pos.z].every(Number.isFinite)) throw new Error('Not a valid VoxelForge world file');
+    const clean = t => String(t||'').replace(/[<>&"']/g,'').slice(0,40);
+    Object.assign(s, { worldId:'w_' + Date.now() + '_imp', worldName:clean(s.worldName) || 'Imported', name:clean(s.name).slice(0,16), savedAt:Date.now() });
+    await saveWorldSlot(s); fill(); updateLoadWorldButtonVisibility(); msg.textContent = 'Imported ' + s.worldName;
+  }catch(e){ fail(e); }
+  file.value = '';
+};
+const fill = () => { pick.innerHTML = ''; for(const w of getWorldIndex()) pick.append(el('option', { value:w.worldId, textContent:w.worldName })); };
+const box = el('div', {}, btn('Close', ()=>{ box.style.display='none'; }), who, email, pass,
+  btn('Sign up', signUp),
+  btn('Sign in', ()=>{ user(); return fbAuth.signInWithEmailAndPassword(email.value, pass.value).then(signedIn); }),
+  btn('Sign in with Google', google),
+  btn('Forgot password', ()=>{ user(); return fbAuth.sendPasswordResetEmail(email.value).then(()=>{ msg.textContent = 'Reset email sent.'; }); }),
+  btn('Sign out', ()=>{ user(); return fbAuth.signOut().then(()=>{ localStorage.removeItem('vf_playerid'); location.reload(); }); }),
+  el('hr', {}), pick, btn('Export world', exportWorld), el('label', {}, 'Import world ', file), msg);
+box.style.cssText = 'position:fixed;inset:0;margin:auto;width:min(300px,90vw);height:max-content;max-height:90vh;overflow:auto;display:none;flex-direction:column;gap:6px;padding:14px;background:#1b1f2e;color:#fff;border:2px solid #555;z-index:60';
+const open = el('button', { type:'button', className:'vf-btn', textContent:'Account & world files' });
+open.style.cssText = 'width:auto;margin:8px auto';
+open.onclick = async () => {
+  box.style.display = 'flex'; await WorldStore.ready; fill();
+  if(!initFirebase()) return;
+  fbAuth.onAuthStateChanged(u=>{ who.textContent = u && !u.isAnonymous ? 'Signed in as ' + (u.email || u.displayName) : 'Playing as guest'; });
+};
+$('menuScreen').append(open); document.body.append(box);
 })();
 </script>
 </body>
