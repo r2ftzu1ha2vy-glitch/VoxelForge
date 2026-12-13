@@ -17216,10 +17216,11 @@ function parseFill(a, here){
   if(a.length !== 7 && a.length !== 8) return { error: 'Usage: /fill x1 y1 z1 x2 y2 z2 [replace_only] block   (air = empty cells)' };
   const n = [];
   for(let i=0;i<6;i++){
-    const s = a[i], rel = s[0] === '~', off = rel ? (s.length > 1 ? Number(s.slice(1)) : 0) : Number(s);
-    const v = rel ? here[i%3] + off : off;
-    if(!Number.isFinite(v)) return { error: 'Bad coordinate: ' + s };
-    n.push(Math.floor(v));
+    const s = a[i], rel = s[0] === '~';
+    // whole numbers only: 12, -4, ~, ~3, ~-2. Decimals are refused instead of silently rounded.
+    if(!(rel ? /^~(-?\d+)?$/ : /^-?\d+$/).test(s)) return { error: 'Coordinates must be whole numbers, got: ' + s };
+    const off = rel ? (s.length > 1 ? Number(s.slice(1)) : 0) : Number(s);
+    n.push(rel ? Math.floor(here[i%3]) + off : off);
   }
   const id = blockIdByName(a[a.length-1]);
   if(id === null) return { error: 'Unknown block: ' + a[a.length-1] };
@@ -17300,7 +17301,8 @@ P._adminCommand = function(t){
     else if(uid) send(this, uid, { a:'give', id, n });
     else give(this, id, n);
   } else if(c==='/fill'){
-    const f = parseFill(a, [this.pos.x, this.pos.y, this.pos.z]);
+    // commas are allowed as separators: /fill 165, 36, 622 185, 36, 605 air gravel
+    const f = parseFill(a.join(' ').replace(/,/g,' ').trim().split(/\s+/), [this.pos.x, this.pos.y, this.pos.z]);
     if(f.error) this._say(f.error); else runFill(this, f);
   } else if(c==='/alwaysday' || c==='/peaceful'){
     const key = c==='/alwaysday' ? 'alwaysDay' : 'peaceful', label = c==='/alwaysday' ? 'Always day' : 'Peaceful';
