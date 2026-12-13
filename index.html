@@ -14208,7 +14208,9 @@ class Game{
     if(ONLINE_MODE && WORLD_CLOCK){
       // same formula on every client: 0.28 matches the local start-of-day offset
       const elapsedSec = (Date.now() + WORLD_CLOCK.offset - WORLD_CLOCK.created) / 1000 + (WORLD_CLOCK.skip || 0);
-      const t = 0.28 + elapsedSec / this.DAY_LENGTH;
+      // owner's /time shift is folded in HERE, before any lighting runs, so the sky, sun and dayTime never disagree
+      const shift = Number.isFinite(this._timeShift) ? this._timeShift : 0;
+      const t = 0.28 + elapsedSec / this.DAY_LENGTH + shift;
       this.dayTime = ((t % 1) + 1) % 1;
     } else {
       this.dayTime = (this.dayTime + delta/this.DAY_LENGTH) % 1;
@@ -17168,6 +17170,65 @@ const give = (g,id,n) => { if(ALL_DEFS[id] && n>0){ g._giveItem(id, Math.min(999
 const findPlayer = (g,name) => [...g.otherPlayers].filter(([,p])=>String(p.name||'').toLowerCase()===String(name).toLowerCase());
 const send = (g,uid,msg) => g._modWrite(fbDB.ref(`worlds/${WORLD_ID}/cmds/${uid}`).push(msg), 'Sent.');
 const setRule = (g,k,v) => g._modWrite(fbDB.ref(`worlds/${WORLD_ID}/rules/${k}`).set(v), k + ' updated.');
+// /fill x1 y1 z1 x2 y2 z2 block            -> set every cell in the box
+// /fill x1 y1 z1 x2 y2 z2 target block     -> set only the cells that are currently `target` (air = the empty ones)
+// Coordinates accept ~ and ~N (relative to you). Pure parsing is split from the world work so it can be checked alone.
+const FILL_MAX = 32768, FILL_BATCH = 400, FILL_SYNC_KEY = /^-?[0-9]{1,9}_[0-9]{1,3}_-?[0-9]{1,9}$/;
+const blockIdByName = w => {
+  w = String(w || '').toLowerCase();
+  if(/^\d+$/.test(w)) return BLOCKS[+w] ? +w : null;
+  const k = Object.keys(BLOCKS).find(k => String(BLOCKS[k].name).toLowerCase().replace(/ /g,'_') === w);
+  return k === undefined ? null : +k;
+};
+function parseFill(a, here){
+  if(a.length !== 7 && a.length !== 8) return { error: 'Usage: /fill x1 y1 z1 x2 y2 z2 [replace_only] block   (air = empty cells)' };
+  const n = [];
+  for(let i=0;i<6;i++){
+    const s = a[i], rel = s[0] === '~', off = rel ? (s.length > 1 ? Number(s.slice(1)) : 0) : Number(s);
+    const v = rel ? here[i%3] + off : off;
+    if(!Number.isFinite(v)) return { error: 'Bad coordinate: ' + s };
+    n.push(Math.floor(v));
+  }
+  const id = blockIdByName(a[a.length-1]);
+  if(id === null) return { error: 'Unknown block: ' + a[a.length-1] };
+  const def = BLOCKS[id];
+  if(def.doorHalf || def.bedPart) return { error: 'Doors and beds are two-part blocks, /fill cannot place one half.' };
+  let filter = null;
+  if(a.length === 8){ filter = blockIdByName(a[6]); if(filter === null) return { error: 'Unknown block: ' + a[6] }; }
+  const lo = [Math.min(n[0],n[3]), Math.max(MIN_Y, Math.min(n[1],n[4])), Math.min(n[2],n[5])];
+  const hi = [Math.max(n[0],n[3]), Math.min(MAX_Y, Math.max(n[1],n[4])), Math.max(n[2],n[5])];
+  if(lo[1] > hi[1]) return { error: 'That box is outside the build height (' + MIN_Y + ' to ' + MAX_Y + ').' };
+  const volume = (hi[0]-lo[0]+1) * (hi[1]-lo[1]+1) * (hi[2]-lo[2]+1);
+  if(!(volume <= FILL_MAX)) return { error: 'Too big: ' + volume + ' blocks, the limit is ' + FILL_MAX + '.' };
+  return { lo, hi, id, filter, volume };
+}
+function runFill(g, f){
+  const w = g.world, S = CHUNK_SIZE, changes = {}, small = f.volume <= 64;
+  let changed = 0, skipped = 0;
+  for(let x=f.lo[0]; x<=f.hi[0]; x++) for(let y=f.lo[1]; y<=f.hi[1]; y++) for(let z=f.lo[2]; z<=f.hi[2]; z++){
+    const ch = w.getChunk(Math.floor(x/S), Math.floor(y/S), Math.floor(z/S));
+    // an unloaded cell reads as air, so it can't be trusted for a filter or for filling with air
+    if(!(ch && ch.generated) && (f.filter !== null || f.id === 0)){ skipped++; continue; }
+    const cur = w.getBlock(x,y,z);
+    if(cur === f.id || (f.filter !== null && cur !== f.filter)) continue;
+    w.setBlock(x,y,z,f.id);
+    if(small) g.markChunkRebuildsAround(x,y,z); // big fills ride the normal rebuild queue that setBlock already feeds
+    const key = `${x}_${y}_${z}`;
+    g.blockDiffs[key] = f.id; changes[key] = f.id; changed++;
+    if(cur === 41) g.removeTorchLight(x,y,z);
+    if(f.id === 41) g.addTorchLight(x,y,z);
+    if(CARVABLE[cur] || CARVABLE[f.id]) g.carvings.clearAt(x,y,z,true);
+    if(LEAF_IDS.has(f.id)) g._scheduleLeafCheck(x,y,z);
+  }
+  const msg = (changed ? `Filled ${changed} block${changed === 1 ? '' : 's'}.` : 'Nothing to fill.') + (skipped ? ` ${skipped} skipped (chunk not loaded).` : '');
+  if(!ONLINE_MODE || !changed){ g._say(msg); return; }
+  const keys = Object.keys(changes).filter(k => FILL_SYNC_KEY.test(k)), local = changed - keys.length, jobs = [];
+  for(let i=0;i<keys.length;i+=FILL_BATCH){
+    const part = {}; for(const k of keys.slice(i, i+FILL_BATCH)) part[k] = changes[k];
+    jobs.push(fbDB.ref(`worlds/${WORLD_ID}/blocks`).update(part));
+  }
+  g._modWrite(Promise.all(jobs), msg + (local ? ` ${local} below y=0 stay local (server rule).` : ''));
+}
 const base = P._adminCommand;
 P._adminCommand = function(t){
   const [cmd, ...a] = t.trim().split(/\s+/), c = cmd.toLowerCase();
@@ -17183,7 +17244,7 @@ P._adminCommand = function(t){
     }
     return true;
   }
-  if(!['/tp','/tphere','/give','/time','/pvp'].includes(c)) return base.call(this, t);
+  if(!['/tp','/tphere','/give','/time','/pvp','/fill'].includes(c)) return base.call(this, t);
   if(!this.canEditGamemodes()){ this._say('Only the server owner can do that.'); return true; }
   const one = name => { const m = ONLINE_MODE ? findPlayer(this,name) : []; if(m.length===1) return m[0][0]; this._say('Need exactly one player named ' + name); return null; };
   if(c==='/tp'){
@@ -17206,21 +17267,19 @@ P._adminCommand = function(t){
     if(!id) this._say('Usage: /give [player] item_name_or_id [count]');
     else if(uid) send(this, uid, { a:'give', id, n });
     else give(this, id, n);
+  } else if(c==='/fill'){
+    const f = parseFill(a, [this.pos.x, this.pos.y, this.pos.z]);
+    if(f.error) this._say(f.error); else runFill(this, f);
   } else if(c==='/time'){
     const t2 = { day:0.3, noon:0.5, night:0.85, midnight:0 }[a[0]];
     if(t2===undefined) this._say('Usage: /time day|noon|night|midnight');
-    else if(!ONLINE_MODE) this.dayTime = t2;
+    else if(!ONLINE_MODE || !WORLD_CLOCK) this.dayTime = t2;
     else setRule(this, 'timeShift', (((t2 - this.dayTime + (this._timeShift||0)) % 1) + 1) % 1);
   } else {
     if(!ONLINE_MODE || (a[0]!=='on' && a[0]!=='off')) this._say('Usage in a server: /pvp on|off');
     else setRule(this, 'pvp', a[0]==='on');
   }
   return true;
-};
-const day = P.updateDayNight;
-P.updateDayNight = function(delta){
-  day.call(this, delta);
-  if(ONLINE_MODE && this._timeShift) this.dayTime = (this.dayTime + this._timeShift) % 1;
 };
 const hit = P._onHitReceived;
 P._onHitReceived = function(snap){ if(this._pvp===false){ snap.ref.remove().catch(()=>{}); return; } return hit.call(this, snap); };
@@ -17238,7 +17297,7 @@ P._initModeration = function(){
   }, warn);
 };
 CHAT_COMMANDS.push(...[['/wp','add|del|list name'],['/tp','Owner: x y z, x z, or player'],['/tphere','Owner: bring a player'],
-  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
+  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
 
 // gamepad (standard mapping). Releases only the keys it pressed itself.
 const held = new Set(); let prev = [], last = performance.now(), mining = false;
