@@ -211,6 +211,9 @@
     position:fixed; inset:0; z-index:40; display:none; align-items:center; justify-content:center;
     background:#00000070;
   }
+  /* Settings can also be opened from the main menu (z-index:50), so it sits above it (below the mining-images window, 57). */
+  #settingsPanel{z-index:56; background:#000000a0;}
+  #settingsPanel .panel-box{background:#1c2130;}
   /* Friends & Saved Worlds are opened from the main menu (z-index:50), so they
      need a higher stacking order or they'd render invisibly behind it. */
   #friendsPanel, #savedWorldsPanel, #serversPanel{
@@ -282,15 +285,46 @@
     padding:20px; width:420px; max-width:92vw;
   }
   .panel-box h2{margin:0 0 12px; color:var(--vf-orange); font-size:18px;}
-  .invGrid{display:grid; grid-template-columns:repeat(6,1fr); gap:6px; margin-bottom:10px;}
+  .invGrid{display:grid; grid-template-columns:repeat(8,1fr); gap:6px; margin-bottom:10px;
+    max-height:min(44vh,400px); overflow-y:auto; padding-right:4px; overscroll-behavior:contain; align-content:start;}
   .invSlot{
     aspect-ratio:1; background:#0e111acc; border:2px solid #000; border-radius:4px;
     display:flex; align-items:center; justify-content:center; position:relative; cursor:pointer;
   }
   .invSlot img{width:70%; height:70%; image-rendering:pixelated;}
   /* Creative palette: scrollable (it lists every block + item) with a search box */
-  .invGrid.creative{max-height:min(44vh,360px); overflow-y:auto; padding-right:4px; overscroll-behavior:contain;}
   .invGrid.creative .invSlot{touch-action:pan-y;}
+  .invBox{width:min(600px,96vw);}
+  .invHead{display:flex; align-items:center; gap:10px; margin:0 0 12px; padding-right:38px;}
+  .invHead h2{margin:0; padding:0;}
+  .modePill{
+    font-size:10px; letter-spacing:1.2px; text-transform:uppercase; padding:3px 9px; border-radius:10px;
+    border:1px solid var(--vf-line); color:#9aa4c0; background:#0e111a;
+  }
+  .modePill.creative{color:#7fd0ff; border-color:#2c5f7a; background:#10232d;}
+  .modePill.survival{color:#7fdc8a; border-color:#2f5a36; background:#13241a;}
+  /* Tab strip shared by the inventory and the settings window */
+  .vfTabs{display:flex; gap:4px; margin:0 0 10px; border-bottom:2px solid var(--vf-line); overflow-x:auto; scrollbar-width:none;}
+  .vfTabs::-webkit-scrollbar{display:none;}
+  .vfTab{
+    flex:1 1 0; min-width:max-content; display:flex; align-items:center; justify-content:center; gap:7px;
+    padding:9px 14px; font-size:12px; letter-spacing:.6px; color:#8892ab; background:#0e111a; cursor:pointer;
+    border:2px solid var(--vf-line); border-bottom:none; border-top:3px solid var(--vf-line);
+    border-radius:6px 6px 0 0; margin-bottom:-2px; user-select:none; -webkit-user-select:none; font-family:inherit;
+  }
+  .vfTab:hover{color:#dfe5f3;}
+  .vfTab.active{color:#fff; background:#1c2130; border-top-color:var(--vf-orange); padding-bottom:11px;}
+  .vfTab.muted{opacity:.55;}
+  .vfTab .ico{width:15px; height:15px;}
+  .vfTab .n{font-size:10px; color:#6b7590; background:#0a0c12; border-radius:8px; padding:1px 6px;}
+  .vfTab.active .n{color:#e0a24a;}
+  .invSec{
+    grid-column:1/-1; display:flex; align-items:center; gap:8px; margin:8px 0 0; font-size:10px;
+    letter-spacing:2px; text-transform:uppercase; color:var(--vf-orange);
+  }
+  .invSec:first-child{margin-top:0;}
+  .invSec::after{content:''; flex:1; height:1px; background:var(--vf-line);}
+  .invSlot:hover{border-color:#6b7590;}
   #invSearch{
     display:none; width:100%; box-sizing:border-box; margin:0 0 10px; padding:8px 10px;
     background:#0e111a; color:#e8ecf5; border:2px solid #000; border-radius:4px;
@@ -531,17 +565,60 @@
   #pausePanel h2{margin-bottom:16px;}
   #pausePanel .vf-btn{margin-top:8px;}
   .settingRow{
-    display:flex; align-items:center; justify-content:space-between; gap:10px;
-    background:#0e111a99; padding:8px 10px; border-radius:4px; margin-bottom:8px; text-align:left;
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+    background:#0e111a99; padding:9px 12px; border-radius:5px; margin-bottom:6px; text-align:left;
+    border:1px solid #ffffff0a;
   }
-  .settingRow label{font-size:12px; color:#cfd6e6; flex:none;}
-  .settingRow input[type=range]{flex:1; accent-color:var(--vf-orange);}
+  .settingRow .sLabel{flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:2px;}
+  .settingRow label{font-size:12px; color:#e8ecf5; flex:none;}
+  .settingRow small{font-size:10px; color:#7f8aa6; line-height:1.3;}
+  .settingRow input[type=range]{flex:0 0 44%; min-width:0; accent-color:var(--vf-orange);}
   .settingRow select{
-    flex:1; background:#0a0c12; color:#e8ecf5; border:1px solid var(--vf-line);
-    border-radius:3px; padding:4px 6px; font-size:12px; outline:none;
+    flex:0 0 44%; min-width:0; background:#0a0c12; color:#e8ecf5; border:1px solid var(--vf-line);
+    border-radius:3px; padding:5px 6px; font-size:12px; outline:none;
   }
-  .settingRow .settingVal{font-size:11px; color:#8892ab; width:34px; text-align:right; flex:none;}
-  #settingsPanel .panel-box{width:380px;}
+  .settingRow .settingVal{font-size:11px; color:#e0a24a; width:34px; text-align:right; flex:none;}
+  .settingRow input[type=checkbox]{
+    -webkit-appearance:none; appearance:none; width:40px; height:22px; flex:none; margin:0; cursor:pointer;
+    border-radius:11px; background:#2a3144; border:1px solid #000; position:relative; transition:background .15s;
+  }
+  .settingRow input[type=checkbox]::after{
+    content:''; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%;
+    background:#9aa4c0; transition:transform .15s, background .15s;
+  }
+  .settingRow input[type=checkbox]:checked{background:#8f4517;}
+  .settingRow input[type=checkbox]:checked::after{transform:translateX(18px); background:#fff;}
+  .setPane{display:none;}
+  .setPane.active{display:block;}
+  .setHead{margin:14px 0 6px; font-size:10px; letter-spacing:2px; text-transform:uppercase; color:var(--vf-orange);}
+  .setHead:first-child{margin-top:2px;}
+  .gmNote{font-size:11px; color:#8892ab; margin:0 0 10px; line-height:1.45;}
+  .gmBadge{
+    display:inline-block; font-size:9px; letter-spacing:1px; text-transform:uppercase; padding:2px 7px;
+    border-radius:8px; background:#2a1d12; color:#e0a24a; border:1px solid #5a3b1d; margin-left:6px; vertical-align:1px;
+  }
+  .seg{display:inline-flex; flex:none; border:2px solid #000; border-radius:5px; overflow:hidden;}
+  .seg button{
+    padding:7px 12px; font-size:11px; letter-spacing:.5px; background:#0e111a; color:#8892ab; border:none;
+    border-right:1px solid #000; cursor:pointer; font-family:inherit;
+  }
+  .seg button:last-child{border-right:none;}
+  .seg button:not(.on):not(:disabled):hover{color:#fff; background:#161b28;}
+  .seg button.on{color:#fff; background:linear-gradient(#f0954a,var(--vf-orange));}
+  .seg button.on.creative{background:linear-gradient(#52b2e2,#2c7fb0);}
+  .seg button.on.survival{background:linear-gradient(#6fcf7a,#3f9a4a);}
+  .seg button:disabled{opacity:.45; cursor:not-allowed;}
+  .miniBtns{display:flex; gap:6px; flex:none;}
+  .miniBtn{
+    width:34px; height:30px; display:flex; align-items:center; justify-content:center; cursor:pointer;
+    background:linear-gradient(#4a5169,#333a4d); color:#fff; border:2px solid #000; border-bottom-width:3px; border-radius:4px;
+    font-family:inherit;
+  }
+  .miniBtn:hover{filter:brightness(1.15);}
+  .miniBtn .ico{width:15px; height:15px; margin:0;}
+  .miniBtn.txt{width:auto; padding:0 10px; font-size:11px; letter-spacing:.5px;}
+  .plNone{font-size:11px; color:#6b7590; padding:8px 2px;}
+  #settingsPanel .panel-box{width:min(540px,96vw);}
   #saveNote{font-size:11px; color:#8892ab; margin-top:10px; min-height:14px;}
   #pauseBtnMobile{display:none;}
   #settingsBtnMobile{display:none;}
@@ -668,6 +745,11 @@
   }
   .closeX:hover{background:#ffffff14;}
   .settingRow label{flex:0 1 auto; min-width:0;}
+  @media (max-width:480px){
+    .settingRow input[type=range], .settingRow select{flex-basis:38%;}
+    .vfTab{padding:9px 10px;}
+    .seg button{padding:7px 9px;}
+  }
   .dropRow{display:flex; gap:8px; margin-top:8px;}
   .dropRow .vf-btn{margin-top:0; padding:8px; font-size:12px;}
 
@@ -853,7 +935,7 @@
 
   /* ---------- phone fit (v3) ---------- */
   html,body{max-width:100vw; overscroll-behavior:none; -webkit-text-size-adjust:100%; text-size-adjust:100%;}
-  #settingsPanel .panel-box{width:min(380px,94vw);}
+  #settingsPanel .panel-box{width:min(540px,96vw);}
   #pausePanel .panel-box{width:min(340px,92vw);}
   @media (pointer:coarse), (max-width:820px){
     #menuScreen{
@@ -1056,9 +1138,10 @@
 </div>
 
 <div id="inventoryPanel">
-  <div class="panel-box">
+  <div class="panel-box invBox">
     <span class="closeX" id="closeInv" role="button" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
-    <h2>Inventory</h2>
+    <div class="invHead"><h2>Inventory</h2><span class="modePill" id="invModePill"></span></div>
+    <div class="vfTabs" id="invTabs" role="tablist" aria-label="Inventory categories"></div>
     <input id="invSearch" type="search" placeholder="Search blocks &amp; items…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search blocks and items">
     <div class="invGrid" id="invGrid"></div>
     <div class="hbEditor" id="hbEditor"><h3>HOTBAR</h3><div class="hbRow" id="hbRow"></div></div>
@@ -1362,64 +1445,95 @@
   <div class="panel-box">
     <span class="closeX" id="closeSettings" role="button" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
     <h2>Settings</h2>
-    <div class="settingRow">
-      <label for="musicSlider">Music volume</label>
-      <input type="range" id="musicSlider" min="0" max="100" step="5" value="35">
-      <div class="settingVal" id="musicVal">35</div>
+    <div class="vfTabs" id="setTabs" role="tablist" aria-label="Settings sections">
+      <button type="button" class="vfTab" id="setTabGame" data-pane="game" tabindex="-1"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg><span>Game</span></button>
+      <button type="button" class="vfTab active" data-pane="video" tabindex="-1"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Video</span></button>
+      <button type="button" class="vfTab" data-pane="audio" tabindex="-1"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg><span>Audio</span></button>
+      <button type="button" class="vfTab" data-pane="controls" tabindex="-1"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="9" rx="4"/><path d="M8 12.5h3M9.5 11v3M15.5 12h.01M17.5 13.5h.01"/></svg><span>Controls</span></button>
     </div>
-    <div class="settingRow">
-      <label for="renderDistSlider">Render distance</label>
-      <input type="range" id="renderDistSlider" min="2" max="10" step="1" value="4">
-      <div class="settingVal" id="renderDistVal">4</div>
+
+    <div class="setPane" data-pane="game" id="setPaneGame">
+      <div id="gameSettingsBody"></div>
     </div>
-    <div class="settingRow">
-      <label for="graphicsSelect">Graphics quality</label>
-      <select id="graphicsSelect">
-        <option value="potato">Potato (old devices)</option>
-        <option value="low">Low</option>
-        <option value="medium" selected>Medium</option>
-        <option value="high">High</option>
-        <option value="ultra">Ultra (strong GPUs, optional)</option>
-      </select>
+
+    <div class="setPane active" data-pane="video">
+      <div class="setHead">Quality</div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="graphicsSelect">Graphics quality</label><small>Lower it if the game feels choppy</small></div>
+        <select id="graphicsSelect">
+          <option value="potato">Potato (old devices)</option>
+          <option value="low">Low</option>
+          <option value="medium" selected>Medium</option>
+          <option value="high">High</option>
+          <option value="ultra">Ultra (strong GPUs, optional)</option>
+        </select>
+      </div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="renderDistSlider">Render distance</label><small>Chunks loaded around you</small></div>
+        <input type="range" id="renderDistSlider" min="2" max="10" step="1" value="4">
+        <div class="settingVal" id="renderDistVal">4</div>
+      </div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="fovSlider">Field of view</label><small>Degrees</small></div>
+        <input type="range" id="fovSlider" min="60" max="110" step="1" value="75">
+        <div class="settingVal" id="fovVal">75</div>
+      </div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="dynResToggle">Dynamic resolution</label><small>Auto-lowers resolution when FPS drops</small></div>
+        <input type="checkbox" id="dynResToggle" checked>
+      </div>
+      <div class="setHead">Extras</div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="shadowsToggle">Sun shadows</label><small>Heavy on the GPU</small></div>
+        <input type="checkbox" id="shadowsToggle">
+      </div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="fancySkyToggle">Fancy sky</label><small>Sun, moon &amp; stars</small></div>
+        <input type="checkbox" id="fancySkyToggle">
+      </div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="aaToggle">Anti-aliasing</label><small>Reload the page to apply</small></div>
+        <input type="checkbox" id="aaToggle">
+      </div>
     </div>
-    <div class="settingRow">
-      <label for="shadowsToggle">Sun shadows (heavy)</label>
-      <input type="checkbox" id="shadowsToggle">
+
+    <div class="setPane" data-pane="audio">
+      <div class="setHead">Music</div>
+      <div class="settingRow">
+        <div class="sLabel"><label>Now playing</label><small id="musicTitle">Starts after your first click or tap</small></div>
+        <div class="miniBtns">
+          <button type="button" class="miniBtn" id="musicPrev" aria-label="Previous song"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M18 5l-9 7 9 7z"/></svg></button>
+          <button type="button" class="miniBtn" id="musicNext" aria-label="Next song"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 5l9 7-9 7z"/></svg></button>
+        </div>
+      </div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="musicSlider">Music volume</label></div>
+        <input type="range" id="musicSlider" min="0" max="100" step="5" value="35">
+        <div class="settingVal" id="musicVal">35</div>
+      </div>
+      <div class="setHead">Effects</div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="volumeSlider">Sound volume</label><small>Breaking, placing, doors, pickups</small></div>
+        <input type="range" id="volumeSlider" min="0" max="100" step="1" value="70">
+        <div class="settingVal" id="volumeVal">70</div>
+      </div>
     </div>
-    <div class="settingRow">
-      <label for="fancySkyToggle">Fancy sky: sun, moon &amp; stars</label>
-      <input type="checkbox" id="fancySkyToggle">
+
+    <div class="setPane" data-pane="controls">
+      <div class="setHead">Look</div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="mouseSensSlider">Mouse sensitivity</label></div>
+        <input type="range" id="mouseSensSlider" min="1" max="20" step="1" value="10">
+        <div class="settingVal" id="mouseSensVal">10</div>
+      </div>
+      <div class="settingRow">
+        <div class="sLabel"><label for="touchSensSlider">Touch look speed</label><small>Finger-look on phones and tablets</small></div>
+        <input type="range" id="touchSensSlider" min="4" max="30" step="1" value="14">
+        <div class="settingVal" id="touchSensVal">14</div>
+      </div>
+      <div class="setHead">Customise</div>
+      <button class="vf-btn" id="openMiningBtn" style="margin-top:0;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z"/></svg>Mining images (cracks, particles)</button>
     </div>
-    <div class="settingRow">
-      <label for="aaToggle">Anti-aliasing (reload the page to apply)</label>
-      <input type="checkbox" id="aaToggle">
-    </div>
-    <div class="settingRow">
-      <label for="dynResToggle">Dynamic resolution (auto-lowers resolution when FPS drops)</label>
-      <input type="checkbox" id="dynResToggle" checked>
-    </div>
-    <div class="settingRow">
-      <label for="fovSlider">Field of view</label>
-      <input type="range" id="fovSlider" min="60" max="110" step="1" value="75">
-      <div class="settingVal" id="fovVal">75</div>
-    </div>
-    <div class="settingRow">
-      <label for="volumeSlider">Sound volume</label>
-      <input type="range" id="volumeSlider" min="0" max="100" step="1" value="70">
-      <div class="settingVal" id="volumeVal">70</div>
-    </div>
-    <div class="settingRow">
-      <label for="mouseSensSlider">Mouse sensitivity</label>
-      <input type="range" id="mouseSensSlider" min="1" max="20" step="1" value="10">
-      <div class="settingVal" id="mouseSensVal">10</div>
-    </div>
-    <div class="settingRow">
-      <label for="touchSensSlider">Touch look speed</label>
-      <input type="range" id="touchSensSlider" min="4" max="30" step="1" value="14">
-      <div class="settingVal" id="touchSensVal">14</div>
-    </div>
-    <button class="vf-btn" id="openMiningBtn" style="margin-top:4px;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z"/></svg>Mining images (cracks, particles)</button>
-    <div style="font-size:11px; color:#8892ab; margin-top:6px;">Higher render distance and graphics quality look better but run slower — lower them if the game feels choppy.</div>
   </div>
 </div>
 
@@ -1481,7 +1595,8 @@ const FIREBASE_CONFIG = {
 let fbApp = null, fbDB = null, fbAuth = null, fbUID = null;
 let ONLINE_MODE = false;
 let WORLD_ID = "world1";
-let GAME_MODE = 'survival'; // 'survival' | 'creative'
+let GAME_MODE = 'survival'; // 'survival' | 'creative'. Switchable at runtime (Game.setGameMode); in a server the owner assigns it per player.
+let IS_WORLD_OWNER = true;  // offline worlds are always yours; in a server this is true only for the creator (meta/owner)
 
 /* -------------------------------------------------------------------------
    SETTINGS — render distance, graphics quality, FOV, volume, sensitivity.
@@ -2272,6 +2387,51 @@ function buildCreativeIdList(){
   return out;
 }
 let CREATIVE_IDS = null;
+
+/* Inventory tabs. Every block / item id maps to one tab (Blocks, Nature, Items) and a group inside it. */
+const INV_TAB_META = {
+  all:    { label:'All',    icon:'<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>' },
+  blocks: { label:'Blocks', icon:'<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>' },
+  nature: { label:'Nature', icon:'<path d="M12 21v-8M12 13c-4.5 0-6.5-3-6.5-7 4.5 0 6.5 2.5 6.5 7zM12 15c0-3.5 1.8-6 6-6 0 3.5-1.8 6-6 6z"/>' },
+  items:  { label:'Items',  icon:'<path d="M5 19L19 5M8.5 12.5l3 3M4 20l2.5-2.5M15 5h4v4"/>' },
+};
+const INV_TAB_ORDER = ['blocks','nature','items'];
+const INV_GROUP_ORDER = {
+  blocks: ['Building','Wood','Stairs & Slabs','Doors & Trapdoors','Glass','Wool & Carpet','Concrete','Light & Utility','Creative only'],
+  nature: ['Terrain','Ores','Wood & Plants'],
+  items:  ['Tools','Armor','Food','Materials','Buckets','Spawn eggs','Utility'],
+};
+const INV_NATURE_TERRAIN = new Set([1,2,3,5,12,17,24,25,26,27,29,59,60,61,236]);
+const INV_NATURE_ORES    = new Set([13,14,15,16]);
+const INV_NATURE_PLANTS  = new Set([6,7,38,39,40,229,258,259,260,261,262,263,264,265,266,267]);
+const INV_UTILITY_BLOCKS = new Set([18,19,30,41,43,150,195,196]);
+function invCategoryOf(id){
+  const def = ALL_DEFS[id];
+  if(!def) return { tab:'blocks', group:'Building' };
+  if(ITEMS[id]){
+    let g = 'Materials';
+    if(def.armorSlot) g = 'Armor';
+    else if(def.tool) g = 'Tools';
+    else if(def.food) g = 'Food';
+    else if(def.spawnEgg) g = 'Spawn eggs';
+    else if(def.bucket) g = 'Buckets';
+    else if(def.carver) g = 'Utility';
+    return { tab:'items', group:g };
+  }
+  if(def.creativeOnly) return { tab:'blocks', group:'Creative only' };
+  if(INV_NATURE_ORES.has(id)) return { tab:'nature', group:'Ores' };
+  if(INV_NATURE_PLANTS.has(id)) return { tab:'nature', group:'Wood & Plants' };
+  if(INV_NATURE_TERRAIN.has(id)) return { tab:'nature', group:'Terrain' };
+  const n = def.name || '';
+  if(/^(wool_|carpet_)/.test(n)) return { tab:'blocks', group:'Wool & Carpet' };
+  if(/^concrete_/.test(n)) return { tab:'blocks', group:'Concrete' };
+  if(/glass/.test(n)) return { tab:'blocks', group:'Glass' };
+  if(/(stairs|slab)/.test(n)) return { tab:'blocks', group:'Stairs & Slabs' };
+  if(/(door|trapdoor)/.test(n)) return { tab:'blocks', group:'Doors & Trapdoors' };
+  if(/planks/.test(n)) return { tab:'blocks', group:'Wood' };
+  if(INV_UTILITY_BLOCKS.has(id)) return { tab:'blocks', group:'Light & Utility' };
+  return { tab:'blocks', group:'Building' };
+}
 
 // Some blocks drop a different item than the block itself when mined
 // (e.g. coal ore drops loose coal, not a placeable coal-ore block).
@@ -7763,6 +7923,8 @@ class Game{
     document.getElementById('touchSensSlider').value = SETTINGS.touchSens;
     document.getElementById('touchSensVal').textContent = SETTINGS.touchSens;
     document.getElementById('pausePanel').style.display = 'none';
+    if(window.vfSettingsContext) window.vfSettingsContext(true);
+    this.renderGameSettings();
     document.getElementById('settingsPanel').style.display = 'flex';
     this.paused = true; // pause movement/physics while adjusting settings, whether
                          // opened from the pause menu or the mobile quick-access button
@@ -7770,6 +7932,130 @@ class Game{
   closeSettingsPanel(){
     document.getElementById('settingsPanel').style.display = 'none';
     this.paused = false;
+  }
+
+  /* ---------------- Gamemodes ----------------
+     Survival and Creative each keep their own inventory (stashed while you are in the other mode).
+     Offline you switch freely in Settings > Game. In a server the owner assigns the mode per player
+     (worlds/<id>/modes/<uid>) plus an optional default for everyone else (worlds/<id>/defaultMode). */
+  _gmName(m){ return m==='creative' ? 'Creative' : 'Survival'; }
+  canEditGamemodes(){ return !ONLINE_MODE || IS_WORLD_OWNER; }
+  setGameMode(mode, opts){
+    opts = opts || {};
+    if(mode!=='creative' && mode!=='survival') return false;
+    if(mode === GAME_MODE) return false;
+    // anything on the cursor or sitting in a crafting grid goes back into the inventory it came from
+    try{ this.returnCursor(); this.returnCraftGridToInventory(); this.returnCraftGrid2ToInventory(); }catch(e){ console.warn(e); }
+    this.stopMining();
+    const stash = this._invStash || (this._invStash = {});
+    stash[GAME_MODE] = { hotbar:this.hotbar.slice(), counts:Object.assign({}, this.inventoryCounts), slot:this.selectedSlot };
+    const next = stash[mode];
+    delete stash[mode];
+    GAME_MODE = mode;
+    if(next && Array.isArray(next.hotbar) && next.hotbar.length === this.hotbar.length){
+      this.hotbar = next.hotbar.slice();
+      this.inventoryCounts = Object.assign({}, next.counts || {});
+      this.selectedSlot = Math.max(0, Math.min(this.hotbar.length-1, next.slot|0));
+    } else if(mode==='survival'){
+      this.hotbar = this.hotbar.map(()=>0);          // survival always starts empty
+      this.inventoryCounts = {};
+    } else {
+      this.hotbar = [1,2,3,4,6,8,7,9,12];            // creative's default palette picks
+      this.inventoryCounts = {};
+      this.hotbar.forEach(id=>{ this.inventoryCounts[id] = 99; });
+      this.selectedSlot = 0;
+    }
+    this.selectedBlock = this.hotbar[this.selectedSlot] || 0;
+    this.flying = false; this.vel.y = 0; this._fallPeakY = null;
+    this._hbPick = null; this._dragPick = false;
+    this.updateHungerUI(); this.updateHealthUI();
+    this.updateHotbarUI(); this._refreshAll();
+    if(!opts.silent) this.addChatLine('System', 'Gamemode set to ' + this._gmName(mode) + '.', false);
+    this.renderGameSettings();
+    return true;
+  }
+  // The owner (or you, offline) changes a gamemode. Online it is stored in the database; the player's own
+  // client picks it up through the modes listener in initMultiplayer.
+  setPlayerGamemode(uid, mode){
+    if(mode!=='creative' && mode!=='survival') return;
+    if(!this.canEditGamemodes()){ this.addChatLine('System', 'Only the server owner can change gamemodes.', false); return; }
+    if(!ONLINE_MODE){ this.setGameMode(mode); return; }
+    if(uid === fbUID) this.setGameMode(mode);
+    fbDB.ref(`worlds/${WORLD_ID}/modes/${uid}`).set(mode).catch(()=>{
+      this.addChatLine('System', 'Could not save that gamemode. Publish the new database.rules.json to Firebase first.', false);
+    });
+  }
+  clearPlayerGamemode(uid){
+    if(!ONLINE_MODE || !this.canEditGamemodes()) return;
+    fbDB.ref(`worlds/${WORLD_ID}/modes/${uid}`).remove().catch(()=>{
+      this.addChatLine('System', 'Could not clear that gamemode (database rules).', false);
+    });
+  }
+  setDefaultGamemode(mode){
+    if(!ONLINE_MODE || !this.canEditGamemodes()) return;
+    const ref = fbDB.ref(`worlds/${WORLD_ID}/defaultMode`);
+    (mode ? ref.set(mode) : ref.remove()).catch(()=>{
+      this.addChatLine('System', 'Could not save the default gamemode. Publish the new database.rules.json to Firebase first.', false);
+    });
+  }
+  // What the server says my gamemode should be (my own entry first, then the default; the owner ignores the default).
+  _applyServerMode(){
+    if(!ONLINE_MODE) return;
+    const ok = v=> v==='creative' || v==='survival';
+    const mine = this._srvModes && this._srvModes[fbUID];
+    const want = ok(mine) ? mine : ((!IS_WORLD_OWNER && ok(this._srvDefault)) ? this._srvDefault : null);
+    if(want && want !== GAME_MODE){
+      this.setGameMode(want, { silent:true });
+      this.addChatLine('System', 'Your gamemode is now ' + this._gmName(want) + (IS_WORLD_OWNER ? '.' : ' (set by the server owner).'), false);
+    }
+  }
+  renderGameSettings(){
+    const host = document.getElementById('gameSettingsBody');
+    if(!host) return;
+    host.innerHTML = '';
+    const can = this.canEditGamemodes();
+    const mk = (tag, cls, html)=>{ const e = document.createElement(tag); if(cls) e.className = cls; if(html!==undefined) e.innerHTML = html; return e; };
+    const seg = (cur, choices, onPick, disabled)=>{
+      const box = mk('div', 'seg');
+      choices.forEach(([val,label])=>{
+        const b = mk('button', (val===cur ? 'on ' : '') + ((val==='creative'||val==='survival') ? val : ''));
+        b.type = 'button'; b.textContent = label; b.disabled = !!disabled;
+        b.onclick = ()=> onPick(val);
+        box.appendChild(b);
+      });
+      return box;
+    };
+    const row = (title, sub, ctl)=>{
+      const r = mk('div', 'settingRow');
+      const l = mk('div', 'sLabel'); l.innerHTML = '<label>' + title + '</label>' + (sub ? '<small>' + sub + '</small>' : '');
+      r.appendChild(l); r.appendChild(ctl); return r;
+    };
+    host.appendChild(mk('div', 'setHead', 'Your gamemode'));
+    host.appendChild(mk('div', 'gmNote',
+      !ONLINE_MODE ? 'Switch between Survival and Creative whenever you like. Each mode keeps its own inventory.'
+      : IS_WORLD_OWNER ? 'You own this server, so you decide who plays Survival and who plays Creative. Each mode keeps its own inventory.'
+      : 'Only the server owner can change gamemodes. Yours is chosen by them.'));
+    const me = escapeHtml(PLAYER_NAME) + ' (you)' + (ONLINE_MODE && IS_WORLD_OWNER ? '<span class="gmBadge">owner</span>' : '');
+    host.appendChild(row(me, null, seg(GAME_MODE, [['survival','Survival'],['creative','Creative']], m=>this.setPlayerGamemode(fbUID, m), !can)));
+    if(ONLINE_MODE && IS_WORLD_OWNER){
+      host.appendChild(mk('div', 'setHead', 'New players'));
+      host.appendChild(row('Default gamemode', 'For everyone without a personal setting. "Their choice" lets each player pick on the main menu.',
+        seg(this._srvDefault || 'none', [['survival','Survival'],['creative','Creative'],['none','Their choice']], m=>this.setDefaultGamemode(m==='none' ? null : m), false)));
+      host.appendChild(mk('div', 'setHead', 'Players'));
+      if(!this.otherPlayers.size) host.appendChild(mk('div', 'plNone', 'Nobody else is here right now.'));
+      for(const [uid,p] of this.otherPlayers){
+        const cur = this._srvModes && this._srvModes[uid];
+        const has = cur==='creative' || cur==='survival';
+        const ctl = mk('div', 'miniBtns');
+        ctl.appendChild(seg(has ? cur : 'none', [['survival','Survival'],['creative','Creative']], m=>this.setPlayerGamemode(uid, m), false));
+        if(has){
+          const x = mk('button', 'miniBtn txt'); x.type = 'button'; x.textContent = 'Reset'; x.title = 'Remove your setting for this player';
+          x.onclick = ()=> this.clearPlayerGamemode(uid);
+          ctl.appendChild(x);
+        }
+        host.appendChild(row(escapeHtml(p.name || 'Player'), has ? 'Set by you' : (this._srvDefault ? 'Following the server default' : 'Their own choice'), ctl));
+      }
+    }
   }
 
   openChat(prefill){
@@ -9257,6 +9543,9 @@ class Game{
     });
   }
 
+  _invTabList(){
+    return GAME_MODE==='survival' ? ['all','blocks','nature','items'] : ['blocks','nature','items'];
+  }
   renderInventory(){
     const grid = document.getElementById('invGrid');
     grid.innerHTML='';
@@ -9264,6 +9553,9 @@ class Game{
     this.updateArmorUI();
     const invHint = document.getElementById('invHint');
     this._initCraftUI();
+    const survival = GAME_MODE==='survival';
+    const pill = document.getElementById('invModePill');
+    if(pill){ pill.textContent = survival ? 'Survival' : 'Creative'; pill.className = 'modePill ' + GAME_MODE; }
     // Survival: clicking empty space in the inventory drops the held stack back in.
     grid.onpointerdown = (e)=>{
       if(GAME_MODE==='survival' && this.cursor.id && !e.target.closest('.invSlot') && (e.button===0||e.button===2)){
@@ -9271,33 +9563,109 @@ class Game{
       }
     };
     grid.oncontextmenu = (e)=>{ if(GAME_MODE==='survival') e.preventDefault(); };
+    grid.classList.toggle('creative', !survival);
 
-    const searchEl = document.getElementById('invSearch');
-    if(GAME_MODE==='survival'){
-      if(searchEl) searchEl.style.display = 'none';
-      grid.classList.remove('creative');
-      // Survival has no "pick any block for free" creative palette — the
-      // inventory instead shows only what the player has actually
-      // collected/crafted, with real counts, matching real survival rules.
-      if(invHint) invHint.textContent = 'Set your hotbar: click or drag a stack onto a hotbar slot (or click a slot, then an item). Click two slots to swap them, right-click a slot to empty it. Hover + 1-9 also works, hover + Q drops one (Shift+Q the stack). Right-click a stack = half.';
-      const owned = Object.keys(this.inventoryCounts)
-        .map(k=>+k)
-        .filter(id=> id!==0 && (this.inventoryCounts[id]||0) > 0);
-      if(owned.length===0){
-        const empty = document.createElement('div');
-        empty.style.cssText = 'grid-column:1/-1; text-align:center; padding:18px 6px; font-size:12px; color:#6b7590;';
-        empty.textContent = 'Your inventory is empty — mine or craft something first.';
-        grid.appendChild(empty);
-        return;
+    // What can be shown in this mode: survival lists only what you really own (with counts),
+    // creative lists every block and item.
+    let pool;
+    if(survival){
+      pool = Object.keys(this.inventoryCounts).map(k=>+k)
+        .filter(id=> id!==0 && (this.inventoryCounts[id]||0) > 0 && ALL_DEFS[id])
+        .sort((a,b)=>a-b);
+    } else {
+      if(!CREATIVE_IDS) CREATIVE_IDS = buildCreativeIdList();
+      pool = CREATIVE_IDS;
+    }
+
+    const search = document.getElementById('invSearch');
+    if(search){
+      search.style.display = 'block';
+      if(!search._wired){
+        search._wired = true;
+        search.addEventListener('input', ()=> this.renderInventory());
+        search.addEventListener('keydown', (e)=>{
+          if(e.key==='Enter'){
+            e.preventDefault();
+            const first = document.querySelector('#invGrid .invSlot');
+            if(first && GAME_MODE==='creative') first.click();
+          } else if(e.key==='Escape'){ search.blur(); }
+        });
       }
-      owned.sort((a,b)=>a-b).forEach(id=>{
-        const def = ALL_DEFS[id];
-        if(!def) return;
-        const slot = document.createElement('div');
-        slot.className='invSlot';
-        const img = document.createElement('img');
-        img.src = iconDataUrl(id);
-        slot.appendChild(img);
+    }
+    const norm = (t)=> String(t||'').toLowerCase().replace(/[_\-]+/g,' ').trim();
+    const terms = norm(search ? search.value : '').split(/\s+/).filter(Boolean);
+    const searching = terms.length > 0;
+
+    const tabs = this._invTabList();
+    if(!tabs.includes(this._invTab)) this._invTab = tabs[0];
+    const cats = new Map(pool.map(id=>[id, invCategoryOf(id)]));
+    const tabCount = { all: pool.length, blocks:0, nature:0, items:0 };
+    cats.forEach(c=>{ tabCount[c.tab]++; });
+
+    // tab strip
+    const tabsEl = document.getElementById('invTabs');
+    if(tabsEl){
+      tabsEl.innerHTML = '';
+      tabs.forEach(t=>{
+        const meta = INV_TAB_META[t];
+        const b = document.createElement('button');
+        b.type = 'button'; b.tabIndex = -1; b.setAttribute('role','tab');
+        b.className = 'vfTab' + (!searching && t===this._invTab ? ' active' : '') + (searching ? ' muted' : '');
+        b.innerHTML = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + meta.icon + '</svg><span>' + meta.label + '</span><span class="n">' + tabCount[t] + '</span>';
+        b.addEventListener('mousedown', (e)=> e.preventDefault());   // keep focus off the button so Space (jump) never "clicks" it
+        b.onclick = ()=>{ this._invTab = t; if(search) search.value = ''; this.renderInventory(); };
+        tabsEl.appendChild(b);
+      });
+    }
+
+    // pick the ids to show, then order them by tab -> group
+    const matchesSearch = (id)=>{
+      const def = ALL_DEFS[id], c = cats.get(id);
+      const hay = norm(def.name) + ' ' + (ITEMS[id] ? 'item ' + norm(def.tool||'') : 'block') + ' ' + c.tab + ' ' + norm(c.group);
+      return terms.every(t=> hay.includes(t));
+    };
+    const shown = pool.filter(id=> searching ? matchesSearch(id) : (this._invTab==='all' || cats.get(id).tab===this._invTab));
+    const rank = (id)=>{
+      const c = cats.get(id);
+      return INV_TAB_ORDER.indexOf(c.tab)*100 + Math.max(0, INV_GROUP_ORDER[c.tab].indexOf(c.group));
+    };
+    const ordered = shown.map((id,i)=>({id, i, r:rank(id)})).sort((a,b)=> a.r-b.r || a.i-b.i).map(o=>o.id);
+
+    if(invHint){
+      if(survival){
+        invHint.textContent = 'Set your hotbar: click or drag a stack onto a hotbar slot (or click a slot, then an item). Click two slots to swap them, right-click a slot to empty it. Hover + 1-9 also works, hover + Q drops one (Shift+Q the stack). Right-click a stack = half.';
+      } else {
+        invHint.textContent = searching
+          ? shown.length + ' result' + (shown.length===1?'':'s') + ' across every tab. Click one (or press Enter for the first) to put it in your hotbar.'
+          : 'Click any block or item to put it in your hotbar. Type above to search every tab.';
+      }
+    }
+    if(!ordered.length){
+      const none = document.createElement('div');
+      none.className = 'invEmpty';
+      none.textContent = searching ? 'Nothing matches "' + search.value.trim() + '".'
+        : (survival && !pool.length ? 'Your inventory is empty — mine or craft something first.' : 'Nothing in this tab yet.');
+      grid.appendChild(none);
+      return;
+    }
+
+    // section headings: the group, prefixed by the tab name whenever several tabs are mixed together
+    const mixed = searching || this._invTab==='all';
+    let lastTitle = null;
+    ordered.forEach(id=>{
+      const c = cats.get(id), def = ALL_DEFS[id];
+      const title = searching ? INV_TAB_META[c.tab].label : (mixed ? INV_TAB_META[c.tab].label + ' · ' + c.group : c.group);
+      if(title !== lastTitle){
+        lastTitle = title;
+        const h = document.createElement('div'); h.className = 'invSec'; h.textContent = title;
+        grid.appendChild(h);
+      }
+      const slot = document.createElement('div');
+      slot.className = 'invSlot';
+      const img = document.createElement('img');
+      img.src = iconDataUrl(id);
+      slot.appendChild(img);
+      if(survival){
         if(def.durability!==undefined){
           const dur = this.toolDurability[id]===undefined ? def.durability : this.toolDurability[id];
           slot.appendChild(makeDurBar(dur, def.durability));
@@ -9315,64 +9683,18 @@ class Game{
           if(!had && this.cursor.id && e.pointerType==='mouse') this._dragPick = true; // may be dragged onto a hotbar slot
           this._refreshAll();
         });
-        grid.appendChild(slot);
-      });
-      return;
-    }
-
-    // Creative mode: full palette of every block and item, unlimited, with search.
-    if(!CREATIVE_IDS) CREATIVE_IDS = buildCreativeIdList();
-    const search = document.getElementById('invSearch');
-    if(search){
-      search.style.display = 'block';
-      if(!search._wired){
-        search._wired = true;
-        search.addEventListener('input', ()=> this.renderInventory());
-        search.addEventListener('keydown', (e)=>{
-          if(e.key==='Enter'){
-            e.preventDefault();
-            const first = document.querySelector('#invGrid .invSlot');
-            if(first) first.click();
-          } else if(e.key==='Escape'){ search.blur(); }
-        });
+      } else {
+        if(def.creativeOnly) slot.style.cssText = 'border:2px dashed #e0219c;';
+        attachTooltip(slot, def.creativeOnly ? def.name+' (creative only)' : def.name);
+        slot.onclick = ()=>{
+          this.selectedBlock = id;
+          const have = this.hotbar.indexOf(id);
+          if(have !== -1){ this.selectedSlot = have; }
+          else { this.hotbar[this.selectedSlot] = id; }   // replace the slot you're holding
+          this.inventoryCounts[id]=99;
+          this.updateHotbarUI();
+        };
       }
-    }
-    grid.classList.add('creative');
-    const norm = (t)=> String(t||'').toLowerCase().replace(/[_\-]+/g,' ').trim();
-    const terms = norm(search ? search.value : '').split(/\s+/).filter(Boolean);
-    const matches = CREATIVE_IDS.filter(id=>{
-      if(!terms.length) return true;
-      const def = ALL_DEFS[id];
-      const hay = norm(def.name) + ' ' + (ITEMS[id] ? 'item ' + norm(def.tool||'') : 'block');
-      return terms.every(t=> hay.includes(t));
-    });
-    if(invHint) invHint.textContent = terms.length
-      ? matches.length + ' result' + (matches.length===1?'':'s') + ' — click one (or press Enter for the first) to put it in your hotbar.'
-      : 'Click any block or item to put it in your hotbar. Type above to search.';
-    if(!matches.length){
-      const none = document.createElement('div');
-      none.className = 'invEmpty';
-      none.textContent = 'Nothing matches "' + search.value.trim() + '".';
-      grid.appendChild(none);
-      return;
-    }
-    matches.forEach(id=>{
-      const b = ALL_DEFS[id];
-      const slot = document.createElement('div');
-      slot.className='invSlot';
-      if(b.creativeOnly) slot.style.cssText = 'border:2px dashed #e0219c;';
-      const img = document.createElement('img');
-      img.src = iconDataUrl(id);
-      slot.appendChild(img);
-      attachTooltip(slot, b.creativeOnly ? b.name+' (creative only)' : b.name);
-      slot.onclick = ()=>{
-        this.selectedBlock = id;
-        const have = this.hotbar.indexOf(id);
-        if(have !== -1){ this.selectedSlot = have; }
-        else { this.hotbar[this.selectedSlot] = id; }   // replace the slot you're holding
-        this.inventoryCounts[id]=99;
-        this.updateHotbarUI();
-      };
       grid.appendChild(slot);
     });
   }
@@ -11087,7 +11409,7 @@ class Game{
         pos:{ x:this.pos.x, y:this.pos.y, z:this.pos.z }, yaw:this.yaw, pitch:this.pitch,
         hotbar:this.hotbar, selectedBlock:this.selectedBlock, inventoryCounts:this.inventoryCounts,
         toolDurability:this.toolDurability, armor:this.armor, health:this.health, maxHealth:this.maxHealth,
-        food:this.food, saturation:this.saturation, savedAt:Date.now()
+        food:this.food, saturation:this.saturation, mode:GAME_MODE, stash:this._invStash || {}, savedAt:Date.now()
       }));
       return true;
     }catch(e){ console.warn('room save failed', e); return false; }
@@ -11116,6 +11438,7 @@ class Game{
       selectedBlock: this.selectedBlock,
       hotbar: this.hotbar,
       inventoryCounts: this.inventoryCounts,
+      stash: this._invStash || {},
       toolDurability: this.toolDurability,
       armor: this.armor,
       health: this.health, maxHealth: this.maxHealth,
@@ -12188,6 +12511,20 @@ class Game{
     const myRef = fbDB.ref(`worlds/${WORLD_ID}/players/${fbUID}`);
     myRef.onDisconnect().remove();
 
+    // gamemodes the owner assigned (per player, plus a default for everyone else)
+    this._srvModes = {}; this._srvDefault = null;
+    const modesRef = fbDB.ref(`worlds/${WORLD_ID}/modes`);
+    modesRef.on('value', snap=>{
+      this._srvModes = snap.val() || {};
+      this._applyServerMode();
+      this.renderGameSettings();
+    }, err=>console.warn('modes listener denied (publish database.rules.json)', err));
+    fbDB.ref(`worlds/${WORLD_ID}/defaultMode`).on('value', snap=>{
+      this._srvDefault = snap.val() || null;
+      this._applyServerMode();
+      this.renderGameSettings();
+    }, err=>console.warn('defaultMode listener denied (publish database.rules.json)', err));
+
     // listen for block changes from others
     fbDB.ref(`worlds/${WORLD_ID}/blocks`).on('child_added', snap=>this._applyRemoteBlock(snap));
     fbDB.ref(`worlds/${WORLD_ID}/blocks`).on('child_changed', snap=>this._applyRemoteBlock(snap));
@@ -12440,6 +12777,8 @@ class Game{
       ['blocks','players','chat','skins','bustpaints','drops','mining','mobs','sleeping'].forEach(p=> fbDB.ref(`${base}/${p}`).off());
       fbDB.ref(`${base}/clock/skip`).off();
       fbDB.ref(`${base}/meta/seed`).off();
+      fbDB.ref(`${base}/modes`).off();
+      fbDB.ref(`${base}/defaultMode`).off();
       const mySleep = fbDB.ref(`${base}/sleeping/${fbUID}`);
       mySleep.onDisconnect().cancel(); mySleep.remove().catch(()=>{});
       this.sleeping = false; this._sleepers = new Set();
@@ -12760,6 +13099,8 @@ class Game{
     for(const [uid,p] of this.otherPlayers) sig += '|' + uid + ':' + (p.name||'') + ':' + (p.playerId||'') + ':' + FriendsNet.statusOf(p.playerId);
     if(sig !== this._plSig){
       this._plSig = sig;
+      const sp = document.getElementById('settingsPanel');
+      if(sp && sp.style.display==='flex') this.renderGameSettings();
       let html = `<div class="plEntry"><span class="plName"><span class="plDot"></span>${escapeHtml(PLAYER_NAME)} (you)</span><span class="plPos" data-self="1"></span></div>`;
       for(const [uid,p] of this.otherPlayers){
         const displayName = p.name || 'Player';
@@ -14985,12 +15326,29 @@ async function syncWorldClock(){
   }catch(e){ console.warn('world clock sync failed, using local clock', e); }
 }
 
+// Online: who owns this server, and which gamemode (if any) the owner assigned to me. Runs before the Game is
+// built so the right mode is active from the first frame. Reads that fail (rules not published yet) are ignored.
+async function resolveServerGameMode(){
+  IS_WORLD_OWNER = true;
+  if(!ONLINE_MODE || !fbDB || !fbUID) return;
+  IS_WORLD_OWNER = false;
+  const safe = (ref)=> ref.get().catch(()=>null);
+  const base = fbDB.ref(`worlds/${WORLD_ID}`);
+  const [o, m, d] = await Promise.all([safe(base.child('meta/owner')), safe(base.child(`modes/${fbUID}`)), safe(base.child('defaultMode'))]);
+  IS_WORLD_OWNER = !!(o && o.exists() && o.val() === fbUID);
+  const ok = v=> v==='creative' || v==='survival';
+  const mine = m && m.val(), def = d && d.val();
+  const assigned = ok(mine) ? mine : ((!IS_WORLD_OWNER && ok(def)) ? def : null);
+  if(assigned) GAME_MODE = assigned;
+}
+
 async function launchGame(){
   enterFullscreen();
   document.getElementById('menuScreen').style.display='none';
   document.getElementById('loadingScreen').style.display='flex';
   startLoadingTips();
   await syncWorldClock();
+  await resolveServerGameMode();
 
   gameInstance = new Game();
 
@@ -15005,6 +15363,7 @@ async function launchGame(){
   { const restoredSlotIdx = gameInstance.hotbar.indexOf(gameInstance.selectedBlock);
     gameInstance.selectedSlot = restoredSlotIdx !== -1 ? restoredSlotIdx : 0; }
     gameInstance.inventoryCounts = PENDING_LOAD.inventoryCounts || gameInstance.inventoryCounts;
+    if(PENDING_LOAD.stash && typeof PENDING_LOAD.stash === 'object') gameInstance._invStash = PENDING_LOAD.stash;
     gameInstance.toolDurability = PENDING_LOAD.toolDurability || gameInstance.toolDurability;
     gameInstance.armor = gameInstance._sanitizeArmor(PENDING_LOAD.armor);
     if(Number.isFinite(PENDING_LOAD.food)){
@@ -15069,8 +15428,15 @@ async function launchGame(){
           gameInstance.pos.set(st.pos.x, st.pos.y + 0.5, st.pos.z);
           gameInstance.yaw = Number.isFinite(st.yaw) ? st.yaw : 0;
           gameInstance.pitch = Number.isFinite(st.pitch) ? st.pitch : 0;
-          if(Array.isArray(st.hotbar) && st.hotbar.length === gameInstance.hotbar.length) gameInstance.hotbar = st.hotbar;
-          if(st.inventoryCounts) gameInstance.inventoryCounts = st.inventoryCounts;
+          // an inventory saved in the other gamemode must not carry over (creative items in survival)
+          const sameMode = !st.mode || st.mode === GAME_MODE;
+          if(sameMode && Array.isArray(st.hotbar) && st.hotbar.length === gameInstance.hotbar.length) gameInstance.hotbar = st.hotbar;
+          if(sameMode && st.inventoryCounts) gameInstance.inventoryCounts = st.inventoryCounts;
+          if(st.stash && typeof st.stash === 'object') gameInstance._invStash = st.stash;
+          if(!sameMode && st.mode && st.hotbar && st.inventoryCounts){
+            const other = gameInstance._invStash || (gameInstance._invStash = {});
+            if(!other[st.mode]) other[st.mode] = { hotbar:st.hotbar, counts:st.inventoryCounts, slot:0 };
+          }
           if(st.toolDurability) gameInstance.toolDurability = st.toolDurability;
           gameInstance.armor = gameInstance._sanitizeArmor(st.armor);
           gameInstance.selectedBlock = Number.isFinite(st.selectedBlock) ? st.selectedBlock : gameInstance.selectedBlock;
@@ -15777,6 +16143,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
     document.getElementById('mouseSensVal').textContent = SETTINGS.mouseSens;
     document.getElementById('touchSensSlider').value = SETTINGS.touchSens;
     document.getElementById('touchSensVal').textContent = SETTINGS.touchSens;
+    if(window.vfSettingsContext) window.vfSettingsContext(false);
     document.getElementById('settingsPanel').style.display = 'flex';
   });
 
@@ -15920,38 +16287,138 @@ window.addEventListener('DOMContentLoaded', ()=>{
 </script>
 <script>
 /* ---------- Background music ----------
-   Browsers block autoplay until the player interacts, so playback starts on the
-   first tap / click / key press (e.g. the Play button) and then loops. */
+   A three-song playlist (Little Worlds, After Glow, Relaxing Hill) that plays one after the other and loops.
+   Each song is searched for in the folders listed in DIRS (first hit wins), so the files can live in
+   assets/music/ or a few other usual places. Browsers block autoplay until the player interacts, so
+   playback starts on the first tap / click / key press. */
 (function(){
-  const URL_MP3 = 'https://raw.githubusercontent.com/r2ftzu1ha2vy-glitch/VoxelForge/main/Untitled%20(1)-[AudioTrimmer.com].mp3';
-  const audio = new Audio(URL_MP3);
-  audio.loop = true; audio.preload = 'auto';
+  const TRACKS = [
+    { title:'Little Worlds', file:'Little_Worlds.mp3' },
+    { title:'After Glow',    file:'After_glow.mp3' },
+    { title:'Relaxing Hill', file:'Relaxing_hill.mp3' },
+  ];
+  const DIRS = ['assets/music/', 'assets/Music/', 'assets/Sounds/', 'assets/', 'music/', ''];
+  const found = {};                                   // file -> url, or false when no folder has it
+  const titleEl = document.getElementById('musicTitle');
+  const say = (t)=>{ if(titleEl) titleEl.textContent = t; };
+
+  // does this url load as audio? (a 404 or a non-audio reply fires "error")
+  function probe(url){
+    return new Promise(res=>{
+      const a = new Audio(); let done = false;
+      const fin = (ok)=>{ if(done) return; done = true; clearTimeout(t); a.removeAttribute('src'); try{ a.load(); }catch(e){} res(ok); };
+      const t = setTimeout(()=>fin(false), 8000);
+      a.preload = 'metadata';
+      a.addEventListener('loadedmetadata', ()=>fin(true), { once:true });
+      a.addEventListener('error', ()=>fin(false), { once:true });
+      a.src = url;
+    });
+  }
+  async function locate(tr){
+    if(tr.file in found) return found[tr.file];
+    for(const d of DIRS){
+      const url = d + tr.file;
+      if(await probe(url)) return (found[tr.file] = url);
+    }
+    return (found[tr.file] = false);
+  }
+
+  const audio = new Audio();
+  audio.preload = 'auto';
   let vol = 35;
   try{ const v = localStorage.getItem('vf_music_vol'); if(v!==null && !isNaN(+v)) vol = Math.max(0, Math.min(100, +v)); }catch(e){}
   audio.volume = vol/100;
-  let started = false;
+  let idx = Math.floor(Math.random()*TRACKS.length);  // start somewhere different each visit
+  let started = false, wantPlay = false, loading = null;
+
+  // Point the player at track i (or the next one that exists in that direction).
+  function load(i, dir){
+    const n = TRACKS.length;
+    loading = (async ()=>{
+      for(let k=0; k<n; k++){
+        const j = (((i + dir*k) % n) + n) % n;
+        const url = await locate(TRACKS[j]);
+        if(url){
+          idx = j; audio.src = url;
+          say(TRACKS[j].title + '  (' + (j+1) + '/' + n + ')');
+          return true;
+        }
+      }
+      say('Music files not found. Put them in assets/music/');
+      return false;
+    })();
+    return loading;
+  }
+  function play(){
+    if(vol===0 || !audio.getAttribute('src')) return Promise.resolve(false);
+    return audio.play().then(()=>{ started = true; remove(); return true; }).catch(()=>false);
+  }
+  async function step(dir){
+    wantPlay = true;
+    if(!(await load(idx + dir, dir))) return;
+    play();
+  }
+
+  audio.addEventListener('ended', ()=>{ step(+1); });
+  audio.addEventListener('error', ()=>{            // a song that dies mid-way is skipped
+    const tr = TRACKS[idx]; if(tr) found[tr.file] = false;
+    if(audio.getAttribute('src')) step(+1);
+  });
+
   const tryPlay = ()=>{
     if(started || vol===0) return;
-    const p = audio.play();
-    if(p && p.then) p.then(()=>{ started = true; remove(); }).catch(()=>{ /* wait for the next gesture */ });
-    else { started = true; remove(); }
+    wantPlay = true;
+    if(audio.getAttribute('src')) play();          // else load() below starts it as soon as a song is found
   };
   const evs = ['pointerdown','touchend','click','keydown'];
   const remove = ()=> evs.forEach(e=>document.removeEventListener(e, tryPlay, true));
   evs.forEach(e=>document.addEventListener(e, tryPlay, true));
+
+  load(idx, +1).then(ok=>{ if(ok && wantPlay && !started) play(); });
+
   // pause when the tab is hidden, resume when it is back
   document.addEventListener('visibilitychange', ()=>{
     if(document.hidden) audio.pause(); else if(started && vol>0) audio.play().catch(()=>{});
   });
+
   const sl = document.getElementById('musicSlider'), val = document.getElementById('musicVal');
   if(sl){
     sl.value = vol; if(val) val.textContent = vol;
     sl.addEventListener('input', ()=>{
       vol = +sl.value; audio.volume = vol/100; if(val) val.textContent = vol;
       try{ localStorage.setItem('vf_music_vol', String(vol)); }catch(e){}
-      if(vol===0) audio.pause(); else if(audio.paused) audio.play().then(()=>{ started = true; }).catch(()=>{});
+      if(vol===0) audio.pause(); else if(audio.paused){ wantPlay = true; play(); }
     });
   }
+  const prev = document.getElementById('musicPrev'), next = document.getElementById('musicNext');
+  if(prev) prev.addEventListener('click', ()=> step(-1));
+  if(next) next.addEventListener('click', ()=> step(+1));
+})();
+</script>
+<script>
+/* ---------- Settings window: tabs ----------
+   The Game tab (gamemodes) only exists inside a running world; the main menu's Settings button hides it. */
+(function(){
+  const tabs = [...document.querySelectorAll('#setTabs .vfTab')];
+  const panes = [...document.querySelectorAll('#settingsPanel .setPane')];
+  const gameTab = document.getElementById('setTabGame');
+  let lastIn = 'game', lastMenu = 'video', inGameNow = false;   // each context remembers its own tab
+  function show(name){
+    if(inGameNow) lastIn = name; else lastMenu = name;
+    tabs.forEach(t=> t.classList.toggle('active', t.dataset.pane === name));
+    panes.forEach(p=> p.classList.toggle('active', p.dataset.pane === name));
+    if(name === 'game' && typeof gameInstance !== 'undefined' && gameInstance && gameInstance.renderGameSettings) gameInstance.renderGameSettings();
+  }
+  tabs.forEach(t=>{
+    t.addEventListener('mousedown', (e)=> e.preventDefault());   // no focus, so Space / Enter in game never re-click a tab
+    t.addEventListener('click', ()=> show(t.dataset.pane));
+  });
+  window.vfSettingsContext = function(inGame){
+    inGameNow = !!inGame;
+    if(gameTab) gameTab.style.display = inGame ? '' : 'none';
+    show(inGame ? lastIn : lastMenu);
+  };
+  window.vfSettingsContext(false);
 })();
 </script>
 </body>
