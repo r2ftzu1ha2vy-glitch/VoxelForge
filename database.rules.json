@@ -199,8 +199,19 @@
         },
         "rules": {
           ".read": "auth != null && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+          "pvp": { ".write": "auth != null && root.child('worlds').child($room).child('meta/owner').val() === auth.uid", ".validate": "newData.isBoolean()" },
+          "timeShift": { ".write": "auth != null && root.child('worlds').child($room).child('meta/owner').val() === auth.uid", ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 1" },
           "keepInventory": { ".write": "auth != null && root.child('worlds').child($room).child('meta/owner').val() === auth.uid", ".validate": "newData.isBoolean()" },
           "$other": { ".validate": false }
+        },
+        "cmds": {
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+            "$cmd": {
+              ".write": "auth != null && (root.child('worlds').child($room).child('meta/owner').val() === auth.uid || (auth.uid === $uid && !newData.exists()))",
+              ".validate": "newData.hasChildren(['a'])"
+            }
+          }
         },
         "sleeping": {
           ".read": "(auth != null && root.child('worlds').child($room).child('meta/seed').exists()) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
