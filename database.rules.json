@@ -7,7 +7,7 @@
         ".write": "auth != null && !newData.exists() && root.child('worlds').child($room).child('meta/owner').val() === auth.uid",
         "meta": {
           ".read": "auth != null",
-          ".write": "auth != null && !data.exists() && $room.matches(/^[A-Z0-9]{4,10}$/)",
+          ".write": "auth != null && !data.exists() && $room.matches(/^[A-Z0-9]{4,10}$/) && ($room !== 'MINEPLEX' || auth.uid === 'r2ftzu1ha2vy')",
           ".validate": "newData.hasChildren(['seed', 'created'])",
           "seed":    { ".validate": "newData.isNumber()" },
           "created": { ".validate": "newData.isNumber()" },
