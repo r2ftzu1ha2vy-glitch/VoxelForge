@@ -39,7 +39,7 @@
         "blocks": {
           ".read": "(auth != null && root.child('worlds').child($room).child('meta/seed').exists()) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
           "$pos": {
-            ".write": "(auth != null && root.child('worlds').child($room).child('meta/seed').exists()) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+            ".write": "((auth != null && root.child('worlds').child($room).child('meta/seed').exists()) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()) && ($room !== 'MINEPLEX' || root.child('worlds').child($room).child('meta/owner').val() === auth.uid || (data.exists() && newData.exists() && data.val() > 0 && newData.val() > 0))",
             ".validate": "$pos.matches(/^-?[0-9]{1,9}_[0-9]{1,3}_-?[0-9]{1,9}$/) && newData.isNumber() && newData.val() >= 0 && newData.val() <= 65535 && newData.val() % 1 === 0"
           }
         },
@@ -347,6 +347,14 @@
           "timeShift": {
             ".write": "auth != null && root.child('worlds').child($room).child('meta/owner').val() === auth.uid",
             ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 1"
+          },
+          "alwaysDay": {
+            ".write": "auth != null && root.child('worlds').child($room).child('meta/owner').val() === auth.uid",
+            ".validate": "newData.isBoolean()"
+          },
+          "peaceful": {
+            ".write": "auth != null && root.child('worlds').child($room).child('meta/owner').val() === auth.uid",
+            ".validate": "newData.isBoolean()"
           },
           "keepInventory": {
             ".write": "auth != null && root.child('worlds').child($room).child('meta/owner').val() === auth.uid",
