@@ -232,15 +232,15 @@
     },
     "uids": {
       "$uid": {
-        ".read": "(auth != null && auth.uid === $uid) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
-        ".write": "(auth != null && auth.uid === $uid) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
         ".validate": "newData.isString() && root.child('users').child(newData.val()).child('uid').val() === auth.uid"
       }
     },
     "presence": {
       "$fid": {
-        ".read": "(auth != null && (root.child('users').child($fid).child('uid').val() === auth.uid || root.child('friends').child($fid).child(root.child('uids').child(auth.uid).val()).val() === true)) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
-        ".write": "(auth != null && root.child('users').child($fid).child('uid').val() === auth.uid) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+        ".read": "auth != null && (root.child('users').child($fid).child('uid').val() === auth.uid || root.child('friends').child($fid).child(root.child('uids').child(auth.uid).val()).val() === true)",
+        ".write": "auth != null && root.child('users').child($fid).child('uid').val() === auth.uid",
         ".validate": "newData.hasChildren(['online', 't'])",
         "online": { ".validate": "newData.isBoolean()" },
         "room":   { ".validate": "newData.isString() && newData.val().matches(/^[A-Z0-9]{4,10}$/)" },
@@ -250,17 +250,17 @@
     },
     "friends": {
       "$a": {
-        ".read": "(auth != null && root.child('users').child($a).child('uid').val() === auth.uid) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+        ".read": "auth != null && root.child('users').child($a).child('uid').val() === auth.uid",
         "$b": {
-          ".write": "(auth != null && ((!newData.exists() && (root.child('users').child($a).child('uid').val() === auth.uid || root.child('users').child($b).child('uid').val() === auth.uid)) || (newData.val() === true && ((root.child('users').child($a).child('uid').val() === auth.uid && root.child('requests').child($a).child($b).exists()) || (root.child('users').child($b).child('uid').val() === auth.uid && root.child('requests').child($b).child($a).exists()))))) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+          ".write": "auth != null && ((!newData.exists() && (root.child('users').child($a).child('uid').val() === auth.uid || root.child('users').child($b).child('uid').val() === auth.uid)) || (newData.val() === true && ((root.child('users').child($a).child('uid').val() === auth.uid && root.child('requests').child($a).child($b).exists()) || (root.child('users').child($b).child('uid').val() === auth.uid && root.child('requests').child($b).child($a).exists()))))",
           ".validate": "newData.val() === true && $b.matches(/^[A-HJ-NP-Z2-9]{8}$/)"
         }
       }
     },
     "servers": {
       "$sid": {
-        ".read": "(auth != null) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
-        ".write": "(auth != null && $sid.matches(/^[A-Z0-9]{4,10}$/) && (!data.exists() ? (newData.child('owner').val() === auth.uid && root.child('worlds').child($sid).child('meta/owner').val() === auth.uid) : data.child('owner').val() === auth.uid)) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+        ".read": "auth != null",
+        ".write": "auth != null && $sid.matches(/^[A-Z0-9]{4,10}$/) && (!data.exists() ? (newData.child('owner').val() === auth.uid && root.child('worlds').child($sid).child('meta/owner').val() === auth.uid) : data.child('owner').val() === auth.uid)",
         ".validate": "newData.hasChildren(['name', 'owner', 'ownerFid', 'visibility', 'created']) && newData.child('owner').val() === (data.exists() ? data.child('owner').val() : auth.uid)",
         "name":       { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" },
         "owner":      { ".validate": "newData.isString()" },
@@ -272,9 +272,9 @@
     },
     "serverIndex": {
       "$fid": {
-        ".read": "(auth != null && (root.child('users').child($fid).child('uid').val() === auth.uid || root.child('friends').child($fid).child(root.child('uids').child(auth.uid).val()).val() === true)) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+        ".read": "auth != null && (root.child('users').child($fid).child('uid').val() === auth.uid || root.child('friends').child($fid).child(root.child('uids').child(auth.uid).val()).val() === true)",
         "$sid": {
-          ".write": "(auth != null && root.child('users').child($fid).child('uid').val() === auth.uid && (!newData.exists() || root.child('servers').child($sid).child('owner').val() === auth.uid)) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+          ".write": "auth != null && root.child('users').child($fid).child('uid').val() === auth.uid && (!newData.exists() || root.child('servers').child($sid).child('owner').val() === auth.uid)",
           ".validate": "newData.hasChildren(['name']) && $sid.matches(/^[A-Z0-9]{4,10}$/)",
           "name":   { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" },
           "$other": { ".validate": false }
@@ -283,9 +283,9 @@
     },
     "userServers": {
       "$uid": {
-        ".read": "(auth != null && auth.uid === $uid) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+        ".read": "auth != null && auth.uid === $uid",
         "$sid": {
-          ".write": "(auth != null && auth.uid === $uid) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+          ".write": "auth != null && auth.uid === $uid",
           ".validate": "$sid.matches(/^[A-Z0-9]{4,10}$/) && newData.hasChildren(['t'])",
           "t":      { ".validate": "newData.isNumber()" },
           "owner":  { ".validate": "newData.isBoolean()" },
@@ -295,9 +295,9 @@
     },
     "requests": {
       "$to": {
-        ".read": "(auth != null && root.child('users').child($to).child('uid').val() === auth.uid) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+        ".read": "auth != null && root.child('users').child($to).child('uid').val() === auth.uid",
         "$from": {
-          ".write": "(auth != null && ((!data.exists() && newData.exists() && root.child('users').child($from).child('uid').val() === auth.uid && root.child('users').child($to).exists() && $to !== $from && !root.child('friends').child($to).child($from).exists()) || (data.exists() && !newData.exists() && (root.child('users').child($from).child('uid').val() === auth.uid || root.child('users').child($to).child('uid').val() === auth.uid)))) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists()",
+          ".write": "auth != null && ((!data.exists() && newData.exists() && root.child('users').child($from).child('uid').val() === auth.uid && root.child('users').child($to).exists() && $to !== $from && !root.child('friends').child($to).child($from).exists()) || (data.exists() && !newData.exists() && (root.child('users').child($from).child('uid').val() === auth.uid || root.child('users').child($to).child('uid').val() === auth.uid)))",
           ".validate": "newData.hasChildren(['name', 't']) && $from.matches(/^[A-HJ-NP-Z2-9]{8}$/)",
           "name":   { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 16" },
           "t":      { ".validate": "newData.isNumber()" },
