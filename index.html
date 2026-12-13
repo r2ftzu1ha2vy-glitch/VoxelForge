@@ -44,11 +44,24 @@
   #menuScreen{
     position:fixed; inset:0; z-index:50;
     display:flex; align-items:center; justify-content:center;
-    background:
-      radial-gradient(ellipse at 50% 0%, #2a3550 0%, #0a0c12 70%);
+    background:#0a0c12;
     overflow:hidden;
   }
-  #menuScreen canvas.bgcanvas{position:absolute; inset:0; width:100%; height:100%; z-index:0;}
+  /* river-valley backdrop (assets/menu_bg.jpg) with a slow drift, then a soft vignette so the panels stay readable */
+  #menuScreen::before{
+    content:""; position:absolute; inset:-3%; z-index:0;
+    background:#7ec4f6 url('assets/menu_bg.jpg') center / cover no-repeat;
+    animation:vfMenuDrift 46s ease-in-out infinite alternate;
+  }
+  #menuScreen::after{
+    content:""; position:absolute; inset:0; z-index:1; pointer-events:none;
+    background:
+      radial-gradient(ellipse at 50% 46%, #0a0c1200 0%, #0a0c1233 55%, #0a0c12b0 100%),
+      linear-gradient(#0a0c1280 0%, #0a0c1200 26%, #0a0c1200 62%, #0a0c1266 100%);
+  }
+  @keyframes vfMenuDrift{ from{ transform:scale(1.04) translate3d(-1.2%,0,0); } to{ transform:scale(1.09) translate3d(1.2%,-.6%,0); } }
+  @media (prefers-reduced-motion:reduce){ #menuScreen::before{ animation:none; transform:scale(1.04); } }
+  #menuScreen canvas.bgcanvas{display:none;}
   .menu-card{
     position:relative; z-index:2;
     background:var(--vf-panel);
@@ -1044,7 +1057,7 @@
   .mm h1{font-size:clamp(34px,6vw,68px); line-height:1; letter-spacing:4px; text-shadow:0 4px 0 #7a3a10, 0 8px 0 #0008; margin-bottom:12px;}
   .mm .subtitle{margin-bottom:0; font-size:13px;}
   .mm #menuStatus:empty{display:none;}
-  .mmPanel{--cap:#5fbf6a; --under:#6b4a2f; position:relative; display:flex; flex-direction:column; background:var(--vf-panel); border:3px solid #0a0c12; border-radius:4px; padding:30px 18px 18px; box-shadow:0 10px 0 #0006;}
+  .mmPanel{--cap:#5fbf6a; --under:#6b4a2f; position:relative; display:flex; flex-direction:column; background:#1c2130e6; -webkit-backdrop-filter:blur(5px); backdrop-filter:blur(5px); border:3px solid #0a0c12; border-radius:4px; padding:30px 18px 18px; box-shadow:0 10px 0 #0006;}
   .mmPanel::before{content:""; position:absolute; left:0; right:0; top:0; height:14px;
     background:repeating-linear-gradient(90deg,transparent 0 12px,#0003 12px 24px,#fff2 24px 36px), linear-gradient(var(--cap) 0 60%,var(--under) 60%);}
   .mmWho{--cap:#e0742a; --under:#8a5a30;}
@@ -1060,6 +1073,92 @@
     .mmSolo{order:1;} .mmNet{order:2;} .mmWho{order:3;} .mm .mmFoot{order:4;}
   }
   @media (max-width:900px) and (pointer:fine){ #menuScreen{overflow-y:auto; align-items:flex-start; padding:12px;} }
+
+  /* ---------- Account + Saved worlds (revamp) ---------- */
+  @keyframes vfPop{ from{ opacity:0; transform:translateY(10px) scale(.97); } to{ opacity:1; transform:none; } }
+  #accountPanel, #savedWorldsPanel{
+    position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+    z-index:56; padding:12px; background:#05070dc4;
+    -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+  }
+  .vfSheet{
+    --cap:#e0742a; --under:#8a5a30;
+    position:relative; width:min(460px,100%); max-width:100%; padding:32px 20px 20px;
+    background:#1c2130; border:3px solid #0a0c12; border-radius:4px;
+    box-shadow:0 10px 0 #0006, 0 30px 80px #000a; animation:vfPop .18s ease-out;
+  }
+  .vfSheet::before{
+    content:""; position:absolute; left:0; right:0; top:0; height:14px; pointer-events:none;
+    background:repeating-linear-gradient(90deg,transparent 0 12px,#0003 12px 24px,#fff2 24px 36px), linear-gradient(var(--cap) 0 60%,var(--under) 60%);
+  }
+  .vfSheet h2{margin:0; padding-right:38px; font-size:18px; color:#fff;}
+  .vfSub{font-size:11px; color:#8892ab; margin-top:6px; line-height:1.5;}
+  .vf-btn[disabled]{opacity:.55; pointer-events:none;}
+  .vfSheet .closeX{top:16px;}
+
+  /* account */
+  .accBox{--cap:#5fbf6a; --under:#6b4a2f;}
+  .accCard{display:flex; align-items:center; gap:12px; margin-top:16px; padding:12px; background:#0e111a; border:2px solid #0a0c12; box-shadow:inset 0 0 0 2px #2a3146; border-radius:4px;}
+  .accAvatar{width:52px; height:52px; flex:none; display:grid; place-items:center; font-size:24px; color:#fff; text-shadow:2px 2px 0 #0008;
+    background:linear-gradient(#f0954a,#e0742a); border:2px solid #000; border-bottom-width:4px; border-radius:4px; overflow:hidden;}
+  .accAvatar img{width:100%; height:100%; object-fit:cover; display:block;}
+  .accCard.user .accAvatar{background:linear-gradient(#6fd479,#3f9c4b);}
+  .accWho{min-width:0; flex:1;}
+  .accName{font-size:15px; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .accSub{font-size:11px; color:#8892ab; margin-top:5px; line-height:1.4; overflow-wrap:anywhere;}
+  .accBadge{flex:none; align-self:flex-start; font-size:9px; letter-spacing:1px; padding:4px 7px; border-radius:3px; border:1px solid #000; background:#333a4d; color:#c5cce0;}
+  .accCard.user .accBadge{background:#13241a; color:#7fdc8a; border-color:#2f5a36;}
+  .accFid{display:flex; align-items:center; gap:10px; margin:10px 0 16px; padding:8px 10px; background:#0e111a99; border-radius:4px; font-size:10px; color:#8892ab;}
+  .accFid b{flex:1; min-width:0; color:#e8ecf5; font-weight:400; font-size:13px; letter-spacing:3px; user-select:all; overflow-wrap:anywhere;}
+  .accMini{flex:none; padding:6px 10px; font-size:10px; color:#fff; background:#333a4d; border:2px solid #000; border-bottom-width:3px; border-radius:3px; cursor:pointer;}
+  .accMini:hover{filter:brightness(1.2);}
+  .gBtn{display:flex; align-items:center; justify-content:center; gap:10px; margin-top:0; background:#fff; color:#1f1f1f; border-bottom-color:#8d8d8d;}
+  .gBtn svg{width:18px; height:18px; flex:none;}
+  .accOr{display:flex; align-items:center; gap:10px; margin:16px 0 12px; font-size:10px; color:#6b7590; letter-spacing:1.5px; text-transform:uppercase;}
+  .accOr::before, .accOr::after{content:""; flex:1; height:2px; background:#2a3146;}
+  .accGrid{display:flex; gap:8px;}
+  .accGrid .vf-btn{margin-top:0; padding-left:6px; padding-right:6px; white-space:nowrap;}
+  @media (max-width:420px){ .accGrid .vf-btn{font-size:12px;} }
+  .accLink{display:block; margin:12px auto 0; padding:4px; background:none; border:0; color:#9aa4c0; font-size:11px; text-decoration:underline; cursor:pointer;}
+  .accLink:hover{color:#fff;}
+  .accMsg{min-height:16px; margin-top:12px; font-size:11px; line-height:1.5; color:#8892ab; overflow-wrap:anywhere;}
+  .accMsg.err{color:#ff8a98;} .accMsg.ok{color:#7fdc8a;}
+  .accHelp{font-size:11px; color:#8892ab; line-height:1.6; margin:0 0 14px;}
+  #menuAccountBtn.signedIn{border-color:#2f5a36; box-shadow:inset 0 0 0 2px #5fbf6a66;}
+  .vf-btn.danger{background:linear-gradient(#d1697b,var(--vf-red)); border-bottom-color:#7a2a34;}
+
+  /* saved worlds */
+  .swBox{width:min(720px,100%); --cap:#5fbf6a; --under:#6b4a2f;}
+  .swBar{display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:14px 0 12px;}
+  .swBar .vf-btn{width:auto; margin:0; padding:9px 14px; font-size:12px;}
+  .swBar .vf-btn .ico{margin-right:6px;}
+  .swMsg{flex:1; min-width:140px; font-size:11px; color:#8892ab; line-height:1.4;}
+  .swMsg.err{color:#ff8a98;} .swMsg.ok{color:#7fdc8a;}
+  .swList{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; max-height:min(58vh,470px); overflow-y:auto; padding:2px 4px 6px 2px; overscroll-behavior:contain;}
+  .swCard{display:flex; gap:12px; padding:10px; background:#0e111a; border:2px solid #0a0c12; box-shadow:inset 0 0 0 2px #2a3146; border-radius:4px; transition:box-shadow .12s;}
+  .swCard:hover{box-shadow:inset 0 0 0 2px var(--vf-orange);}
+  .swThumb{width:76px; height:76px; flex:none; image-rendering:pixelated; border:2px solid #000; border-radius:3px; background:#0a0c12;}
+  .swInfo{min-width:0; flex:1; display:flex; flex-direction:column; gap:6px;}
+  .swName{font-size:13px; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .swTags{display:flex; gap:5px; flex-wrap:wrap;}
+  .swTag{font-size:9px; letter-spacing:.8px; text-transform:uppercase; padding:3px 6px; border-radius:3px; border:1px solid #000; background:#333a4d; color:#c5cce0;}
+  .swTag.survival{color:#7fdc8a; border-color:#2f5a36; background:#13241a;}
+  .swTag.creative{color:#7fd0ff; border-color:#2c5f7a; background:#10232d;}
+  .swMeta{font-size:10px; color:#6b7590; line-height:1.5; overflow-wrap:anywhere;}
+  .swActions{display:flex; gap:6px; margin-top:auto;}
+  .swActions .vf-btn{flex:1; width:auto; margin:0; padding:8px 10px; font-size:12px;}
+  .swIcon{flex:none; min-width:36px; height:36px; display:grid; place-items:center; padding:0; color:#dfe5f5; background:#333a4d; border:2px solid #000; border-bottom-width:4px; border-radius:4px; cursor:pointer; font-size:11px;}
+  .swIcon:hover{filter:brightness(1.2);}
+  .swIcon.danger:hover, .swIcon.armed{background:#8f2f3d; color:#fff;}
+  .swIcon.armed{padding:0 10px;}
+  .swEmpty{grid-column:1/-1; text-align:center; padding:30px 12px 24px; color:#8892ab; font-size:12px; line-height:1.7;}
+  .swEmpty .ico{width:44px; height:44px; margin:0 auto 12px; display:block; color:#4a5169;}
+  .swEmpty b{color:#e8ecf5; font-weight:400; font-size:14px; display:block; margin-bottom:4px;}
+  @media (max-width:640px){
+    .swList{grid-template-columns:1fr; max-height:60vh;}
+    .vfSheet{padding:30px 14px 16px;}
+  }
+  @media (prefers-reduced-motion:reduce){ .vfSheet{animation:none;} }
 </style>
 </head>
 <body>
@@ -1136,6 +1235,7 @@
     <div class="menu-row" style="margin-top:8px;">
       <button class="vf-btn" id="menuSettingsBtn">Settings</button>
       <button class="vf-btn" id="menuFriendsBtn" style="flex:none; width:auto; padding-left:16px; padding-right:16px;">Friends</button>
+      <button class="vf-btn" id="menuAccountBtn" style="flex:none; width:auto; padding-left:16px; padding-right:16px;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg> <span id="menuAccountLbl">Account</span></button>
     </div>
     </footer>
   </div>
@@ -1292,11 +1392,51 @@
 </div>
 
 <div id="savedWorldsPanel">
-  <div class="panel-box" style="width:440px;">
+  <div class="vfSheet swBox" role="dialog" aria-modal="true" aria-labelledby="swTitle">
     <span class="closeX" id="closeSavedWorlds" role="button" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
-    <h2>Saved Worlds</h2>
-    <div style="font-size:11px; color:#8892ab; margin-bottom:10px;">Offline worlds saved on this device.</div>
-    <div id="savedWorldsList" style="display:flex; flex-direction:column; gap:6px; max-height:340px; overflow-y:auto;"></div>
+    <h2 id="swTitle">Saved worlds</h2>
+    <div class="vfSub" id="swCount">Offline worlds saved on this device.</div>
+    <div class="swBar">
+      <button class="vf-btn" id="swImportBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>Import world file</button>
+      <input type="file" id="swImportFile" accept=".json,application/json" style="display:none">
+      <div class="swMsg" id="swMsg" role="status"></div>
+    </div>
+    <div id="savedWorldsList" class="swList"></div>
+  </div>
+</div>
+
+<div id="accountPanel">
+  <div class="vfSheet accBox" role="dialog" aria-modal="true" aria-labelledby="accTitle">
+    <span class="closeX" id="closeAccount" role="button" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span>
+    <h2 id="accTitle">Account</h2>
+    <div class="accCard" id="accCard">
+      <div class="accAvatar" id="accAvatar">?</div>
+      <div class="accWho"><div class="accName" id="accName">Guest</div><div class="accSub" id="accSub"></div></div>
+      <span class="accBadge" id="accBadge">GUEST</span>
+    </div>
+    <div class="accFid"><span>FRIEND ID</span><b id="accFid">--------</b><button class="accMini" id="accCopy" type="button">Copy</button></div>
+
+    <div id="accGuest">
+      <p class="accHelp">Sign in to keep your friend ID and your servers on every device. You can keep playing as a guest too.</p>
+      <button class="vf-btn gBtn" id="accGoogle" type="button">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.1z"/><path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 0 1 0-9.4l-7.9-6.1a24 24 0 0 0 0 21.6l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
+        <span>Continue with Google</span>
+      </button>
+      <div class="accOr">or use email</div>
+      <input id="accEmail" class="vf-input" type="email" placeholder="Email" autocomplete="email" style="margin-bottom:10px;">
+      <input id="accPass" class="vf-input" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" style="margin-bottom:12px;">
+      <div class="accGrid">
+        <button class="vf-btn primary" id="accSignIn" type="button">Sign in</button>
+        <button class="vf-btn" id="accSignUp" type="button">Create account</button>
+      </div>
+      <button class="accLink" id="accForgot" type="button">Forgot password?</button>
+    </div>
+
+    <div id="accUser" style="display:none;">
+      <p class="accHelp">Your friend ID and servers are tied to this account. Signing out turns you back into a guest on this device.</p>
+      <button class="vf-btn danger" id="accSignOut" type="button" style="margin-top:0;">Sign out</button>
+    </div>
+    <div class="accMsg" id="accMsg" role="status" aria-live="polite"></div>
   </div>
 </div>
 
@@ -2340,6 +2480,10 @@ const BLOCKS = {
 };
 const LOG_IDS = new Set([6,258,259,260,261,262]);
 const LEAF_IDS = new Set([7,263,264,265,266,267]);
+// Inventory stacks: survival holds at most MAX_STACK of one item. INF_COUNT (= MAX_STACK + 1) is the
+// "infinite" marker used only by creative stacks (shown as ∞); survival can never reach it.
+const MAX_STACK = 128;
+const INF_COUNT = 129;
 // Non-block hand items (tools, sticks) — id space 100+ so they never collide
 // with placeable block ids. These live in the same inventory/hotbar system
 // but can't be placed in the world (isItem:true).
@@ -2933,11 +3077,14 @@ function patchChunkShader(shader){
   shader.fragmentShader = 'uniform float uTorch;\n' + shader.fragmentShader.replace(
     '#include <color_fragment>',
     [
+      // vertex colour layout: r = 1 + 4.2*torchLight, g = static shade (leaf stacking), b = unused (1)
+      '#if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )',
+      '  float vfTl = max( vColor.r - 1.0, 0.0 ) * ( 1.0 / 4.2 );',
+      '  vec3 vfTorch = vec3( 1.0 + 4.2 * vfTl, 1.0 + 2.8 * vfTl, 1.0 + 1.1 * vfTl );',
+      '  diffuseColor.rgb *= mix( vec3( 1.0 ), vfTorch, uTorch ) * vColor.g;',
+      '#endif',
       '#if defined( USE_COLOR_ALPHA )',
-      '  diffuseColor.rgb *= mix( vec3( 1.0 ), vColor.rgb, uTorch );',
       '  diffuseColor.a *= vColor.a;',
-      '#elif defined( USE_COLOR )',
-      '  diffuseColor.rgb *= mix( vec3( 1.0 ), vColor.rgb, uTorch );',
       '#endif',
     ].join('\n')
   );
@@ -2972,7 +3119,7 @@ function buildMesherTables(){
     size: CHUNK_SIZE,
     lightRadius: TORCH_LIGHT_RADIUS,
     exists: new Uint8Array(N), transparent: new Uint8Array(N), liquid: new Uint8Array(N),
-    family: new Uint8Array(N), isSource: new Uint8Array(N), invisible: new Uint8Array(N),
+    family: new Uint8Array(N), isSource: new Uint8Array(N), invisible: new Uint8Array(N), leaf: new Uint8Array(N),
     flow: new Float32Array(N), boxes: new Array(N).fill(null),
     faceRect: new Float32Array(N*4*4), faceLayer: new Uint8Array(N*4), faceAlpha: new Float32Array(N*4),
     fnx: new Int8Array(N), fnz: new Int8Array(N), // direction of a block's 'front' face (0,0 = none)
@@ -2991,6 +3138,7 @@ function buildMesherTables(){
     T.family[id] = def.liquid ? familyId(def) : 0;
     T.isSource[id] = def.isSource ? 1 : 0;
     T.invisible[id] = def.renderInvisible ? 1 : 0;
+    T.leaf[id] = LEAF_IDS.has(id) ? 1 : 0;
     T.flow[id] = def.flowLevel === undefined ? 7 : def.flowLevel;
     if(def.name === 'air') continue;
     if(def.frontN){ T.fnx[id] = def.frontN[0]; T.fnz[id] = def.frontN[1]; }
@@ -3015,7 +3163,10 @@ function vfMeshChunk(job, T){
   const lights = (job.lights && job.lights.length) ? job.lights : null;
   const L = lights ? Math.floor(lights.length/3) : 0;
   const LR = T.lightRadius, LR2 = LR*LR;
-  const trans = T.transparent, liq = T.liquid, fam = T.family, flow = T.flow, isSrc = T.isSource, inv = T.invisible;
+  const trans = T.transparent, liq = T.liquid, fam = T.family, flow = T.flow, isSrc = T.isSource, inv = T.invisible, leaf = T.leaf;
+  // Leaf shading: every leaf block directly above (up to LEAF_MAX) darkens this one by LEAF_STEP.
+  // Stored in the vertex colour's green channel (red = baked torch light), see patchChunkShader.
+  const LEAF_STEP = 0.13, LEAF_MAX = 5;
   const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz;
 
   const pos = [[],[],[]], nor = [[],[],[]], uvs = [[],[],[]], col = [[],[],[]], idx = [[],[],[]];
@@ -3083,7 +3234,7 @@ function vfMeshChunk(job, T){
                 P.push(vx, vy, vz);
                 N.push(fd.nx, fd.ny, fd.nz);
                 U.push(u0 + (u1-u0)*Math.abs(lp[ua]-cn[ua]), v0 + (v1-v0)*Math.abs(lp[va]-cn[va]));
-                if(L){ const lit = torchLit(vx,vy,vz,fd.nx,fd.ny,fd.nz); C.push(1 + 4.2*lit, 1 + 2.8*lit, 1 + 1.1*lit); }
+                if(L){ const lit = torchLit(vx,vy,vz,fd.nx,fd.ny,fd.nz); C.push(1 + 4.2*lit, 1, 1); }
                 else C.push(1,1,1);
                 if(li === 2) C.push(fa[o]);
               }
@@ -3094,6 +3245,19 @@ function vfMeshChunk(job, T){
           continue;
         }
 
+        let shade = 1;
+        if(leaf[id]){
+          let stacked = 0;
+          for(let yy=y+1; stacked<LEAF_MAX; yy++){
+            let b;
+            if(yy < S) b = blocks[(yy*S+z)*S+x];
+            else if(yy === S) b = nbPY ? nbPY[z*S+x] : 0;   // only the first row of the chunk above is available
+            else break;
+            if(!leaf[b]) break;
+            stacked++;
+          }
+          shade = 1 - stacked*LEAF_STEP;
+        }
         let h = 1;
         if(liq[id]){
           const above = blockAt(x,y+1,z);
@@ -3137,9 +3301,9 @@ function vfMeshChunk(job, T){
             U.push(u0 + (u1-u0)*u, v0 + (v1-v0)*v);
             if(L){
               const lit = torchLit(vx,vy,vz,fd.nx,fd.ny,fd.nz);
-              C.push(1 + 4.2*lit, 1 + 2.8*lit, 1 + 1.1*lit);
+              C.push(1 + 4.2*lit, shade, 1);
             } else {
-              C.push(1,1,1);
+              C.push(1,shade,1);
             }
             if(li === 2) C.push(alpha);
           }
@@ -6406,6 +6570,22 @@ const FriendsNet = (()=>{
     return starting;
   }
   function setRoom(code){ S.room = code || null; publish(); }
+  // account switching without a page reload: mark this ID offline while still signed in, then drop every listener
+  function leave(){
+    try{
+      if(S.ok && fbDB){
+        const r = fbDB.ref(`presence/${PLAYER_ID}`);
+        r.onDisconnect().cancel(); r.set({ online:false, t:TS() }).catch(()=>{});
+      }
+    }catch(e){}
+  }
+  function reset(){
+    unsub(subs); for(const b of friendSubs.values()) unsub(b); friendSubs.clear();
+    Object.assign(S, { ok:false, error:'', idChanged:false, connected:false, room:null,
+      friends:new Set(), names:{}, presence:{}, requests:{}, outgoing:new Set() });
+    starting = null; firstRequests = true;
+    emit();
+  }
   async function sendRequest(raw){
     const id = String(raw || '').trim().toUpperCase();
     if(!FID_RE.test(id)) return { ok:false, text:'That is not a valid friend ID (8 characters).' };
@@ -6452,7 +6632,7 @@ const FriendsNet = (()=>{
       requests:Object.keys(S.requests).map(id=>({ id, name:S.requests[id].name, t:S.requests[id].t }))
     };
   }
-  return { start, setRoom, sendRequest, accept, decline, remove, statusOf, buttonHtml, view, FID_RE,
+  return { start, setRoom, leave, reset, republish:publish, sendRequest, accept, decline, remove, statusOf, buttonHtml, view, FID_RE,
            subscribe:(fn)=>{ listeners.add(fn); return ()=>listeners.delete(fn); } };
 })();
 
@@ -6605,7 +6785,12 @@ const ServersNet = (()=>{
     }
     return { ok:S.ok, error:S.error, mine, friends, ownedCount:mine.filter(m=>m.owner).length, MAX_OWNED };
   }
-  return { start, create, remember, forget, rename, setVisibility, destroy, label, view, SID_RE,
+  function reset(){
+    unsub(subs); for(const b of infoSubs.values()) unsub(b); infoSubs.clear(); for(const b of idxSubs.values()) unsub(b); idxSubs.clear();
+    fetched.clear(); Object.assign(S, { ok:false, error:'', mine:{}, info:{}, idx:{}, cache:{} });
+    starting = null; emit();
+  }
+  return { start, reset, create, remember, forget, rename, setVisibility, destroy, label, view, SID_RE,
            subscribe:(fn)=>{ listeners.add(fn); return ()=>listeners.delete(fn); } };
 })();
 
@@ -7509,11 +7694,10 @@ class Game{
     this.crouching = false; this.crouchHeld = false; // crouch: hold Z on keyboard, toggle button on mobile
     this._footstepDist = 0; // distance accumulated since last step sound
 
-    this.selectedBlock = 1;
+    this.selectedBlock = 0;
     this.selectedSlot = 0; // index into this.hotbar; kept in sync with selectedBlock
-    this.hotbar = [1,2,3,4,6,8,7,9,12];
-    this.inventoryCounts = {}; // id -> count (unlimited-ish for creative, tracked anyway)
-    this.hotbar.forEach(id=> this.inventoryCounts[id] = 99);
+    this.hotbar = [0,0,0,0,0,0,0,0,0]; // both modes start empty: survival gathers, creative takes from the palette
+    this.inventoryCounts = {}; // id -> count (survival: 1..MAX_STACK; creative: INF_COUNT = infinite)
     this.toolDurability = {}; // itemId -> remaining uses
     this.armor = { head:0, chest:0, legs:0, feet:0 }; // equipped armor item ids (durability lives in toolDurability)
     this.mining = null; // {x,y,z,id,t} while holding the break button
@@ -7943,6 +8127,12 @@ class Game{
       if(from==null || this.cursor.id) return;
       const el = document.elementFromPoint(e.clientX, e.clientY);
       const hit = el && el.closest('#hbRow .hbSlot');
+      if(!hit && GAME_MODE==='creative' && el && el.closest('#invGrid')){ // creative: drag a hotbar stack onto the inventory to put it back
+        this.hotbar[from] = 0;
+        this.selectedBlock = this.hotbar[this.selectedSlot] || 0;
+        this._refreshAll();
+        return;
+      }
       if(!hit) return;
       const to = Array.prototype.indexOf.call(hit.parentElement.children, hit);
       if(to===from) return;
@@ -8081,9 +8271,8 @@ class Game{
       this.hotbar = this.hotbar.map(()=>0);          // survival always starts empty
       this.inventoryCounts = {};
     } else {
-      this.hotbar = [1,2,3,4,6,8,7,9,12];            // creative's default palette picks
+      this.hotbar = this.hotbar.map(()=>0);          // creative starts empty too: take blocks from the inventory
       this.inventoryCounts = {};
-      this.hotbar.forEach(id=>{ this.inventoryCounts[id] = 99; });
       this.selectedSlot = 0;
     }
     this.selectedBlock = this.hotbar[this.selectedSlot] || 0;
@@ -8927,30 +9116,44 @@ class Game{
     if(!c.id || c.count<=0){ c.id=0; c.count=0; cs.style.display='none'; cs.innerHTML=''; return; }
     cs.innerHTML = '';
     const img = document.createElement('img'); img.src = iconDataUrl(c.id); cs.appendChild(img);
-    if(c.count>1){ const n=document.createElement('div'); n.className='cnt'; n.textContent=c.count; cs.appendChild(n); }
+    if(c.count>1){ const n=document.createElement('div'); n.className='cnt'; n.textContent=(c.count>=INF_COUNT ? '∞' : c.count); cs.appendChild(n); }
     cs.style.display = 'block';
     if(this._ptr) cs.style.transform = this._cursorXform();
   }
 
+  // Puts up to n of an item into the inventory and returns how many actually fit.
+  // Survival stacks stop at MAX_STACK; creative stacks are infinite (INF_COUNT).
   _giveItem(id, n){
-    if(!id || n<=0) return;
-    this.inventoryCounts[id] = (this.inventoryCounts[id]||0) + n;
+    if(!id || n<=0) return 0;
+    if(GAME_MODE==='creative'){ this.inventoryCounts[id] = INF_COUNT; this.addToHotbar(id); return n; }
+    const took = Math.min(n, this._invRoom(id));
+    if(took <= 0) return 0;
+    this.inventoryCounts[id] = (this.inventoryCounts[id]||0) + took;
     this.addToHotbar(id);
+    return took;
+  }
+  _invRoom(id){ return GAME_MODE==='creative' ? 1e9 : Math.max(0, MAX_STACK - (this.inventoryCounts[id]||0)); }
+  // Like _giveItem, but whatever does not fit is thrown on the ground instead of being lost.
+  _giveOrDrop(id, n){
+    const took = this._giveItem(id, n);
+    if(took < n) this._spawnDrop(id, n - took);
+    return took;
   }
 
   _depositCursor(right){
     const c = this.cursor;
     if(!c.id) return;
     const n = right ? 1 : c.count;
-    this._giveItem(c.id, n);
-    c.count -= n;
+    const took = this._giveItem(c.id, n);
+    c.count -= took;
+    if(took < n) this.showCenterMsg('Stack is full (max ' + MAX_STACK + ')', 1200);
     if(c.count<=0){ c.id=0; c.count=0; }
   }
 
   returnCursor(){
     const c = this.cursor;
     if(!c) return;
-    if(c.id && c.count>0) this._giveItem(c.id, c.count);
+    if(c.id && c.count>0 && GAME_MODE!=='creative') this._giveOrDrop(c.id, c.count); // creative: a held stack just goes back to the inventory
     c.id = 0; c.count = 0;
     this._cancelSpread();
     this._updateCursorUI();
@@ -9485,23 +9688,22 @@ class Game{
 
     mkSlot('furnaceOreSlot', f.ore, f.oreCount, ()=>{
       if(f.ore){
-        this.inventoryCounts[f.ore] = (this.inventoryCounts[f.ore]||0)+f.oreCount;
-        f.ore = 0; f.oreCount = 0;
+        f.oreCount -= this._giveItem(f.ore, f.oreCount);   // whatever does not fit stays in the furnace
+        if(f.oreCount <= 0){ f.ore = 0; f.oreCount = 0; }
         this.renderFurnacePanel(); this.renderFurnaceInvGrid();
       }
     });
     mkSlot('furnaceFuelSlot', f.fuel, f.fuelCount, ()=>{
       if(f.fuel){
-        this.inventoryCounts[f.fuel] = (this.inventoryCounts[f.fuel]||0)+f.fuelCount;
-        f.fuel = 0; f.fuelCount = 0;
+        f.fuelCount -= this._giveItem(f.fuel, f.fuelCount);
+        if(f.fuelCount <= 0){ f.fuel = 0; f.fuelCount = 0; }
         this.renderFurnacePanel(); this.renderFurnaceInvGrid();
       }
     });
     mkSlot('furnaceOutSlot', f.out, f.outCount, ()=>{
       if(f.out){
-        this.inventoryCounts[f.out] = (this.inventoryCounts[f.out]||0)+f.outCount;
-        this.addToHotbar(f.out);
-        f.out = 0; f.outCount = 0;
+        f.outCount -= this._giveItem(f.out, f.outCount);
+        if(f.outCount <= 0){ f.out = 0; f.outCount = 0; }
         this.renderFurnacePanel();
       }
     });
@@ -9674,6 +9876,25 @@ class Game{
        - click a slot, then another slot                       -> swap them
        - right-click a slot                                    -> empty it (the items stay in your inventory)
      Creative: click a slot to select it, then click a block in the palette to replace it. */
+  // ---- creative: take blocks from the inventory, put them back ----
+  _creativeGrab(id){
+    if(this.cursor.id){ this._creativeStow(); return; }   // clicking the inventory with a stack in hand puts it back
+    this.cursor.id = id; this.cursor.count = INF_COUNT;
+    this._refreshAll();
+  }
+  _creativeStow(){ this.cursor.id = 0; this.cursor.count = 0; this._refreshAll(); }
+  _creativeQuickAdd(id){                                   // shift-click / Enter: straight onto the hotbar
+    if(!id) return;
+    let idx = this.hotbar.indexOf(id);
+    if(idx === -1){
+      idx = this.hotbar.findIndex(v=>v===0);
+      if(idx === -1) idx = this.selectedSlot;
+      this.hotbar[idx] = id;
+    }
+    this.inventoryCounts[id] = INF_COUNT;
+    this.selectedSlot = idx; this.selectedBlock = id;
+    this._refreshAll();
+  }
   _hbAssign(idx, id){
     const old = this.hotbar.indexOf(id);
     if(old!==-1 && old!==idx) this.hotbar[old] = this.hotbar[idx]; // item was already on the bar: swap places
@@ -9684,9 +9905,17 @@ class Game{
   _hbSlotAction(idx, right){
     const c = this.cursor;
     if(GAME_MODE==='creative'){
-      if(right){ this.hotbar[idx] = 0; }
+      if(c.id){                                   // a stack is in hand: put it in this slot, the old one comes back to your hand
+        const prev = this.hotbar[idx], dup = this.hotbar.indexOf(c.id);
+        if(dup !== -1 && dup !== idx) this.hotbar[dup] = 0;   // an item lives in one slot only
+        this.hotbar[idx] = c.id; this.inventoryCounts[c.id] = INF_COUNT;
+        if(prev && prev !== c.id){ c.id = prev; c.count = INF_COUNT; } else { c.id = 0; c.count = 0; }
+      } else if(right){ this.hotbar[idx] = 0; }   // right-click: back to the inventory
+      else if(this.hotbar[idx]){                  // left-click a filled slot: pick the stack up (click the inventory to put it back)
+        c.id = this.hotbar[idx]; c.count = INF_COUNT; this.hotbar[idx] = 0;
+      }
       this.selectedSlot = idx; this.selectedBlock = this.hotbar[idx] || 0;
-      this.updateHotbarUI();
+      this._refreshAll();
       return;
     }
     if(c.id && c.count>0){                       // a stack is in hand: drop its item into this slot
@@ -9732,7 +9961,7 @@ class Game{
         } else {
           const cnt = document.createElement('div'); cnt.className = 'cnt';
           const n = this.inventoryCounts[id]||0;
-          cnt.textContent = (GAME_MODE==='creative' || n>90) ? '∞' : n;
+          cnt.textContent = (GAME_MODE==='creative' || n>=INF_COUNT) ? '∞' : n;
           slot.appendChild(cnt);
         }
         if(def) attachTooltip(slot, def.name);
@@ -9769,9 +9998,11 @@ class Game{
     grid.onpointerdown = (e)=>{
       if(GAME_MODE==='survival' && this.cursor.id && !e.target.closest('.invSlot') && (e.button===0||e.button===2)){
         this._depositCursor(e.button===2); this._refreshAll();
+      } else if(GAME_MODE==='creative' && this.cursor.id && (e.button===2 || !e.target.closest('.invSlot'))){
+        this._creativeStow();                       // empty space / right-click with a stack in hand: put it back
       }
     };
-    grid.oncontextmenu = (e)=>{ if(GAME_MODE==='survival') e.preventDefault(); };
+    grid.oncontextmenu = (e)=>{ e.preventDefault(); };
     grid.classList.toggle('creative', !survival);
 
     // What can be shown in this mode: survival lists only what you really own (with counts),
@@ -9796,7 +10027,7 @@ class Game{
           if(e.key==='Enter'){
             e.preventDefault();
             const first = document.querySelector('#invGrid .invSlot');
-            if(first && GAME_MODE==='creative') first.click();
+            if(first && GAME_MODE==='creative') this._creativeQuickAdd(+first.dataset.id);
           } else if(e.key==='Escape'){ search.blur(); }
         });
       }
@@ -9852,8 +10083,8 @@ class Game{
         invHint.textContent = 'Set your hotbar: click or drag a stack onto a hotbar slot (or click a slot, then an item). Click two slots to swap them, right-click a slot to empty it. Hover + 1-9 also works, hover + Q drops one (Shift+Q the stack). Right-click a stack = half.';
       } else {
         invHint.textContent = searching
-          ? shown.length + ' result' + (shown.length===1?'':'s') + ' across every tab. Click one (or press Enter for the first) to put it in your hotbar.'
-          : 'Click any block or item to put it in your hotbar. Type above to search every tab.';
+          ? shown.length + ' result' + (shown.length===1?'':'s') + ' across every tab. Click one to pick it up, or press Enter to send the first straight to your hotbar.'
+          : 'Click a block to pick up a stack, then click a hotbar slot to place it (Shift-click sends it straight to the hotbar). Click here with a stack in hand, right-click a hotbar slot, or drag a slot here to put it back.';
       }
     }
     if(!ordered.length){
@@ -9909,14 +10140,8 @@ class Game{
       } else {
         if(def.creativeOnly) slot.style.cssText = 'border:2px dashed #e0219c;';
         attachTooltip(slot, def.creativeOnly ? def.name+' (creative only)' : def.name);
-        slot.onclick = ()=>{
-          this.selectedBlock = id;
-          const have = this.hotbar.indexOf(id);
-          if(have !== -1){ this.selectedSlot = have; }
-          else { this.hotbar[this.selectedSlot] = id; }   // replace the slot you're holding
-          this.inventoryCounts[id]=99;
-          this.updateHotbarUI();
-        };
+        slot.dataset.id = id;
+        slot.onclick = (e)=>{ if(e.shiftKey && !this.cursor.id) this._creativeQuickAdd(id); else this._creativeGrab(id); };
       }
       grid.appendChild(slot);
     });
@@ -9925,6 +10150,8 @@ class Game{
   updateHotbarUI(){
     // survival: a stack that hit 0 leaves the hotbar (and your hand) instead of showing "0"
     if(GAME_MODE!=='creative'){
+      // survival can never hold more than MAX_STACK of anything (INF_COUNT is creative-only), whatever path added it
+      for(const k in this.inventoryCounts){ if(this.inventoryCounts[k] > MAX_STACK) this.inventoryCounts[k] = MAX_STACK; }
       this.hotbar.forEach((hid,i)=>{
         if(hid!==0 && (this.inventoryCounts[hid]||0)<=0){
           this.hotbar[i] = 0;
@@ -9954,7 +10181,7 @@ class Game{
       } else {
         const cnt = document.createElement('div'); cnt.className='cnt';
         const c = this.inventoryCounts[id]||0;
-        cnt.textContent = (GAME_MODE==='creative' || c>90) ? '∞' : c;
+        cnt.textContent = (GAME_MODE==='creative' || c>=INF_COUNT) ? '∞' : c;
         slot.appendChild(cnt);
       }
       const def = ALL_DEFS[id];
@@ -10197,8 +10424,7 @@ class Game{
     if(GAME_MODE==='creative' || canHarvest){
       const dropId = oreDropFor(m.id) || m.id;
       if(GAME_MODE === 'creative'){
-        this.inventoryCounts[dropId] = (this.inventoryCounts[dropId]||0)+1;
-        this.addToHotbar(dropId);
+        // creative: breaking a block gives nothing; take blocks from the inventory instead
       } else {
         // survival: the block pops out as an item and flies to you when you are close
         const a = Math.random()*Math.PI*2;
@@ -10546,7 +10772,7 @@ class Game{
       if(LEAF_IDS.has(heldId)) this._scheduleLeafCheck(px,py,pz); // leaves placed with no wood nearby will rot away
     }
     if(heldId===41) this.addTorchLight(px,py,pz);
-    if(GAME_MODE!=='creative' && this.inventoryCounts[heldId] < 90){
+    if(GAME_MODE!=='creative' && this.inventoryCounts[heldId] < INF_COUNT){
       this.inventoryCounts[heldId]--;
       if(this.inventoryCounts[heldId]<=0){
         // out of this block entirely — clear it from the hotbar and
@@ -10854,9 +11080,9 @@ class Game{
     // Offline worlds also sweep a few random leaves around the player, so old floating leaves rot too
     if(!ONLINE_MODE){
       this._leafRT = (this._leafRT||0) + delta;
-      if(this._leafRT >= 0.5){
+      if(this._leafRT >= 0.8){
         this._leafRT = 0;
-        for(let i=0;i<48;i++){
+        for(let i=0;i<16;i++){
           const x = Math.floor(this.pos.x + (Math.random()-0.5)*28);
           const z = Math.floor(this.pos.z + (Math.random()-0.5)*28);
           const y = Math.floor(this.pos.y) - 6 + Math.floor(Math.random()*22);
@@ -11126,7 +11352,7 @@ class Game{
         const si = this.hotbar.indexOf(id); if(si !== -1) this.hotbar[si] = 0;
         this.selectedBlock = 0;
       }
-      if(old){ this.inventoryCounts[old] = (this.inventoryCounts[old]||0) + 1; this.addToHotbar(old); }
+      if(old) this._giveOrDrop(old, 1);
     }
     this._swingOnce();
     this.updateArmorUI(); this.updateHotbarUI();
@@ -11137,8 +11363,7 @@ class Game{
     const old = this.armor[slot];
     if(!old) return;
     this.armor[slot] = 0;
-    this.inventoryCounts[old] = (this.inventoryCounts[old]||0) + 1;
-    this.addToHotbar(old);
+    this._giveOrDrop(old, 1);
     this.updateArmorUI(); this.updateHotbarUI();
     if(document.getElementById('inventoryPanel').style.display==='flex') this._refreshAll();
   }
@@ -11566,15 +11791,13 @@ class Game{
       if(idx!==-1) list.splice(idx,1);
       if(kind==='animal'){
         const raw = 119; // raw_meat
-        this.inventoryCounts[raw] = (this.inventoryCounts[raw]||0) + (1+Math.floor(Math.random()*2));
-        this.addToHotbar(raw);
+        this._giveOrDrop(raw, 1+Math.floor(Math.random()*2));
         this.showCenterMsg(mob.kind==='cow' ? 'Cow defeated — raw meat collected' : 'Pig defeated — raw meat collected', 1200);
       } else {
         // small chance of a bit of loose coal, otherwise nothing — hostiles
         // are here for danger/tension, not primarily as a farming loop
         if(Math.random()<0.3){
-          this.inventoryCounts[116] = (this.inventoryCounts[116]||0)+1; // coal
-          this.addToHotbar(116);
+          this._giveOrDrop(116, 1); // coal
         }
         this.showCenterMsg('Zombie defeated', 1200);
       }
@@ -11726,10 +11949,12 @@ class Game{
       });
       document.getElementById('menuScreen').style.display = 'flex';
     });
-    // A page reload is the one fully reliable reset: it drops the WebGL context,
-    // workers, Firebase listeners and every touch/keyboard handler the old game
-    // registered. Saved worlds, skin and name all live in localStorage.
-    setTimeout(()=>{ location.reload(); }, 250);
+    // Back to the menu in place (no page reload). If anything in the teardown throws,
+    // fall back to a reload, which is the one reset that is always complete.
+    setTimeout(()=>{
+      try{ vfReturnToMenu(this); }
+      catch(e){ console.warn('return to menu failed, reloading', e); location.reload(); }
+    }, 120);
   }
 
   /* ---------------- Physics & Movement ---------------- */
@@ -12403,7 +12628,7 @@ class Game{
     const finish = (give)=>{
       const i = this.drops.indexOf(d); if(i >= 0) this._removeDrop(i);
       if(!give) return;
-      this._giveItem(d.id, d.count);
+      this._giveOrDrop(d.id, d.count);
       const def = ALL_DEFS[d.id];
       if(def && def.durability !== undefined && d.dur !== undefined && this.toolDurability[d.id] === undefined) this.toolDurability[d.id] = d.dur;
       this._popSound(); this._refreshAll();
@@ -12456,12 +12681,14 @@ class Game{
       if(d.grounded){ const f = Math.max(0, 1-10*delta); d.vel.x *= f; d.vel.z *= f; }
       d.sprite.position.set(d.pos.x, d.pos.y + 0.22 + (d.grounded ? Math.sin(d.age*3)*0.05 : 0), d.pos.z);
       if(!this.dead && d.age >= d.delay && dist2 < 2.25){
+        if(this._invRoom(d.id) <= 0){ d.magnet = false; continue; } // stack is full: it stays on the ground
         if(d.key){ if(!d.claiming){ d.claiming = true; this._claimNetDrop(d); } continue; }
-        this._giveItem(d.id, d.count);
+        const took = this._giveItem(d.id, d.count);
         const def = ALL_DEFS[d.id];
         if(def && def.durability !== undefined && d.dur !== undefined && this.toolDurability[d.id] === undefined){
           this.toolDurability[d.id] = d.dur;
         }
+        if(took < d.count){ d.count -= took; d.magnet = false; this._popSound(); this._refreshAll(); continue; } // partly picked up
         this._removeDrop(i);
         this._popSound();
         this._refreshAll();
@@ -12519,7 +12746,8 @@ class Game{
   _dropCursor(oneOnly){
     const c = this.cursor;
     if(!c.id || c.count <= 0) return;
-    const id = c.id, n = oneOnly ? 1 : c.count;
+    const inf = c.count >= INF_COUNT;
+    const id = c.id, n = oneOnly ? 1 : (inf ? 64 : c.count);
     const def = ALL_DEFS[id];
     let dur;
     if(def && def.durability !== undefined){
@@ -12527,8 +12755,7 @@ class Game{
       if(n >= c.count) delete this.toolDurability[id];
     }
     this._spawnDrop(id, n, dur);
-    c.count -= n;
-    if(c.count <= 0){ c.id = 0; c.count = 0; }
+    if(!inf){ c.count -= n; if(c.count <= 0){ c.id = 0; c.count = 0; } }
     this._refreshAll();
   }
 
@@ -12688,7 +12915,7 @@ class Game{
   }
 
   updateChunkStreaming(){
-    this._drainMeshResults(this.meshPool.perFrame*2);
+    this._drainMeshResults(Math.min(3, this.meshPool.perFrame*2)); // a few GPU uploads per frame, not a burst
     const pcx = Math.floor(this.pos.x/CHUNK_SIZE);
     const pcz = Math.floor(this.pos.z/CHUNK_SIZE);
     let st = this._stream;
@@ -14832,6 +15059,7 @@ function stopLoadingTips(){
 
 function drawMenuBackground(){
   const canvas = document.getElementById('menuBgCanvas');
+  if(getComputedStyle(canvas).display === 'none') return;   // the river picture replaced the falling-blocks canvas
   const ctx = canvas.getContext('2d');
   function resize(){ canvas.width = innerWidth; canvas.height = innerHeight; }
   resize(); window.addEventListener('resize', resize);
@@ -15407,6 +15635,76 @@ function initSkinStudio(){
   };
 }
 
+/* -------------------------------------------------------------------------
+   SESSION SCOPE — lets "Save & Quit" return to the menu without reloading the page.
+   While a game session runs, every window/document/DOM listener and every interval the
+   game adds is recorded, plus the style/class of every element that has an id. Quitting
+   removes the listeners, clears the intervals and puts the DOM back, so the next
+   "Play" starts from the same clean state a fresh page load would give.
+------------------------------------------------------------------------- */
+const VFSession = (()=>{
+  const proto = EventTarget.prototype, origAdd = proto.addEventListener, origSetInterval = window.setInterval;
+  let rec = null, ivs = null, dom = null;
+  function vfRecAdd(type, fn, opts){
+    if(rec && fn && (this === window || this === document || this instanceof Node)){
+      let mine = true;
+      try{   // leave listeners that the Firebase SDK registers for itself alone
+        const frames = String(new Error().stack || '').split('\n').filter(l=> !/vfRecAdd/.test(l));
+        mine = !/gstatic\.com|firebase/i.test(frames[1] || '');
+      }catch(e){}
+      if(mine) rec.push([this, type, fn, opts]);
+    }
+    return origAdd.call(this, type, fn, opts);
+  }
+  function begin(){
+    if(rec) return;
+    rec = []; ivs = [];
+    dom = [...document.querySelectorAll('[id]')].map(e=>[e, e.getAttribute('style'), e.getAttribute('class')]);
+    proto.addEventListener = vfRecAdd;
+    window.setInterval = function(...a){ const id = origSetInterval.apply(window, a); if(ivs) ivs.push(id); return id; };
+  }
+  function end(){
+    if(!rec) return;
+    proto.addEventListener = origAdd; window.setInterval = origSetInterval;
+    for(const [t, type, fn, o] of rec){ try{ t.removeEventListener(type, fn, o); }catch(e){} }
+    for(const id of ivs) clearInterval(id);
+    for(const [e, st, cl] of dom){
+      if(!e.isConnected) continue;
+      if(st === null) e.removeAttribute('style'); else e.setAttribute('style', st);
+      if(cl === null) e.removeAttribute('class'); else e.setAttribute('class', cl);
+    }
+    rec = ivs = dom = null;
+  }
+  return { begin, end, get active(){ return !!rec; } };
+})();
+
+function vfReturnToMenu(g){
+  VFSession.end();
+  try{
+    g.renderer.dispose();
+    const ext = g.renderer.getContext().getExtension('WEBGL_lose_context');
+    if(ext) ext.loseContext();
+  }catch(e){ console.warn('renderer release failed', e); }
+  // a canvas whose WebGL context was released cannot be reused, so the next game gets a fresh one
+  const cv = document.getElementById('gameCanvas');
+  if(cv){ const fresh = cv.cloneNode(false); fresh.removeAttribute('style'); cv.replaceWith(fresh); }
+  for(const k of Object.keys(KEY)) KEY[k] = false;
+  ONLINE_MODE = false; WORLD_ID = 'world1'; IS_WORLD_OWNER = true; KEEP_INVENTORY = false;
+  PENDING_LOAD = null; WORLD_CLOCK = null;
+  const sel = document.querySelector('#modeRow .modeBtn.selected');
+  GAME_MODE = sel && sel.dataset.mode ? sel.dataset.mode : 'survival';
+  const search = document.getElementById('invSearch'); if(search) search._wired = false;   // its listeners went with the session
+  const chat = document.getElementById('chatBox'); if(chat) chat.innerHTML = '';
+  document.getElementById('loadingScreen').style.display = 'none';
+  document.getElementById('menuScreen').style.display = 'flex';
+  const status = document.getElementById('menuStatus'); if(status) status.textContent = '';
+  updateLoadWorldButtonVisibility();
+  try{ buildSkinSelector(); }catch(e){}
+  try{ updateSeedThumbPreview(); }catch(e){}
+  const note = document.getElementById('uidNote'); if(note) note.textContent = `Your friend ID: ${PLAYER_ID} (share this so others can add you)`;
+  if(typeof window.vfAccountRefresh === 'function') window.vfAccountRefresh();
+}
+
 let gameInstance = null;
 let PENDING_LOAD = null; // set by loadSavedWorld() before launchGame() runs
 
@@ -15580,6 +15878,7 @@ async function resolveServerGameMode(){
 }
 
 async function launchGame(){
+  VFSession.begin();
   enterFullscreen();
   document.getElementById('menuScreen').style.display='none';
   document.getElementById('loadingScreen').style.display='flex';
@@ -16034,52 +16333,91 @@ function renderSavedWorldsList(){
   migrateLegacySave();
   backfillIndexSeeds();
   const body = document.getElementById('savedWorldsList');
-  const idx = getWorldIndex().slice().sort((a,b)=>b.savedAt-a.savedAt);
+  const idx = getWorldIndex().slice().sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
+  const count = document.getElementById('swCount');
+  if(count) count.textContent = idx.length ? `${idx.length} world${idx.length===1?'':'s'} saved on this device, newest first.` : 'Offline worlds saved on this device.';
+  body.innerHTML = '';
   if(idx.length===0){
-    body.innerHTML = '<div style="font-size:11px; color:#6b7590; text-align:center; padding:14px 0;">No saved worlds yet. Play offline, then use "Save World" from the pause menu.</div>';
+    body.innerHTML = '<div class="swEmpty"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg><b>No saved worlds yet</b>Play offline, then pick &quot;Save World&quot; or &quot;Save &amp; Quit to Menu&quot; in the pause menu. You can also import a world file.</div>';
     return;
   }
-  body.innerHTML = '';
+  const svg = (d)=> `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
   idx.forEach(w=>{
-    const row = document.createElement('div');
-    row.className = 'friendRow';
+    const card = document.createElement('article');
+    card.className = 'swCard';
     const thumb = document.createElement('canvas');
-    thumb.className = 'worldThumb'; thumb.width = 32; thumb.height = 32;
-    row.appendChild(thumb);
-    const label = document.createElement('span');
-    label.style.flex = '1';
-    label.innerHTML = `
-        <span class="frName">${escapeHtml(w.worldName||'Unnamed World')}</span><br>
-        <span class="frId">${(w.mode||'survival').toUpperCase()} · saved ${escapeHtml(formatSavedAt(w.savedAt))}</span>
-      `;
-    row.appendChild(label);
-    if(w.seed!=null) renderWorldThumbnail(thumb, w.seed);
-    const btnWrap = document.createElement('div');
-    btnWrap.style.cssText = 'display:flex; gap:6px; flex:none;';
-    const loadBtn = document.createElement('button');
-    loadBtn.className = 'texBtn'; loadBtn.textContent = 'Load';
-    loadBtn.onclick = ()=>{
+    thumb.className = 'swThumb'; thumb.width = 38; thumb.height = 38;
+    card.appendChild(thumb);
+    if(w.seed!=null){ try{ renderWorldThumbnail(thumb, w.seed); }catch(e){} }
+    const mode = (w.mode==='creative') ? 'creative' : 'survival';
+    const info = document.createElement('div');
+    info.className = 'swInfo';
+    info.innerHTML = `
+      <div class="swName" title="${escapeHtml(w.worldName||'Unnamed World')}">${escapeHtml(w.worldName||'Unnamed World')}</div>
+      <div class="swTags"><span class="swTag ${mode}">${mode}</span><span class="swTag">${w.worldType==='flat' ? 'Flat' : 'Default'}</span></div>
+      <div class="swMeta">Saved ${escapeHtml(formatSavedAt(w.savedAt)||'earlier')}${w.seed!=null ? ' &middot; Seed ' + escapeHtml(String(w.seed)) : ''}</div>`;
+    const actions = document.createElement('div');
+    actions.className = 'swActions';
+    const play = document.createElement('button');
+    play.className = 'vf-btn green'; play.type = 'button'; play.textContent = 'Play';
+    play.onclick = ()=>{
       WorldStore.ready.then(()=>{
-      const save = loadWorldSlot(w.worldId);
-      if(save){
+        const save = loadWorldSlot(w.worldId);
+        if(!save){ swSay('That save could not be read.', 'err'); return; }
         document.getElementById('savedWorldsPanel').style.display = 'none';
         startLoadedWorld(save);
-      }
       });
     };
-    const delBtn = document.createElement('button');
-    delBtn.className = 'frRemove'; delBtn.textContent = 'Delete';
-    delBtn.onclick = ()=>{
-      if(confirm(`Delete "${w.worldName||'Unnamed World'}"? This can't be undone.`)){
-        deleteWorldSlot(w.worldId);
-        renderSavedWorldsList();
-        updateLoadWorldButtonVisibility();
+    const exp = document.createElement('button');
+    exp.className = 'swIcon'; exp.type = 'button'; exp.title = 'Export as a file'; exp.setAttribute('aria-label', 'Export ' + (w.worldName||'world'));
+    exp.innerHTML = svg('M12 15V3M7 8l5-5 5 5M4 20h16');
+    exp.onclick = ()=> exportWorldFile(w.worldId).catch(e=> swSay(e && e.message || String(e), 'err'));
+    const del = document.createElement('button');
+    del.className = 'swIcon danger'; del.type = 'button'; del.title = 'Delete'; del.setAttribute('aria-label', 'Delete ' + (w.worldName||'world'));
+    const delIcon = svg('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3');
+    del.innerHTML = delIcon;
+    let armTimer = null;
+    del.onclick = ()=>{
+      if(!del.classList.contains('armed')){      // first click arms it, second click deletes
+        del.classList.add('armed'); del.textContent = 'Delete?';
+        armTimer = setTimeout(()=>{ del.classList.remove('armed'); del.innerHTML = delIcon; }, 3000);
+        return;
       }
+      clearTimeout(armTimer);
+      deleteWorldSlot(w.worldId);
+      renderSavedWorldsList();
+      updateLoadWorldButtonVisibility();
+      swSay(`Deleted "${w.worldName||'Unnamed World'}".`, '');
     };
-    btnWrap.appendChild(loadBtn); btnWrap.appendChild(delBtn);
-    row.appendChild(btnWrap);
-    body.appendChild(row);
+    actions.append(play, exp, del);
+    info.appendChild(actions);
+    card.appendChild(info);
+    body.appendChild(card);
   });
+}
+function swSay(text, kind){
+  const m = document.getElementById('swMsg'); if(!m) return;
+  m.textContent = text || ''; m.className = 'swMsg' + (kind ? ' ' + kind : '');
+}
+async function exportWorldFile(worldId){
+  await WorldStore.ready;
+  const save = loadWorldSlot(worldId); if(!save) throw new Error('That save could not be read.');
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ format:'voxelforge-world', v:1, save })], { type:'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = String(save.worldName||'world').replace(/[^\w -]/g,'').trim() + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+  swSay(`Exported "${save.worldName||'world'}".`, 'ok');
+}
+async function importWorldFile(file){
+  const d = JSON.parse(await file.text()), s = d && d.save;
+  if(!d || d.format!=='voxelforge-world' || d.v!==1 || !s || !Number.isFinite(s.seed) || !s.blockDiffs ||
+     !Object.entries(s.blockDiffs).every(([k,v])=>/^-?\d+_-?\d+_-?\d+$/.test(k) && (v===null || (Number.isInteger(v) && v>=0 && v<=65535))) ||
+     !s.pos || ![s.pos.x,s.pos.y,s.pos.z].every(Number.isFinite)) throw new Error('That is not a valid VoxelForge world file.');
+  const clean = t => String(t||'').replace(/[<>&"']/g,'').slice(0,40);
+  Object.assign(s, { worldId:'w_' + Date.now() + '_imp', worldName:clean(s.worldName) || 'Imported', name:clean(s.name).slice(0,16), savedAt:Date.now() });
+  await saveWorldSlot(s);
+  return s.worldName;
 }
 
 window.addEventListener('DOMContentLoaded', ()=>{
@@ -16230,6 +16568,18 @@ window.addEventListener('DOMContentLoaded', ()=>{
   });
   document.getElementById('closeSavedWorlds').addEventListener('click', ()=>{
     document.getElementById('savedWorldsPanel').style.display = 'none';
+  });
+  document.getElementById('savedWorldsBtn').addEventListener('click', ()=>{ swSay(''); });
+  document.getElementById('swImportBtn').addEventListener('click', ()=> document.getElementById('swImportFile').click());
+  document.getElementById('swImportFile').addEventListener('change', async (ev)=>{
+    const input = ev.target, f = input.files && input.files[0];
+    if(!f) return;
+    try{
+      const name = await importWorldFile(f);
+      renderSavedWorldsList(); updateLoadWorldButtonVisibility();
+      swSay(`Imported "${name}".`, 'ok');
+    }catch(e){ swSay(e instanceof SyntaxError ? 'That file is not valid JSON.' : (e && e.message) || String(e), 'err'); }
+    input.value = '';
   });
 
   // ---------- Friends panel (server backed: requests, presence, join) ----------
@@ -16867,66 +17217,156 @@ function pad(now){
 }
 requestAnimationFrame(pad);
 
-// account + world files (main menu)
-const msg = el('small', {}), who = el('div', {});
-const email = el('input', { type:'email', placeholder:'Email', autocomplete:'email' });
-const pass = el('input', { type:'password', placeholder:'Password (6+)', autocomplete:'current-password' });
-const pick = el('select', {}), file = el('input', { type:'file', accept:'.json' });
-const btn = (text, fn) => el('button', { type:'button', className:'vf-btn', textContent:text, onclick:()=>{ msg.textContent = ''; try{ Promise.resolve(fn()).catch(fail); }catch(e){ fail(e); } } });
-const fail = e => { msg.textContent = (e && e.message) || String(e); };
-const user = () => { if(!initFirebase()) throw new Error('Firebase is not configured'); return fbAuth.currentUser; };
-const signedIn = async () => {
-  const f = (await fbDB.ref(`uids/${fbAuth.currentUser.uid}`).get()).val();   // restore this account's friend ID
-  if(f) localStorage.setItem('vf_playerid', f);
-  location.reload();
+// account panel (main menu): sign in / out happens in place, the page is never reloaded
+{
+const A = id => document.getElementById(id);
+const panel = A('accountPanel'), msg = A('accMsg');
+const ERR = {
+  'auth/popup-closed-by-user':'The sign-in window was closed before finishing.',
+  'auth/cancelled-popup-request':'Another sign-in window was already open.',
+  'auth/popup-blocked':'Your browser blocked the sign-in popup. Allow popups for this page and try again.',
+  'auth/invalid-email':'That email address does not look right.',
+  'auth/missing-email':'Enter your email first.',
+  'auth/user-not-found':'No account uses that email.',
+  'auth/wrong-password':'Wrong password.',
+  'auth/invalid-credential':'Wrong email or password.',
+  'auth/email-already-in-use':'That email already has an account. Use Sign in instead.',
+  'auth/weak-password':'The password needs at least 6 characters.',
+  'auth/network-request-failed':'No connection. Check your internet and try again.',
+  'auth/too-many-requests':'Too many attempts. Wait a moment and try again.',
+  'auth/unauthorized-domain':'This website is not on the Firebase list of authorized domains, so Google sign-in is refused here.',
+  'auth/operation-not-allowed':'This sign-in method is not switched on in Firebase.',
 };
-const google = () => {
-  const u = user(), prov = new firebase.auth.GoogleAuthProvider();
-  const run = u && u.isAnonymous   // linking keeps the uid, so owned servers stay yours
-    ? u.linkWithPopup(prov).catch(e=>{ if(e.code==='auth/credential-already-in-use') return fbAuth.signInWithCredential(e.credential); throw e; })
-    : fbAuth.signInWithPopup(prov);
-  return run.then(signedIn);
-};
-const signUp = () => {
-  const u = user();
-  return (u && u.isAnonymous ? u.linkWithCredential(firebase.auth.EmailAuthProvider.credential(email.value, pass.value))
-    : fbAuth.createUserWithEmailAndPassword(email.value, pass.value)).then(signedIn);
-};
-const exportWorld = async () => {
-  await WorldStore.ready;
-  const save = loadWorldSlot(pick.value); if(!save) throw new Error('No world selected');
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ format:'voxelforge-world', v:1, save })], { type:'application/json' }));
-  el('a', { href:url, download:String(save.worldName||'world').replace(/[^\w -]/g,'') + '.json' }).click();
-  setTimeout(()=>URL.revokeObjectURL(url), 1000);
-};
-file.onchange = async () => {
+const say = (text, kind) => { msg.textContent = text || ''; msg.className = 'accMsg' + (kind ? ' ' + kind : ''); };
+const fail = e => say(ERR[e && e.code] || (e && e.message) || String(e), 'err');
+const ready = () => { if(!initFirebase()) throw new Error('Accounts are not available here (Firebase is not configured or could not load).'); return fbAuth.currentUser; };
+const named = u => u && !u.isAnonymous;
+
+let watching = false;
+function watch(){
+  if(watching || !fbAuth) return;
+  watching = true;
+  fbAuth.onAuthStateChanged(()=> refresh());
+}
+function refresh(){
+  const u = fbAuth && fbAuth.currentUser, signed = named(u);
+  const label = signed ? (u.displayName || u.email || 'Player') : 'Guest';
+  A('accCard').classList.toggle('user', !!signed);
+  const av = A('accAvatar'); av.textContent = '';
+  if(signed && u.photoURL){
+    const im = new Image(); im.alt = ''; im.referrerPolicy = 'no-referrer'; im.src = u.photoURL;
+    im.onerror = ()=>{ av.textContent = label.charAt(0).toUpperCase(); };
+    av.appendChild(im);
+  } else av.textContent = signed ? label.charAt(0).toUpperCase() : '?';
+  A('accName').textContent = label;
+  A('accSub').textContent = signed ? (u.email || 'Signed in') : 'Playing as a guest. Progress stays on this device.';
+  A('accBadge').textContent = signed ? 'SIGNED IN' : 'GUEST';
+  A('accFid').textContent = PLAYER_ID;
+  A('accGuest').style.display = signed ? 'none' : '';
+  A('accUser').style.display = signed ? '' : 'none';
+  const lbl = A('menuAccountLbl'); if(lbl) lbl.textContent = signed ? (u.displayName || u.email || 'Account').slice(0, 14) : 'Account';
+  const btn = A('menuAccountBtn'); if(btn) btn.classList.toggle('signedIn', !!signed);
+  const note = A('uidNote'); if(note) note.textContent = `Your friend ID: ${PLAYER_ID} (share this so others can add you)`;
+}
+window.vfAccountRefresh = refresh;
+
+// After the signed-in user changed: take that account's friend ID and restart the friends / servers listeners.
+async function adopt(prevUid){
+  const u = fbAuth.currentUser; if(!u) return;
+  fbUID = u.uid;
   try{
-    const d = JSON.parse(await file.files[0].text()), s = d && d.save;
-    if(d.format!=='voxelforge-world' || d.v!==1 || !s || !Number.isFinite(s.seed) || !s.blockDiffs ||
-       !Object.entries(s.blockDiffs).every(([k,v])=>/^-?\d+_-?\d+_-?\d+$/.test(k) && (v===null || (Number.isInteger(v) && v>=0 && v<=65535))) ||
-       !s.pos || ![s.pos.x,s.pos.y,s.pos.z].every(Number.isFinite)) throw new Error('Not a valid VoxelForge world file');
-    const clean = t => String(t||'').replace(/[<>&"']/g,'').slice(0,40);
-    Object.assign(s, { worldId:'w_' + Date.now() + '_imp', worldName:clean(s.worldName) || 'Imported', name:clean(s.name).slice(0,16), savedAt:Date.now() });
-    await saveWorldSlot(s); fill(); updateLoadWorldButtonVisibility(); msg.textContent = 'Imported ' + s.worldName;
-  }catch(e){ fail(e); }
-  file.value = '';
+    const f = (await fbDB.ref(`uids/${u.uid}`).get()).val();
+    if(f && f !== PLAYER_ID){ PLAYER_ID = f; localStorage.setItem('vf_playerid', f); }
+  }catch(e){ console.warn('could not read the friend ID of this account', e); }
+  if(prevUid !== u.uid){ FriendsNet.reset(); ServersNet.reset(); FriendsNet.start(); }
+  refresh();
+}
+const busy = (on) => panel.querySelectorAll('button.vf-btn, .accLink').forEach(b=>{ b.disabled = on; });
+async function run(label, fn, done){
+  say(label); busy(true);
+  try{ await fn(); if(done) say(done, 'ok'); }
+  catch(e){ fail(e); }
+  finally{ busy(false); }
+}
+// start a different login: this player's presence goes offline first, and comes back if it fails
+async function switching(fn){
+  FriendsNet.leave();
+  try{ return await fn(); }catch(e){ FriendsNet.republish(); throw e; }
+}
+
+const signInGoogle = async () => {
+  const u = ready(), prev = u && u.uid, prov = new firebase.auth.GoogleAuthProvider();
+  if(u && u.isAnonymous){
+    try{ await u.linkWithPopup(prov); }   // linking keeps the uid, so owned servers stay yours
+    catch(e){
+      if(e.code !== 'auth/credential-already-in-use') throw e;
+      await switching(()=> fbAuth.signInWithCredential(e.credential));
+    }
+  } else await switching(()=> fbAuth.signInWithPopup(prov));
+  await adopt(prev);
 };
-const fill = () => { pick.innerHTML = ''; for(const w of getWorldIndex()) pick.append(el('option', { value:w.worldId, textContent:w.worldName })); };
-const box = el('div', {}, btn('Close', ()=>{ box.style.display='none'; }), who, email, pass,
-  btn('Sign up', signUp),
-  btn('Sign in', ()=>{ user(); return fbAuth.signInWithEmailAndPassword(email.value, pass.value).then(signedIn); }),
-  btn('Sign in with Google', google),
-  btn('Forgot password', ()=>{ user(); return fbAuth.sendPasswordResetEmail(email.value).then(()=>{ msg.textContent = 'Reset email sent.'; }); }),
-  btn('Sign out', ()=>{ user(); return fbAuth.signOut().then(()=>{ localStorage.removeItem('vf_playerid'); location.reload(); }); }),
-  el('hr', {}), pick, btn('Export world', exportWorld), el('label', {}, 'Import world ', file), msg);
-box.style.cssText = 'position:fixed;inset:0;margin:auto;width:min(300px,90vw);height:max-content;max-height:90vh;overflow:auto;display:none;flex-direction:column;gap:6px;padding:14px;background:#1b1f2e;color:#fff;border:2px solid #555;z-index:60';
-const open = el('button', { type:'button', className:'vf-btn', textContent:'Account & world files' });
-open.onclick = async () => {
-  box.style.display = 'flex'; await WorldStore.ready; fill();
-  if(!initFirebase()) return;
-  fbAuth.onAuthStateChanged(u=>{ who.textContent = u && !u.isAnonymous ? 'Signed in as ' + (u.email || u.displayName) : 'Playing as guest'; });
+const signUp = async () => {
+  const u = ready(), prev = u && u.uid, email = A('accEmail').value.trim(), pass = A('accPass').value;
+  if(!email) throw { code:'auth/missing-email' };
+  if(u && u.isAnonymous) await u.linkWithCredential(firebase.auth.EmailAuthProvider.credential(email, pass));
+  else await switching(()=> fbAuth.createUserWithEmailAndPassword(email, pass));
+  await adopt(prev);
 };
-$('menuExtra').append(open); document.body.append(box);
+const signIn = async () => {
+  const u = ready(), prev = u && u.uid, email = A('accEmail').value.trim();
+  if(!email) throw { code:'auth/missing-email' };
+  await switching(()=> fbAuth.signInWithEmailAndPassword(email, A('accPass').value));
+  await adopt(prev);
+};
+const signOut = async () => {
+  const u = ready(), prev = u && u.uid;
+  FriendsNet.leave(); ServersNet.reset(); FriendsNet.reset();
+  await fbAuth.signOut();
+  PLAYER_ID = generatePlayerId(); localStorage.setItem('vf_playerid', PLAYER_ID);   // a guest gets a fresh friend ID
+  fbUID = null;
+  refresh();
+  FriendsNet.start();
+};
+
+A('accGoogle').onclick = ()=> run('Opening Google…', signInGoogle, 'Signed in.');
+A('accSignIn').onclick = ()=> run('Signing in…', signIn, 'Signed in.');
+A('accSignUp').onclick = ()=> run('Creating your account…', signUp, 'Account created. You are signed in.');
+A('accSignOut').onclick = ()=> run('Signing out…', signOut, 'Signed out. You are a guest again, with a new friend ID.');
+A('accForgot').onclick = ()=> run('Sending…', async()=>{
+  ready(); const email = A('accEmail').value.trim();
+  if(!email) throw { code:'auth/missing-email' };
+  await fbAuth.sendPasswordResetEmail(email);
+}, 'Password reset email sent.');
+A('accPass').addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDefault(); A('accSignIn').click(); } });
+A('accCopy').onclick = async ()=>{
+  const b = A('accCopy');
+  try{ await navigator.clipboard.writeText(PLAYER_ID); b.textContent = 'Copied'; }catch(e){ b.textContent = 'Press Ctrl+C'; try{ const r = document.createRange(); r.selectNodeContents(A('accFid')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }catch(_){} }
+  setTimeout(()=>{ b.textContent = 'Copy'; }, 1400);
+};
+
+const openAcc = ()=>{
+  say(''); refresh(); panel.style.display = 'flex';
+  try{ if(initFirebase()){ watch(); refresh(); } }catch(e){}
+  setTimeout(()=>{ const f = named(fbAuth && fbAuth.currentUser) ? A('accSignOut') : A('accGoogle'); if(f && f.focus) f.focus(); }, 30);
+};
+A('menuAccountBtn').onclick = openAcc;
+A('closeAccount').onclick = ()=>{ panel.style.display = 'none'; };
+
+// the menu button shows who is signed in as soon as the page is up
+try{ if(initFirebase()) watch(); }catch(e){}
+refresh();
+}
+
+// Esc or a click on the dark backdrop closes the account and saved-worlds panels
+for(const id of ['accountPanel', 'savedWorldsPanel']){
+  const p = $(id);
+  p.addEventListener('mousedown', e=>{ if(e.target === p) p.style.display = 'none'; });
+}
+document.addEventListener('keydown', e=>{
+  if(e.key !== 'Escape') return;
+  for(const id of ['accountPanel', 'savedWorldsPanel']){ const p = $(id); if(p.style.display === 'flex'){ p.style.display = 'none'; e.preventDefault(); } }
+});
+
 })();
 </script>
 </body>
