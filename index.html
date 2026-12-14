@@ -2492,8 +2492,12 @@ const LOG_IDS = new Set([6,258,259,260,261,262]);
 const LEAF_IDS = new Set([7,263,264,265,266,267]);
 // Inventory stacks: survival holds at most MAX_STACK of one item. INF_COUNT (= MAX_STACK + 1) is the
 // "infinite" marker used only by creative stacks (shown as ∞); survival can never reach it.
-const MAX_STACK = 128;
-const INF_COUNT = 129;
+const MAX_STACK = 128;                 // size of ONE stack
+const MAX_STACKS_PER_ITEM = 36;        // how many stacks of one item survival will hold (inventoryCounts keeps the TOTAL; the grid splits it into stacks)
+const INF_COUNT = 1e9;                 // creative's "infinite" marker. Must stay far above any survival total.
+const itemCap = ()=> MAX_STACK * MAX_STACKS_PER_ITEM;
+// Splits a survival total into the stacks the inventory shows: every stack is full except the last one.
+const stackSizes = (total)=>{ const out = []; for(let left = total; left > 0; left -= MAX_STACK) out.push(Math.min(MAX_STACK, left)); return out; };
 // Non-block hand items (tools, sticks) — id space 100+ so they never collide
 // with placeable block ids. These live in the same inventory/hotbar system
 // but can't be placed in the world (isItem:true).
@@ -3008,6 +3012,12 @@ const BlockAtlas = (function(){
 
   const slots = new Map();   // material key -> slot index
   const keyList = [];        // slot index -> material key
+  const sources = new Map(); // material key -> the image last painted over its procedural tile (kept so the sheet can be rebuilt)
+  // A 2x2 opaque marker in the unused margin right of the last column. Browsers may discard a 2D canvas's pixels under memory
+  // pressure (tab in the background, mobile Safari); the marker is the cheap way to notice that and repaint.
+  const SENT_X = ATLAS_COLS*ATLAS_CELL + 4, SENT_Y = 0;
+  const paintSentinel = ()=>{ ctx.fillStyle = '#ff00ff'; ctx.fillRect(SENT_X, SENT_Y, 2, 2); };
+  const intact = ()=>{ try{ return ctx.getImageData(SENT_X, SENT_Y, 1, 1).data[3] === 255; }catch(e){ return true; } };
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.ClampToEdgeWrapping;
@@ -3076,16 +3086,31 @@ const BlockAtlas = (function(){
 
   applyFilterPolicy();
   allBlockMaterialKeys().forEach(k => slotFor(k));
+  paintSentinel();
+
+  // Rebuild every tile: procedural art first, then the loaded images over it.
+  function repaintAll(){
+    ctx.clearRect(0, 0, ATLAS_SIZE, ATLAS_SIZE);
+    keyList.forEach((key, slot)=> paintProcedural(key, slot));
+    sources.forEach((img, key)=>{ const s = slots.get(key); if(s !== undefined){ try{ paintCell(s, img); }catch(e){} } });
+    paintSentinel();
+    texture.needsUpdate = true;
+  }
 
   return {
     texture,
     rect,
     applyFilterPolicy,
-    setImage(key, img){ paintCell(slotFor(key), img); },
-    reset(key){ paintProcedural(key, slotFor(key)); },
+    setImage(key, img){ sources.set(key, img); paintCell(slotFor(key), img); },
+    reset(key){ sources.delete(key); paintProcedural(key, slotFor(key)); },
+    repaintAll,
+    // Called whenever the page comes back (tab shown, GPU context restored, a game starts): repaint only if the pixels are gone.
+    ensureIntact(){ if(!intact()){ console.warn('Block atlas was wiped by the browser: repainting'); repaintAll(); return true; } texture.needsUpdate = true; return false; },
     get slotCount(){ return keyList.length; },
   };
 })();
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) BlockAtlas.ensureIntact(); });
+window.addEventListener('pageshow', ()=> BlockAtlas.ensureIntact());
 
 // 0 at full day -> 1 at night; scales how strongly baked torch light shows.
 // Updated from updateDayNight().
@@ -3483,13 +3508,23 @@ function buildChunkGroup(chunk, data){
 // Load a remote/custom image URL for one block+face slot straight into the atlas.
 // persist=false is used for baked-in hardcoded defaults, which shouldn't be
 // written into the user's own Custom Textures localStorage save.
-function loadImageElement(url){
+// A failed request (dropped connection while ~250 files load at once, a deploy replacing files mid-session, a hiccup on
+// mobile data) is retried with a growing delay; only after the last try does the block keep its procedural face.
+function loadImageElement(url, tries = 4){
   return new Promise((resolve, reject)=>{
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = ()=> resolve(img);
-    img.onerror = ()=> reject(new Error('Failed to load '+url));
-    img.src = url;
+    let attempt = 0;
+    const go = ()=>{
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = ()=> (img.naturalWidth > 0 ? resolve(img) : retry());
+      img.onerror = retry;
+      img.src = (attempt && !/^data:|^blob:/.test(url)) ? url + (url.indexOf('?') < 0 ? '?' : '&') + 'retry=' + attempt : url;
+    };
+    const retry = ()=>{
+      if(++attempt >= tries) return reject(new Error('Failed to load '+url));
+      setTimeout(go, 300 * attempt * attempt);
+    };
+    go();
   });
 }
 function loadCustomTexture(blockId, face, url, persist=true){
@@ -3938,16 +3973,45 @@ function hubColumnAt(wx, wz) {
   return hubPlan().cols.get(wx + ',' + wz) || null;
 }
 
-// Skyblock map: one main island (grass, dirt, a rocky underside with ore, an oak tree) plus two small islets to bridge to.
+// Skyblock map. The main island has grass, dirt, a rocky underside with ore, an oak and a birch tree, a pond and a workbench corner;
+// two small islets (sand, ore) sit close by for you to bridge to. Beyond them is a ring of outer islets whose distance is measured from
+// the main island's radius, so every Island Size upgrade pushes the whole ring 2 blocks further out:
+//   north  UPGRADES annex  (the pad that opens Island Upgrades)   joined to the island by a lit bridge
+//   south  SKYBLOCK HUB    (the portal to friends' islands)       joined to the island by a lit bridge
+//   NW farm, W forge (lava + obsidian), SE snow islet             left for you to bridge to
 // Shapes come from smooth value noise, so the outline and the underside are irregular rather than round or square.
+// Every function below takes the Island Size level explicitly (default: the current one) so the old layout can be compared with the new one.
 const SKY_TREE = { x: 2, z: -2, h: 5 };
 const SKY_ISLANDS = [
   { kind: 'main', cx: 0,   cz: 0,  top: SKY_FLOOR_Y,     R: 7,   depth: 10 },
   { kind: 'sand', cx: 17,  cz: -8, top: SKY_FLOOR_Y - 2, R: 3.8, depth: 5 },
   { kind: 'ore',  cx: -15, cz: 11, top: SKY_FLOOR_Y + 1, R: 4.2, depth: 7 },
 ];
-// The upgrades pad: stepping on it opens the Island Upgrades panel.
-const SKY_UP_PAD = { minX: -5, maxX: -2, minZ: -2, maxZ: 1, topY: SKY_FLOOR_Y + 1 };
+const SKY_RING_GAP = 16;                                  // blocks from the main island's nominal radius to the centre of the north / south islets
+const skyMainR = (lvl) => 7 + 2 * lvl;
+const SKY_OUTER_CACHE = [];
+function skyOuter(lvl) {                                  // [0] upgrades annex, [1] hub, then the farm, forge and snow islets
+  lvl = Math.max(0, Math.min(SKY_UP_MAX.size, lvl | 0));
+  if (SKY_OUTER_CACHE[lvl]) return SKY_OUTER_CACHE[lvl];
+  const ring = skyMainR(lvl) + SKY_RING_GAP, T = SKY_FLOOR_Y;
+  return (SKY_OUTER_CACHE[lvl] = [
+    { kind: 'upgrade', cx: 0,                       cz: -ring,                     top: T,     R: 4.5, depth: 6 },
+    { kind: 'hub',     cx: 0,                       cz: ring,                      top: T,     R: 5.2, depth: 6 },
+    { kind: 'farm',    cx: Math.round(-ring * 0.7), cz: Math.round(-ring * 0.75),  top: T - 1, R: 4.2, depth: 6 },
+    { kind: 'forge',   cx: -ring,                   cz: 0,                         top: T - 2, R: 3.6, depth: 5 },
+    { kind: 'snow',    cx: Math.round(ring * 0.85), cz: Math.round(ring * 0.5),    top: T + 2, R: 4,   depth: 6 },
+  ]);
+}
+// The upgrades pad (3x3, centre of the north islet): stepping on it opens the Island Upgrades panel.
+function skyUpPad(lvl = SKY_UP.size) {
+  const u = skyOuter(lvl)[0];
+  return { cx: u.cx, cz: u.cz, minX: u.cx - 1, maxX: u.cx + 2, minZ: u.cz - 1, maxZ: u.cz + 2, topY: SKY_FLOOR_Y + 1 };
+}
+// The hub portal: an obsidian frame in the centre of the south islet. Its opening is 3 wide, 4 high, one block thick (a plane facing north/south).
+function skyHubPortal(lvl = SKY_UP.size) {
+  const h = skyOuter(lvl)[1];
+  return { cx: h.cx, cz: h.cz, minX: h.cx - 1, maxX: h.cx + 2, minZ: h.cz, maxZ: h.cz + 1, minY: SKY_FLOOR_Y + 1, maxY: SKY_FLOOR_Y + 5 };
+}
 function skyHash(x, y, z) {
   let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177);
   h = Math.imul(h ^ (h >>> 13), 1103515245);
@@ -3959,38 +4023,108 @@ function skyNoise(x, z, seed) {   // smooth value noise, 0..1
   const a = skyHash(x0, seed, z0), b = skyHash(x0 + 1, seed, z0), c = skyHash(x0, seed, z0 + 1), d = skyHash(x0 + 1, seed, z0 + 1);
   return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
 }
-function skyIslandBlock(wx, wy, wz) {
-  if (wy < SKY_FLOOR_Y - 21 || wy > SKY_FLOOR_Y + 9) return 0;
-  for (const isl of SKY_ISLANDS) {
-    const grow = isl.kind === 'main' ? SKY_UP.size : 0, R = isl.R + 2 * grow, maxDepth = isl.depth + 2 * grow;   // Island Size upgrade
-    const dx = wx - isl.cx, dz = wz - isl.cz, reach = R * 1.4 + 1;
-    if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue;
-    const dy = wy - isl.top;
-    if (dy > 0) {                                                  // above the surface: tree / cactus
-      if (isl.kind === 'main') { const id = treeBlock(dx - SKY_TREE.x, dy, dz - SKY_TREE.z, SKY_TREE.h); if (id) return id; }
-      else if (isl.kind === 'sand' && dx === 0 && dz === 0 && dy <= 2) return 40;
-      continue;
+// A lantern post: two dark oak logs and a sea lantern, at the column (0,0) of the offsets it is given.
+const skyPost = (px, pz, dy) => (px !== 0 || pz !== 0) ? 0 : (dy <= 2 ? 262 : dy === 3 ? 196 : 0);
+// What stands on top of an island's surface (dy >= 1), with dx / dz measured from the island's centre.
+function skyAbove(kind, dx, dy, dz) {
+  let id;
+  switch (kind) {
+    case 'main':
+      id = treeBlock(dx - SKY_TREE.x, dy, dz - SKY_TREE.z, SKY_TREE.h); if (id) return id;
+      id = treeBlock(dx + 3, dy, dz + 4, 4); if (id) return id === 6 ? 258 : 263;          // a birch beside the pond
+      if (dy === 1) {
+        if (dx === 3 && dz === 3) return 18;                                               // crafting table
+        if (dx === 4 && dz === 3) return 19;                                               // furnace
+        if (dx === -1 && dz === 4) return 39;                                              // pumpkin
+        if (dx === 0 && dz === 4) return 38;                                               // melon
+      }
+      return skyPost(dx - 1, dz - 2, dy) || skyPost(dx + 1, dz + 1, dy);
+    case 'sand':
+      return (dx === 0 && dz === 0 && dy <= 2) ? 40 : 0;                                   // a cactus
+    case 'upgrade':
+      return (Math.abs(dx) === 2 && Math.abs(dz) === 2) ? skyPost(0, 0, dy) : 0;
+    case 'hub': {
+      if (dz === 0) { const ax = Math.abs(dx); if (ax === 2 && dy <= 4) return 25; if (dy === 5 && ax <= 2) return 25; }   // obsidian frame
+      return (Math.abs(dx) === 3 && Math.abs(dz) === 2) ? skyPost(0, 0, dy) : 0;
     }
-    const d = Math.hypot(dx, dz);
-    const edge = R * (0.78 + 0.5 * skyNoise(wx * 0.22 + isl.cx, wz * 0.22 + isl.cz, 7));
-    if (d >= edge) continue;
-    const t = 1 - d / edge;
-    const depth = 1 + Math.floor(maxDepth * Math.pow(t, 1.1) * (0.65 + 0.7 * skyNoise(wx * 0.35, wz * 0.35, 11)));
-    const k = -dy;
-    if (k > depth) continue;
-    const r = skyHash(wx, wy, wz);
-    if (isl.kind === 'main') {
-      if (k === 0 && wx >= SKY_UP_PAD.minX && wx < SKY_UP_PAD.maxX && wz >= SKY_UP_PAD.minZ && wz < SKY_UP_PAD.maxZ) return (wx === -4 && wz === -1) ? 196 : 227;   // the upgrades pad
-      if (k === 0) return 1;                                       // grass
-      if (k <= 3) return 2;                                        // dirt
-      return r < 0.05 ? 13 : r < 0.065 ? 14 : 3;                   // stone with coal and a little iron
-    }
-    if (isl.kind === 'sand') return (k > 2 || k === depth) ? 27 : 5;   // sand over sandstone; the bottom row is never loose sand
-    return r < 0.12 ? 13 : r < 0.17 ? 14 : r > 0.98 ? 15 : 3;      // ore islet: stone with coal, iron, a rare gold
+    case 'farm':
+      if (dy !== 1) return 0;
+      if ((dx === 2 && dz === 2) || (dx === -2 && dz === -2)) return 39;                   // pumpkins
+      if ((dx === 2 && dz === -2) || (dx === -2 && dz === 2)) return 38;                   // melons
+      if ((dx === 3 || dx === -3) && dz === 0) return 229;                                 // hay bales
+      return 0;
+    case 'forge':
+      return (dy === 1 && dx === 0 && dz === -2) ? 19 : 0;                                 // furnace beside the lava
+    case 'snow':
+      id = treeBlock(dx + 2, dy, dz - 1, 4); return id === 6 ? 259 : id === 7 ? 264 : 0;   // a spruce
   }
   return 0;
 }
-
+// The block of ONE island at a world position, or 0 when this island has nothing there.
+function skyOneIsland(isl, wx, wy, wz, lvl) {
+  const main = isl.kind === 'main';
+  const grow = main ? lvl : 0, R = isl.R + 2 * grow, maxDepth = isl.depth + 2 * grow;   // Island Size upgrade
+  const dx = wx - isl.cx, dz = wz - isl.cz, reach = R * 1.4 + 1;
+  if (dx > reach || dx < -reach || dz > reach || dz < -reach) return 0;
+  const dy = wy - isl.top;
+  if (dy > 0) return skyAbove(isl.kind, dx, dy, dz);
+  const d = Math.hypot(dx, dz);
+  const edge = R * (0.78 + 0.5 * skyNoise(wx * 0.22 + isl.cx, wz * 0.22 + isl.cz, 7));
+  if (d >= edge) return 0;
+  const t = 1 - d / edge;
+  const depth = 1 + Math.floor(maxDepth * Math.pow(t, 1.1) * (0.65 + 0.7 * skyNoise(wx * 0.35, wz * 0.35, 11)));
+  const k = -dy;
+  if (k > depth) return 0;
+  const r = skyHash(wx, wy, wz), ax = Math.abs(dx), az = Math.abs(dz);
+  switch (isl.kind) {
+    case 'main':
+      if (k === 0) return (dx >= -4 && dx <= -2 && dz >= 1 && dz <= 3) ? 10 : 1;           // a pond, otherwise grass
+      if (k <= 3) return 2;                                                                // dirt
+      return r < 0.05 ? 13 : r < 0.065 ? 14 : 3;                                           // stone with coal and a little iron
+    case 'sand': return (k > 2 || k === depth) ? 27 : 5;                                   // sand over sandstone; the bottom row is never loose sand
+    case 'ore':  return r < 0.12 ? 13 : r < 0.17 ? 14 : r > 0.98 ? 15 : 3;                 // stone with coal, iron, a rare gold
+    case 'upgrade':
+      if (k === 0) { if (ax <= 1 && az <= 1) return (dx === 0 && dz === 0) ? 196 : 227; return d < 3.2 ? ((dx + dz) & 1 ? 190 : 191) : 1; }   // the pad, a quartz checker, grass
+      return k <= 3 ? 2 : 3;
+    case 'hub':
+      if (k === 0) { if (dz === 0 && ax <= 2) return 25; return d < 4.2 ? ((dx + dz) & 1 ? 190 : 191) : 1; }   // frame base, a quartz checker, grass
+      return k <= 3 ? 2 : 3;
+    case 'farm':
+      if (k === 0) return (ax <= 1 && az <= 1) ? 10 : 1;                                   // a pool in the middle
+      return k <= 3 ? 2 : 3;
+    case 'forge':
+      if (k === 0) { if (ax <= 1 && dz === 0) return 52; if (ax <= 2 && az <= 1) return 25; return 3; }       // lava in an obsidian rim
+      return r < 0.12 ? 13 : r < 0.17 ? 14 : r > 0.98 ? 15 : 3;
+    case 'snow':
+      if (k === 0) return (ax <= 1 && az <= 1) ? 29 : 12;                                  // snow with an ice patch
+      return k <= 2 ? 12 : 3;
+  }
+  return 0;
+}
+function skyIslandCore(wx, wy, wz, lvl) {
+  for (const isl of SKY_ISLANDS) { const id = skyOneIsland(isl, wx, wy, wz, lvl); if (id) return id; }
+  for (const isl of skyOuter(lvl)) { const id = skyOneIsland(isl, wx, wy, wz, lvl); if (id) return id; }
+  return 0;
+}
+// The two lit bridges (north to the upgrades annex, south to the hub): 3 walkable blocks between log curbs, a keel underneath, slab rails with a
+// lantern post every 4 blocks. They start well inside the main island, so only the part over the gap is built.
+function skyBridgeBlock(wx, wy, wz, lvl) {
+  const T = SKY_FLOOR_Y, dy = wy - T;
+  if (dy < -1 || dy > 2 || wx < -2 || wx > 2) return 0;
+  const o = skyOuter(lvl), start = Math.ceil(skyMainR(lvl) * 0.55);
+  if (!((wz <= -start && wz >= o[0].cz) || (wz >= start && wz <= o[1].cz))) return 0;
+  if (dy >= 0 && skyIslandCore(wx, T, wz, lvl)) return 0;   // there is ground here already: the bridge only shows over the gap
+  const ax = Math.abs(wx);
+  if (dy === -1) return ax === 0 ? 189 : 0;
+  if (dy === 0) return ax === 2 ? 262 : 189;
+  if (ax !== 2) return 0;
+  const lamp = (((wz % 4) + 4) % 4) === 0;
+  return dy === 1 ? (lamp ? 262 : 193) : (lamp ? 196 : 0);
+}
+function skyIslandBlock(wx, wy, wz, lvl = SKY_UP.size) {
+  if (wy < SKY_FLOOR_Y - 21 || wy > SKY_FLOOR_Y + 9) return 0;
+  return skyIslandCore(wx, wy, wz, lvl) || skyBridgeBlock(wx, wy, wz, lvl);
+}
 
 // Distance (in blocks, on either axis) at which the world gives up on normal
 // terrain and switches to "the Gray Pillars" — our nod to Minecraft's
@@ -7935,7 +8069,9 @@ class Game{
         }
         this.world.dirtyVersion++;
       }
-      // The shared atlas texture re-uploads itself on next use.
+      // The shared atlas texture re-uploads itself on next use; the canvas behind it is checked first because a lost
+      // context often comes with a wiped 2D canvas too.
+      BlockAtlas.ensureIntact();
       BlockAtlas.texture.needsUpdate = true;
     }, false);
 
@@ -7978,7 +8114,7 @@ class Game{
     this.selectedBlock = 0;
     this.selectedSlot = 0; // index into this.hotbar; kept in sync with selectedBlock
     this.hotbar = [0,0,0,0,0,0,0,0,0]; // both modes start empty: survival gathers, creative takes from the palette
-    this.inventoryCounts = {}; // id -> count (survival: 1..MAX_STACK; creative: INF_COUNT = infinite)
+    this.inventoryCounts = {}; // id -> TOTAL count (survival: 1..itemCap(), shown as stacks of MAX_STACK; creative: INF_COUNT = infinite)
     this.toolDurability = {}; // itemId -> remaining uses
     this.armor = { head:0, chest:0, legs:0, feet:0 }; // equipped armor item ids (durability lives in toolDurability)
     this.mining = null; // {x,y,z,id,t} while holding the break button
@@ -8448,7 +8584,47 @@ class Game{
     this._refreshAll();
     return true;
   }
+  // While you are playing, Ctrl is a game key (crouch / fly down), so a combo like Ctrl+S (back + crouch) must not reach the browser's
+  // Save Page, Ctrl+D (bookmark), Ctrl+F, Ctrl+P, Ctrl+1..9 (tab switch) and so on. Text fields keep Ctrl+A/C/V/X/Z. F5, Ctrl+R and
+  // the dev-tools shortcuts are left alone. Browsers refuse to let a page cancel Ctrl+W / Ctrl+T / Ctrl+N: in fullscreen,
+  // Chromium's Keyboard Lock (requested below) is what lets the game receive those.
+  _playingNow(e){
+    if(this._quitting) return false;
+    if(gameInstance !== this) return false;
+    const menu = document.getElementById('menuScreen');
+    if(menu && menu.style.display === 'flex') return false;
+    const t = e.target;
+    if(t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return false;
+    return true;
+  }
+  _swallowBrowserCombo(e){
+    if(!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if(!this._playingNow(e)) return;
+    const c = e.code || '';
+    const letter = /^Key[A-Z]$/.test(c), digit = /^Digit[0-9]$/.test(c), zoom = c==='Minus' || c==='Equal' || c==='NumpadAdd' || c==='NumpadSubtract';
+    if(!(letter || digit || zoom || c==='Space' || c==='Tab' || c==='Backspace')) return;
+    if(c==='KeyR') return;                                              // reload stays available
+    if(e.shiftKey && (c==='KeyI' || c==='KeyJ' || c==='KeyC')) return; // dev tools
+    if(this.carverEditor && this.carverEditor.isOpen()) return;         // the carver has its own Ctrl+Z / Ctrl+Y
+    e.preventDefault();
+  }
+  _setupKeyboardLock(){
+    const lock = ()=>{
+      try{
+        if(!navigator.keyboard || !navigator.keyboard.lock) return;
+        if(document.fullscreenElement) navigator.keyboard.lock(['KeyW','KeyT','KeyN','Digit1','Digit2','Digit3','Digit4','Digit5','Digit6','Digit7','Digit8','Digit9']).catch(()=>{});
+        else navigator.keyboard.unlock();
+      }catch(err){}
+    };
+    document.addEventListener('fullscreenchange', lock);
+    lock();
+  }
   _setupKeys(){
+    window.addEventListener('keydown', (e)=> this._swallowBrowserCombo(e), true);
+    window.addEventListener('keyup',   (e)=> this._swallowBrowserCombo(e), true);
+    // Ctrl + wheel zooms the page: block it while playing (the wheel still changes hotbar slots)
+    window.addEventListener('wheel', (e)=>{ if(e.ctrlKey && this._playingNow(e)) e.preventDefault(); }, { passive:false, capture:true });
+    this._setupKeyboardLock();
     window.addEventListener('keydown', (e)=>{
       if(document.getElementById('chatInputWrap').style.display==='block'){
         return; // handled by chat input listener
@@ -9433,7 +9609,7 @@ class Game{
     this.addToHotbar(id);
     return took;
   }
-  _invRoom(id){ return GAME_MODE==='creative' ? 1e9 : Math.max(0, MAX_STACK - (this.inventoryCounts[id]||0)); }
+  _invRoom(id){ return GAME_MODE==='creative' ? 1e9 : Math.max(0, itemCap() - (this.inventoryCounts[id]||0)); }
   // Like _giveItem, but whatever does not fit is thrown on the ground instead of being lost.
   _giveOrDrop(id, n){
     const took = this._giveItem(id, n);
@@ -9447,7 +9623,7 @@ class Game{
     const n = right ? 1 : c.count;
     const took = this._giveItem(c.id, n);
     c.count -= took;
-    if(took < n) this.showCenterMsg('Stack is full (max ' + MAX_STACK + ')', 1200);
+    if(took < n) this.showCenterMsg('No room for more of this item (max ' + itemCap() + ')', 1200);
     if(c.count<=0){ c.id=0; c.count=0; }
   }
 
@@ -9554,7 +9730,7 @@ class Game{
   }
 
   // Click on an inventory stack (shared by the inventory + crafting panels)
-  _invAction(id, right, e, g){
+  _invAction(id, right, e, g, stackSize){
     const c = this.cursor;
     if(e.ctrlKey || e.metaKey){            // ctrl-click: select it on the hotbar
       this.selectedBlock = id;
@@ -9572,7 +9748,9 @@ class Game{
       return;
     }
     if(e.shiftKey && g){ this._quickMoveToGrid(g, id); return; }
-    const take = right ? Math.ceil(have/2) : have;
+    const isTool = ALL_DEFS[id] && ALL_DEFS[id].durability !== undefined;
+    const stack = isTool ? have : Math.min(have, stackSize || MAX_STACK);   // only the clicked stack goes to the cursor
+    const take = right ? Math.ceil(stack/2) : stack;
     c.id = id; c.count = take;
     this.inventoryCounts[id] = have - take;
   }
@@ -10262,7 +10440,7 @@ class Game{
         } else {
           const cnt = document.createElement('div'); cnt.className = 'cnt';
           const n = this.inventoryCounts[id]||0;
-          cnt.textContent = (GAME_MODE==='creative' || n>=INF_COUNT) ? '∞' : n;
+          cnt.textContent = (GAME_MODE==='creative' || n>=INF_COUNT) ? '∞' : Math.min(n, MAX_STACK);
           slot.appendChild(cnt);
         }
         if(def) attachTooltip(slot, def.name);
@@ -10408,6 +10586,9 @@ class Game{
         const h = document.createElement('div'); h.className = 'invSec'; h.textContent = title;
         grid.appendChild(h);
       }
+      // survival: a total above MAX_STACK is shown as several stacks (full ones first, the remainder last)
+      const stacks = (survival && def.durability===undefined) ? stackSizes(this.inventoryCounts[id]||0) : [0];
+      stacks.forEach((stackN)=>{
       const slot = document.createElement('div');
       slot.className = 'invSlot';
       const img = document.createElement('img');
@@ -10419,7 +10600,7 @@ class Game{
           slot.appendChild(makeDurBar(dur, def.durability));
         } else {
           const cnt = document.createElement('div'); cnt.className='cnt';
-          cnt.textContent = this.inventoryCounts[id]||0;
+          cnt.textContent = stackN || (this.inventoryCounts[id]||0);
           slot.appendChild(cnt);
         }
         attachTooltip(slot, def.name);
@@ -10434,7 +10615,7 @@ class Game{
             this._dragOrder = [...grid.querySelectorAll('.invSlot')].map(el=>+el.dataset.id);
             this._dragHbIdx = this.hotbar.indexOf(id);
           }
-          this._invAction(id, right, e, this._grid(2));
+          this._invAction(id, right, e, this._grid(2), stackN);
           if(!had && this.cursor.id && e.pointerType==='mouse') this._dragPick = true; // may be dragged onto a hotbar slot
           this._refreshAll();
         });
@@ -10445,14 +10626,15 @@ class Game{
         slot.onclick = (e)=>{ if(e.shiftKey && !this.cursor.id) this._creativeQuickAdd(id); else this._creativeGrab(id); };
       }
       grid.appendChild(slot);
+      });   // one slot per stack
     });
   }
 
   updateHotbarUI(){
     // survival: a stack that hit 0 leaves the hotbar (and your hand) instead of showing "0"
     if(GAME_MODE!=='creative'){
-      // survival can never hold more than MAX_STACK of anything (INF_COUNT is creative-only), whatever path added it
-      for(const k in this.inventoryCounts){ if(this.inventoryCounts[k] > MAX_STACK) this.inventoryCounts[k] = MAX_STACK; }
+      // survival can never hold more than itemCap() of anything (INF_COUNT is creative-only), whatever path added it
+      for(const k in this.inventoryCounts){ if(this.inventoryCounts[k] > itemCap()) this.inventoryCounts[k] = itemCap(); }
       this.hotbar.forEach((hid,i)=>{
         if(hid!==0 && (this.inventoryCounts[hid]||0)<=0){
           this.hotbar[i] = 0;
@@ -10482,7 +10664,7 @@ class Game{
       } else {
         const cnt = document.createElement('div'); cnt.className='cnt';
         const c = this.inventoryCounts[id]||0;
-        cnt.textContent = (GAME_MODE==='creative' || c>=INF_COUNT) ? '∞' : c;
+        cnt.textContent = (GAME_MODE==='creative' || c>=INF_COUNT) ? '∞' : Math.min(c, MAX_STACK);
         slot.appendChild(cnt);
       }
       const def = ALL_DEFS[id];
@@ -11041,11 +11223,9 @@ class Game{
       if(Number.isFinite(fy) && fy >= 0.5) this._placeFlip = true;
     }
     if(py>MAX_Y || py<MIN_Y){ this.addChatLine('System', py>MAX_Y ? `Build limit reached (y ${MAX_Y}).` : `World floor reached (y ${MIN_Y}).`, false); return; }
-    // don't place inside player
-    const feet = this.pos.clone().floor();
-    const headY = feet.y+1;
-    if(px===feet.x && pz===feet.z && (py===feet.y||py===headY)) return;
     const heldId = this.selectedBlock;
+    // never place a solid block into a space a player occupies (you or anyone else on the server)
+    if(this._placeWouldTrapPlayer(px,py,pz,heldId)){ this.showCenterMsg('Someone is in the way', 900); return; }
     if(ITEMS[heldId] && ITEMS[heldId].spawnEgg){ // spawn egg: creative only, spawns the mob on the clicked face
       if(GAME_MODE!=='creative') return;
       try{ this.spawnMobOfKind(ITEMS[heldId].spawnEgg, px+0.5, py, pz+0.5); }
@@ -11097,6 +11277,22 @@ class Game{
     this.updateHotbarUI();
     this._swingOnce();
     playBlockSound(BLOCKS[heldId].name);
+  }
+
+  // True when a block placed in cell (px,py,pz) would overlap a player's body. Uses the real AABB (width x height, crouch-aware),
+  // not just the cell under the feet, so a player straddling two cells or standing on a half block is covered. Cell shapes that
+  // can't collide (torches, saplings, buckets, eggs, tools, air) never block placement.
+  _placeWouldTrapPlayer(px,py,pz,id){
+    const def = BLOCKS[id];
+    if(!def || def.name==='air' || !def.solid || def.noCollide) return false;
+    const hits = (x,y,z,w,h)=> x-w < px+1 && x+w > px && y < py+1 && y+h > py && z-w < pz+1 && z+w > pz;
+    if(hits(this.pos.x, this.pos.y, this.pos.z, this.width/2, this.height)) return true;
+    for(const [,p] of this.otherPlayers || []){
+      const c = p && p.current;
+      if(!c || !Number.isFinite(c.x+c.y+c.z)) continue;
+      if(hits(c.x, c.y, c.z, 0.3, p.crouching ? 1.5 : 1.8)) return true;
+    }
+    return false;
   }
 
   // Called right after the player edits a block. world.setBlock already marks the chunks dirty; this also
@@ -13062,7 +13258,7 @@ class Game{
     const have = this.inventoryCounts[id] || 0;
     if(!creative && have <= 0) return;
     const isTool = def.durability !== undefined;
-    let n = isTool ? 1 : (all ? (creative ? 64 : have) : 1);
+    let n = isTool ? 1 : (all ? (creative ? 64 : Math.min(have, MAX_STACK)) : 1);
     if(!creative) n = Math.min(n, have);
     let dur;
     if(isTool) dur = this.toolDurability[id] === undefined ? def.durability : this.toolDurability[id];
@@ -15032,31 +15228,23 @@ function iconDataUrl(blockId){
 // <img> paints instantly with zero network round-trip.
 const PENDING_ICON_LOADS = [];
 function prefetchIconUrlToDataUrl(cacheKey, url){
-  const p = new Promise((resolve)=>{
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = ()=>{
-      try{
-        const c = makeCanvas(Math.max(img.naturalWidth||32,1));
-        c.width = img.naturalWidth || 32; c.height = img.naturalHeight || 32;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(img,0,0);
-        iconCache[cacheKey] = c.toDataURL();
-      }catch(e){
-        // canvas got tainted (host without CORS headers) or some other decode
-        // failure — leave iconCache[cacheKey] as the raw URL fallback already
-        // set by iconDataUrl()/itemIconDataUrl() so the icon still shows up,
-        // it just won't have been pre-decoded.
-      }
-      resolve();
-    };
-    img.onerror = ()=>{
-      // file doesn't exist: forget the raw URL so iconDataUrl() draws the procedural icon
-      MISSING_ICON_URLS.add(url);
-      if(iconCache[cacheKey] === url) delete iconCache[cacheKey];
-      resolve();
-    };
-    img.src = url;
+  const p = loadImageElement(url, 3).then((img)=>{
+    try{
+      const c = makeCanvas(Math.max(img.naturalWidth||32,1));
+      c.width = img.naturalWidth || 32; c.height = img.naturalHeight || 32;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img,0,0);
+      iconCache[cacheKey] = c.toDataURL();
+    }catch(e){
+      // canvas got tainted (host without CORS headers) or some other decode
+      // failure — leave iconCache[cacheKey] as the raw URL fallback already
+      // set by iconDataUrl()/itemIconDataUrl() so the icon still shows up,
+      // it just won't have been pre-decoded.
+    }
+  }, ()=>{
+    // still missing after the retries: forget the raw URL so iconDataUrl() draws the procedural icon
+    MISSING_ICON_URLS.add(url);
+    if(iconCache[cacheKey] === url) delete iconCache[cacheKey];
   });
   PENDING_ICON_LOADS.push(p);
   return p;
@@ -16383,6 +16571,7 @@ async function launchGame(){
   setLoad(96, 'Finishing texture downloads…');
   await waitForAllTexturesToLoad();
   await waitForAllIconsToLoad();
+  BlockAtlas.ensureIntact();   // a world started after a long time in the menu / another tab: make sure the sheet is whole and re-uploaded
   setLoad(98, 'Warming up block textures…');
   await new Promise(r=>requestAnimationFrame(r)); // let the label paint before the (synchronous) compile below
   warmAllBlockMaterialsOnGPU(gameInstance);
@@ -17657,6 +17846,8 @@ function makeHubSign(l){
   return { sp, mat, tex };
 }
 function disposeHubSigns(g){
+  if(g._skyPortal){ g.scene.remove(g._skyPortal.mesh); g._skyPortal.mesh.geometry.dispose(); g._skyPortal.mat.dispose(); g._skyPortal = null; }
+  g._skyDecorLvl = undefined; g._hubInvites = undefined; g._invAt = 0; g._portalLatch = false;
   if(!g._hubSigns) return;
   for(const t of g._hubSigns){ g.scene.remove(t.sp); t.mat.dispose(); t.tex.dispose(); }
   g._hubSigns = null;
@@ -17840,7 +18031,7 @@ P._saplingTick = function(delta){
 // ---- Island upgrades (Skyblock): Island Size, Leaf Luck, Fast Growth. Costs are [item id, count] per level. ----
 // ids: 2 dirt, 4 cobblestone, 6 log, 113 iron ingot, 114 gold ingot, 116 coal, 124 apple
 const SKY_UPGRADES = [
-  { key: 'size', name: 'Island Size', desc: l => `Main island radius ${7 + 2 * l}`, costs: [
+  { key: 'size', name: 'Island Size', desc: l => `Main island radius ${7 + 2 * l} (the bridge islets move out with it)`, costs: [
       [[4, 48], [6, 8]], [[4, 96], [6, 16], [116, 16]], [[4, 160], [6, 24], [113, 8]], [[4, 256], [6, 32], [113, 16], [114, 4]] ] },
   { key: 'luck', name: 'Leaf Luck', desc: l => `Leaves drop saplings x${SKY_LUCK[l]} as often`, costs: [
       [[6, 16], [124, 4]], [[6, 32], [124, 8], [116, 8]], [[6, 64], [124, 16], [113, 8]] ] },
@@ -17858,15 +18049,29 @@ function takeItem(g, id, n){
     if(g.selectedBlock === id) g.selectedBlock = 0;
   }
 }
-// Fills in the new land after an Island Size purchase. Only air in already-generated chunks is touched (your builds stay);
+// Applies an Island Size change to the world that is already loaded: the main island grows into new land, and the whole outer ring (the
+// upgrades annex, the hub, their bridges, the farm, the forge and the snow islet) moves out with it. For every cell whose block differs between
+// the old and the new layout: old terrain nobody touched is replaced by the new layout (so the moved islets vanish from the old spot), and
+// air is filled with the new terrain. Anything you changed yourself is left alone. Only chunks that are already generated are edited;
 // chunks that are not loaded yet are generated at the new size, and the level is saved with the island.
-function growIsland(g){
-  const w = g.world, main = SKY_ISLANDS[0], R = main.R + 2 * SKY_UP.size, reach = Math.ceil(R * 1.4) + 2, depth = main.depth + 2 * SKY_UP.size, S = CHUNK_SIZE;
-  for(let x = -reach; x <= reach; x++) for(let z = -reach; z <= reach; z++) for(let y = SKY_FLOOR_Y - depth - 1; y <= SKY_FLOOR_Y; y++){
-    const id = skyIslandBlock(x, y, z);
-    if(!id || w.getBlock(x, y, z) !== 0) continue;
+// Anyone standing on an islet that moves is carried along with it, so buying the upgrade from the pad never drops you into the void.
+function refreshIsland(g, oldLvl, newLvl){
+  if(oldLvl === newLvl) return;
+  const w = g.world, S = CHUNK_SIZE, span = skyMainR(Math.max(oldLvl, newLvl)) + SKY_RING_GAP + 10;
+  for(let x = -span; x <= span; x++) for(let z = -span; z <= span; z++) for(let y = SKY_FLOOR_Y - 21; y <= SKY_FLOOR_Y + 9; y++){
+    const was = skyIslandBlock(x, y, z, oldLvl), now = skyIslandBlock(x, y, z, newLvl);
+    if(was === now) continue;
     const ch = w.getChunk(Math.floor(x / S), Math.floor(y / S), Math.floor(z / S));
-    if(ch && ch.generated) w.setBlock(x, y, z, id);
+    if(!ch || !ch.generated) continue;
+    const cur = w.getBlock(x, y, z);
+    if(cur === was || (cur === 0 && now !== 0)) w.setBlock(x, y, z, now);
+  }
+  const before = skyOuter(oldLvl), after = skyOuter(newLvl), q = g.pos;
+  if(q.y > SKY_FLOOR_Y - 10 && q.y < SKY_FLOOR_Y + 14){
+    for(let i = 0; i < before.length; i++){
+      const o = before[i], n = after[i], reach = o.R * 1.4 + 2;
+      if(Math.abs(q.x - o.cx) < reach && Math.abs(q.z - o.cz) < reach){ teleport(g, q.x + n.cx - o.cx, q.y, q.z + n.cz - o.cz); break; }
+    }
   }
 }
 const upPanel = el('div', { id: 'upgradePanel' });
@@ -17921,7 +18126,7 @@ function buyUpgrade(g, u){
   }
   SKY_UP[u.key] = lvl + 1;
   if(ONLINE_MODE && fbDB) fbDB.ref(`worlds/${WORLD_ID}/meta/up`).set(Object.assign({}, SKY_UP)).catch(()=> g.showCenterMsg('Upgrade could not be shared with visitors', 2200));
-  if(u.key === 'size') growIsland(g);
+  if(u.key === 'size') refreshIsland(g, lvl, lvl + 1);
   g.showCenterMsg(`${u.name} upgraded to level ${lvl + 1}`, 2200);
   g.saveWorld(false);
   renderUpgrades(g);
@@ -17947,14 +18152,16 @@ P.checkArchCrossing = function(delta){
       if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35 && pad.key === 'skyblock') enterSkyblock(this);
     }
   } else if(WORLD_TYPE === 'skyblock'){
-    if(!this._hubSigns) this._hubSigns = [{ text:'UPGRADES', sub:'STEP ON THE PAD', x:-3.5, y:SKY_FLOOR_Y + 4, z:-0.5, w:7, color:'#6dffb0' }].map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
+    this._skyDecorTick();
     if(this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
       teleport(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
       this.showCenterMsg('Back on your island', 1400);
     } else if(!this._travelling && !this.dead && this.onGround){
       const q = this.pos;
-      const up = SKY_UP_PAD, onUp = q.x >= up.minX && q.x < up.maxX && q.z >= up.minZ && q.z < up.maxZ && Math.abs(q.y - up.topY) < 0.35;
+      const up = skyUpPad(), onUp = q.x >= up.minX && q.x < up.maxX && q.z >= up.minZ && q.z < up.maxZ && Math.abs(q.y - up.topY) < 0.35;
       if(onUp && !this._upLatch){ this._upLatch = true; openUpgrades(this); } else if(!onUp) this._upLatch = false;   // opens once per visit to the pad
+      const pt = skyHubPortal(), inPortal = q.x >= pt.minX - 0.2 && q.x < pt.maxX + 0.2 && q.z >= pt.minZ - 0.3 && q.z < pt.maxZ + 0.3 && q.y >= pt.minY - 0.5 && q.y < pt.maxY;
+      if(inPortal && !this._portalLatch){ this._portalLatch = true; openSkyHub(this); } else if(!inPortal) this._portalLatch = false;   // opens once per walk through the frame
     }
   }
 };
@@ -18070,7 +18277,7 @@ function islandNetStart(g){
   watch(base.child('meta/up'), s=>{
     const before = SKY_UP.size;
     applyIslandUp(s.val());
-    if(SKY_UP.size > before) growIsland(g);
+    if(SKY_UP.size !== before) refreshIsland(g, before, SKY_UP.size);
     if(upPanel.style.display === 'flex') renderUpgrades(g);
   });
   if(IS_WORLD_OWNER){
@@ -18091,6 +18298,91 @@ function islandNetStop(g){
   for(const [ref, fn] of (g._islandRefs || [])){ try{ ref.off('value', fn); }catch(e){} }
   g._islandRefs = null; g._whitelist = null;
   if(wlPanel.style.display === 'flex') wlPanel.style.display = 'none';
+  const sh = document.getElementById('skyHubPanel'); if(sh && sh.style.display === 'flex') sh.style.display = 'none';
+}
+/* ---- Skyblock Hub: the portal islet ----
+   South of the island, joined by a lit bridge, an obsidian frame holds a portal to the islands of the friends who whitelisted you.
+   The portal glows violet while at least one island has you on its whitelist and is dim grey otherwise. The list is found by asking each of
+   your friends' islands for worlds/<their ID>/whitelist/<your ID>, which the database rules let you read for your own ID only. Islands of
+   players who are not on your friends list cannot be discovered that way: use "Visit by friend ID". The signs and the portal sheet follow the
+   outer ring when Island Size moves it. */
+P._skyDecorTick = function(){
+  const lvl = SKY_UP.size;
+  if(!this._hubSigns){
+    this._hubSigns = [
+      makeHubSign({ text:'UPGRADES', sub:'STEP ON THE PAD', x:0, y:0, z:0, w:7, color:'#6dffb0' }),
+      makeHubSign({ text:'SKYBLOCK HUB', sub:'FRIENDS PORTAL', x:0, y:0, z:0, w:9, color:'#c99bff' }),
+    ].map(t => { this.scene.add(t.sp); return t; });
+  }
+  if(!this._skyPortal){
+    const mat = new THREE.MeshBasicMaterial({ color: 0x59607a, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3, 4), mat);
+    mesh.renderOrder = 4;
+    this.scene.add(mesh);
+    this._skyPortal = { mesh, mat };
+    this._skyDecorLvl = undefined;
+  }
+  if(this._skyDecorLvl !== lvl){
+    this._skyDecorLvl = lvl;
+    const pad = skyUpPad(lvl), pt = skyHubPortal(lvl);
+    this._hubSigns[0].sp.position.set(pad.cx + 0.5, SKY_FLOOR_Y + 5, pad.cz + 0.5);
+    this._hubSigns[1].sp.position.set(pt.cx + 0.5, SKY_FLOOR_Y + 8, pt.cz + 0.5);
+    this._skyPortal.mesh.position.set(pt.cx + 0.5, SKY_FLOOR_Y + 3, pt.cz + 0.5);
+  }
+  const now = performance.now();
+  if(ONLINE_MODE && !this._invBusy && (!this._invAt || now - this._invAt > 60000)){   // who has whitelisted me? ask again every minute
+    this._invAt = now; this._invBusy = true;
+    refreshHubInvites(this).catch(()=>{}).then(()=>{ this._invBusy = false; });
+  }
+  const live = !!(this._hubInvites && this._hubInvites.length), m = this._skyPortal.mat;
+  m.color.setHex(live ? 0xa66bff : 0x59607a);
+  m.opacity = live ? 0.42 + 0.16 * Math.sin(now / 1000 * 2.4) : 0.22;
+};
+async function refreshHubInvites(g){
+  if(!ONLINE_MODE || !fbDB){ g._hubInvites = []; return g._hubInvites; }
+  const friends = (FriendsNet.view().friends || []).filter(f => f.id !== WORLD_ID);
+  const found = await Promise.all(friends.map(async f => {
+    try{ const s = await fbDB.ref(`worlds/${f.id}/whitelist/${PLAYER_ID}`).get(); return s.exists() ? { id: f.id, name: f.name || f.id } : null; }
+    catch(e){ return null; }   // not a friend with an island, or the rules refused: not an invitation
+  }));
+  g._hubInvites = found.filter(Boolean);
+  return g._hubInvites;
+}
+const shPanel = el('div', { id: 'skyHubPanel' });
+Object.assign(shPanel.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
+shPanel.innerHTML = '<div class="panel-box" style="max-width:520px;width:92%;max-height:86vh;overflow:auto"><h2>Skyblock Hub</h2>'
+  + '<div style="font-size:12px;color:#9aa4c0;margin-bottom:10px;text-align:left">Islands whose owners put you on their whitelist. You can build on a friend\'s island, but only its owner buys upgrades.</div>'
+  + '<div id="shList"></div><button class="vf-btn" id="shById">Visit by friend ID</button><button class="vf-btn" id="shClose">Close</button></div>';
+document.body.appendChild(shPanel);
+const closeSkyHub = ()=>{ shPanel.style.display = 'none'; if(gameInstance && gameInstance.canvas) gameInstance.canvas.focus(); };
+$('shClose').addEventListener('click', closeSkyHub);
+shPanel.addEventListener('click', e=>{ if(e.target === shPanel) closeSkyHub(); });
+$('shById').addEventListener('click', ()=>{
+  const g = gameInstance;
+  if(!g) return;
+  const fid = String(prompt('Friend ID of the island owner (8 characters)') || '').trim().toUpperCase();
+  if(!fid) return;
+  if(!ISLAND_FID_RE.test(fid)){ g._say('That is not a valid friend ID.'); return; }
+  closeSkyHub(); visitIsland(g, fid);
+});
+function renderSkyHub(g){
+  const box = $('shList');
+  box.innerHTML = '';
+  const note = (t)=>{ const d = el('div', { textContent: t }); d.style.cssText = 'font-size:12px;color:#6b7590;text-align:left;margin:6px 0'; box.append(d); };
+  if(!ONLINE_MODE){ note('This is an offline copy of your island, so there is nobody to visit from here. Open your island while signed in and online to use the portal.'); return; }
+  if(WORLD_ID !== PLAYER_ID) box.append(wlRow('My island', 'Back home', 'Go', ()=>{ closeSkyHub(); visitIsland(g, PLAYER_ID); }));
+  const inv = g._hubInvites;
+  if(inv === undefined || inv === null){ note('Looking for islands you were invited to...'); return; }
+  box.append(wlHead(`Islands you can visit (${inv.length})`));
+  if(!inv.length) note('No friend has whitelisted you yet. Ask them to add your friend ID (' + PLAYER_ID + ') with /whitelist on their island.');
+  for(const f of inv) box.append(wlRow(f.name + (/s$/i.test(f.name) ? "' island" : "'s island"), f.id, 'Visit', ()=>{ closeSkyHub(); visitIsland(g, f.id); }));
+}
+function openSkyHub(g){
+  if(WORLD_TYPE !== 'skyblock' || g._travelling) return;
+  shPanel.style.display = 'flex';
+  renderSkyHub(g);
+  if(g.locked) document.exitPointerLock();
+  refreshHubInvites(g).catch(()=>{}).then(()=>{ if(shPanel.style.display === 'flex') renderSkyHub(g); });
 }
 const initMultiBase = P.initMultiplayer;
 P.initMultiplayer = function(){
@@ -18120,8 +18412,8 @@ P.start = function(){
   if(WORLD_TYPE === 'hub') this._say('Welcome to Mineplex! Step on the gold pad to open your own Skyblock island.');
   else if(visiting) islandOwnerName(WORLD_ID).then(n => this._say(`You are visiting ${n ? n + "'s" : 'an'} island. You can build here, but only the owner can buy upgrades. Use the Mineplex Hub button or /hub to leave.`));
   else if(WORLD_TYPE === 'skyblock') this._say(ONLINE_MODE
-    ? `This is your island. Only players on your whitelist can visit (Whitelist button or /whitelist). Your friend ID is ${PLAYER_ID}. The green pad by spawn opens upgrades. Use the Mineplex Hub button or /hub to go back.`
-    : 'This is your offline island copy: nobody can visit it. The green pad by spawn opens upgrades (also the Upgrades button and /upgrades). Use the Mineplex Hub button or /hub to go back.');
+    ? `This is your island. Only players on your whitelist can visit (Whitelist button or /whitelist). Your friend ID is ${PLAYER_ID}. The green pad on the bridge islet to the north opens upgrades; the portal on the south islet visits friends' islands. Use the Mineplex Hub button or /hub to go back.`
+    : 'This is your offline island copy: nobody can visit it. The green pad on the bridge islet to the north opens upgrades (also the Upgrades button and /upgrades). Use the Mineplex Hub button or /hub to go back.');
   return r;
 };
 const base = P._adminCommand;
