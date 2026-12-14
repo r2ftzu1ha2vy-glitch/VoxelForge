@@ -2780,12 +2780,13 @@ const SHAPE2 = (function(){
   // ----- slabs: bottom (the base id), top, double -----
   const SLAB_BASES = [192,193,194,238,239,240,241];
   const slabIds = {};
+  const SLAB_FULL = { 192:191, 193:8, 194:190, 238:189, 239:11, 240:4, 241:27 }; // slab -> full block whose art it uses
   SLAB_BASES.forEach(base=>{
-    const bd = BLOCKS[base];
-    Object.assign(bd, { slabBase:base, slabHalf:'bottom', dropId:base });
+    const bd = BLOCKS[base], full = SLAB_FULL[base];
+    Object.assign(bd, { texFrom:full, slabBase:base, slabHalf:'bottom', dropId:base });
     slabIds[base+'_bottom'] = base;
-    slabIds[base+'_top'] = hide(bd, { boxes:[[0,0.5,0,1,1,1]], texFrom:base, dropId:base, slabBase:base, slabHalf:'top', solid:true, transparent:true });
-    slabIds[base+'_double'] = hide(bd, { boxes:null, texFrom:base, dropId:base, dropCount:2, slabBase:base, slabHalf:'double', solid:true, transparent:false });
+    slabIds[base+'_top'] = hide(bd, { boxes:[[0,0.5,0,1,1,1]], texFrom:full, dropId:base, slabBase:base, slabHalf:'top', solid:true, transparent:true });
+    slabIds[base+'_double'] = hide(bd, { boxes:null, texFrom:full, dropId:base, dropCount:2, slabBase:base, slabHalf:'double', solid:true, transparent:false });
   });
   // ----- trapdoors: side the plate sits on (0=-z 1=+x 2=+z 3=-x), top/bottom half, open/closed -----
   const TRAP_BASES = [252,253,254,255,256,257];
@@ -2814,6 +2815,16 @@ const SHAPE2 = (function(){
     trap:(base,side,top,open)=> trapIds[base+'_'+side+'_'+(top?1:0)+'_'+(open?1:0)],
   };
 })();
+
+// Player-placed leaves get their own hidden ids so they never decay. The ids are stored in saves and in the
+// server database, so they must never change. Natural and sapling-grown leaves keep the base ids.
+const PLACED_LEAF = {};
+[7,263,264,265,266,267].forEach((base,i)=>{
+  const id = 900 + i;
+  Object.defineProperty(BLOCKS, id, { value:Object.assign({}, BLOCKS[base], { id, texFrom:base, dropId:base, placedLeaf:base }), enumerable:false, writable:true, configurable:true });
+  PLACED_LEAF[base] = id;
+  LEAF_IDS.add(id);
+});
 
 function hashStr(s){
   let h=0; for(let i=0;i<s.length;i++){ h = (h*31 + s.charCodeAt(i))|0; }
@@ -3935,8 +3946,6 @@ const SKY_ISLANDS = [
   { kind: 'sand', cx: 17,  cz: -8, top: SKY_FLOOR_Y - 2, R: 3.8, depth: 5 },
   { kind: 'ore',  cx: -15, cz: 11, top: SKY_FLOOR_Y + 1, R: 4.2, depth: 7 },
 ];
-// Where the return-to-hub pad sits on the main island (3x3 cells starting at this corner), and its top surface.
-const SKY_HUB_PAD = { minX: -5, maxX: -2, minZ: 2, maxZ: 5, topY: SKY_FLOOR_Y + 1 };
 // The upgrades pad: stepping on it opens the Island Upgrades panel.
 const SKY_UP_PAD = { minX: -5, maxX: -2, minZ: -2, maxZ: 1, topY: SKY_FLOOR_Y + 1 };
 function skyHash(x, y, z) {
@@ -3971,7 +3980,6 @@ function skyIslandBlock(wx, wy, wz) {
     if (k > depth) continue;
     const r = skyHash(wx, wy, wz);
     if (isl.kind === 'main') {
-      if (k === 0 && wx >= SKY_HUB_PAD.minX && wx < SKY_HUB_PAD.maxX && wz >= SKY_HUB_PAD.minZ && wz < SKY_HUB_PAD.maxZ) return (wx === -4 && wz === 3) ? 196 : 190;   // the return-to-hub pad
       if (k === 0 && wx >= SKY_UP_PAD.minX && wx < SKY_UP_PAD.maxX && wz >= SKY_UP_PAD.minZ && wz < SKY_UP_PAD.maxZ) return (wx === -4 && wz === -1) ? 196 : 227;   // the upgrades pad
       if (k === 0) return 1;                                       // grass
       if (k <= 3) return 2;                                        // dirt
@@ -4125,6 +4133,8 @@ class World{
     this.pendingRebuild = new Set(); // chunk keys needing re-mesh
     this.dirtyVersion = 0;           // bumped whenever any chunk is marked dirty; lets streaming sleep when nothing changed
     this.liquidQueue = new Set();    // "x,y,z" cells that need a liquid-flow check next tick
+    this.columnTop = new Map();      // "cx,cz" -> highest chunk layer above CY_BASE_HI holding an edit
+    this.columnTopVersion = 0;
   }
 
   // Queues a world cell to be (re)checked by the liquid simulation on the
@@ -4179,6 +4189,10 @@ class World{
     const {cx,cy,cz,lx,ly,lz} = this.worldToChunk(wx,wy,wz);
     const c = this.getChunk(cx,cy,cz,true);
     c.set(lx,ly,lz,id);
+    if(markDirty && id !== 0 && cy > CY_BASE_HI){
+      const col = cx+','+cz;
+      if(!(this.columnTop.get(col) >= cy)){ this.columnTop.set(col, cy); this.columnTopVersion++; }
+    }
     if(markDirty && !c.generated){
       // Terrain generation would overwrite this edit later, so remember it and
       // re-apply it as soon as the chunk is generated (remote room edits and
@@ -11062,11 +11076,11 @@ class Game{
     } else shaped = this._placeShaped(px,py,pz,heldId);
     if(shaped<0) return;
     if(shaped===0){
-      this.world.setBlock(px,py,pz,heldId);
+      const placeId = PLACED_LEAF[heldId] || heldId;
+      this.world.setBlock(px,py,pz,placeId);
       this.markChunkRebuildsAround(px,py,pz);
-      this.syncBlockChange(px,py,pz,heldId);
+      this.syncBlockChange(px,py,pz,placeId);
       if(CARVABLE[heldId]) this.carvings.clearAt(px,py,pz,true); // a fresh pumpkin starts uncarved
-      if(LEAF_IDS.has(heldId)) this._scheduleLeafCheck(px,py,pz); // leaves placed with no wood nearby will rot away
     }
     if(heldId===41) this.addTorchLight(px,py,pz);
     if(GAME_MODE!=='creative' && this.inventoryCounts[heldId] < INF_COUNT){
@@ -11341,9 +11355,9 @@ class Game{
   }
 
   /* ---------------- Leaf decay ----------------
-     A leaf block survives while a log is within 5 steps of it (walking through other leaves).
-     Cutting a log, or placing leaves with no wood nearby, schedules the unsupported leaves to
-     vanish after a random delay. A decaying leaf can drop sticks, apples and bananas, and the
+     A natural leaf block survives while a log is within 7 steps of it (walking through other leaves).
+     Cutting a log schedules the unsupported leaves to vanish after a random delay. Player-placed
+     leaves (PLACED_LEAF ids) never decay. A decaying leaf can drop sticks, apples and bananas, and the
      same items can drop (less often) when a leaf is mined by hand. Only the player who caused
      the change schedules the decay, so a room never decays the same leaf twice. */
   _leafSupported(x,y,z){
@@ -11409,7 +11423,8 @@ class Game{
       if(done >= 3) break;
       map.delete(key);
       const [x,y,z] = key.split(',').map(Number);
-      if(!LEAF_IDS.has(this.world.getBlock(x,y,z))) continue;
+      const cur = this.world.getBlock(x,y,z);
+      if(!LEAF_IDS.has(cur) || BLOCKS[cur].placedLeaf) continue; // player-placed leaves stay
       if(!this._mobReady(x,y,z)){ map.set(key, this._leafClock+5); continue; }
       if(this._leafSupported(x,y,z)) continue;
       this._decayLeaf(x,y,z); done++;
@@ -13220,7 +13235,8 @@ class Game{
     const needed = new Set();
     const hi = this._streamHiCy();
     for(const [cx,cz] of columns){
-      for(let cy=CY_MIN; cy<=hi; cy++){
+      const top = Math.max(hi, this.world.columnTop.get(cx+','+cz) || hi);
+      for(let cy=CY_MIN; cy<=top; cy++){
         chunks.push(this.world.getChunk(cx,cy,cz,true));
         needed.add(chunkKey(cx,cy,cz));
       }
@@ -13235,7 +13251,7 @@ class Game{
       if(dx*dx+dz*dz > keep2) disposeChunkMesh(chunk);
       else if(chunk.mesh.parent) this.chunkGroup.remove(chunk.mesh);
     }
-    this._stream = { pcx, pcz, rd, hi, chunks, needed, idle:false, seenVersion:-1 };
+    this._stream = { pcx, pcz, rd, hi, chunks, needed, idle:false, seenVersion:-1, topVersion:this.world.columnTopVersion };
     return this._stream;
   }
 
@@ -13244,18 +13260,22 @@ class Game{
     const urgent = this._urgentChunks;
     if(urgent && urgent.size){
       const need = this._stream && this._stream.needed;
+      let sent = 0;   // a late join replays many edits at once: spread them over a few frames
       for(const c of urgent){
         if(!c.generated || (need && !need.has(chunkKey(c.cx,c.cy,c.cz)))){ urgent.delete(c); continue; }
         if(c._meshing) continue;                                   // a job is in flight: its result lands, then we re-check
-        if(c.dirty || !c.mesh) this._requestMesh(c).then(res=> this._meshReady.push({chunk:c, res, urgent:true}));
-        else urgent.delete(c);
+        if(c.dirty || !c.mesh){
+          if(sent >= 8) continue;
+          sent++;
+          this._requestMesh(c).then(res=> this._meshReady.push({chunk:c, res, urgent:true}));
+        } else urgent.delete(c);
       }
     }
     this._drainMeshResults(Math.min(3, this.meshPool.perFrame*2)); // a few GPU uploads per frame, not a burst
     const pcx = Math.floor(this.pos.x/CHUNK_SIZE);
     const pcz = Math.floor(this.pos.z/CHUNK_SIZE);
     let st = this._stream;
-    if(!st || st.pcx!==pcx || st.pcz!==pcz || st.rd!==RENDER_DISTANCE || st.hi!==this._streamHiCy()) st = this._rebuildStreamCache(pcx, pcz);
+    if(!st || st.pcx!==pcx || st.pcz!==pcz || st.rd!==RENDER_DISTANCE || st.hi!==this._streamHiCy() || st.topVersion!==this.world.columnTopVersion) st = this._rebuildStreamCache(pcx, pcz);
 
     // Nothing to generate, mesh or attach and nothing edited since the last
     // full pass: skip the whole scan.
@@ -13330,6 +13350,7 @@ class Game{
     fbDB.ref(`worlds/${WORLD_ID}/blocks`).on('child_removed', snap=>{
       const [x,y,z] = snap.key.split('_').map(Number);
       this.world.setBlock(x,y,z,0);
+      this.markChunkRebuildsAround(x,y,z);
       this.carvings.clearAt(x,y,z,false);
     });
     // carvings (pumpkin faces) live next to the blocks; everyone sees everyone's carving
@@ -13609,6 +13630,7 @@ class Game{
     const id = snap.val();
     this.world._noFall = true;   // the editing player simulates any falling and syncs the result
     try{ this.world.setBlock(x,y,z, id==null?0:id); } finally { this.world._noFall = false; }
+    this.markChunkRebuildsAround(x,y,z);   // same urgent re-mesh your own edits get
     if(!CARVABLE[id]) this.carvings.clearAt(x,y,z,false);
   }
 
@@ -17545,15 +17567,17 @@ const plural = n => `${n} block${n === 1 ? '' : 's'}`;
 function runFill(g, f){
   const w = g.world, S = CHUNK_SIZE, changes = {}, rec = [], small = f.volume <= 64;
   let changed = 0, skipped = 0, unrecorded = 0;
+  const fillId = PLACED_LEAF[f.id] || f.id;
   for(let x=f.lo[0]; x<=f.hi[0]; x++) for(let y=f.lo[1]; y<=f.hi[1]; y++) for(let z=f.lo[2]; z<=f.hi[2]; z++){
     const ch = w.getChunk(Math.floor(x/S), Math.floor(y/S), Math.floor(z/S)), gen = !!(ch && ch.generated);
     // an unloaded cell reads as air, so it can't be trusted for a filter or for filling with air
     if(!gen && (f.filter !== null || f.id === 0)){ skipped++; continue; }
     const cur = w.getBlock(x,y,z);
-    if(cur === f.id || (f.filter !== null && cur !== f.filter)) continue;
-    setCell(g, x, y, z, cur, f.id, changes, small);
+    const curBase = (BLOCKS[cur] && BLOCKS[cur].placedLeaf) || cur; // "replace leaves" matches placed ones too
+    if(cur === fillId || (f.filter !== null && curBase !== f.filter)) continue;
+    setCell(g, x, y, z, cur, fillId, changes, small);
     changed++;
-    if(gen) rec.push(x, y, z, cur, f.id); else unrecorded++;
+    if(gen) rec.push(x, y, z, cur, fillId); else unrecorded++;
   }
   if(rec.length){
     const h = fillHist(g);
@@ -17803,13 +17827,12 @@ P.checkArchCrossing = function(delta){
       if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35 && pad.key === 'skyblock') enterSkyblock(this);
     }
   } else if(WORLD_TYPE === 'skyblock'){
-    if(!this._hubSigns) this._hubSigns = [{ text:'MINEPLEX HUB', sub:'STEP ON THE PAD', x:-3.5, y:SKY_FLOOR_Y + 4, z:3.5, w:7, color:'#7fd4ff' }, { text:'UPGRADES', sub:'STEP ON THE PAD', x:-3.5, y:SKY_FLOOR_Y + 4, z:-0.5, w:7, color:'#6dffb0' }].map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
+    if(!this._hubSigns) this._hubSigns = [{ text:'UPGRADES', sub:'STEP ON THE PAD', x:-3.5, y:SKY_FLOOR_Y + 4, z:-0.5, w:7, color:'#6dffb0' }].map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
     if(this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
       teleport(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
       this.showCenterMsg('Back on your island', 1400);
     } else if(!this._travelling && !this.dead && this.onGround){
-      const q = this.pos, pad = SKY_HUB_PAD;
-      if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35) goHub(this);
+      const q = this.pos;
       const up = SKY_UP_PAD, onUp = q.x >= up.minX && q.x < up.maxX && q.z >= up.minZ && q.z < up.maxZ && Math.abs(q.y - up.topY) < 0.35;
       if(onUp && !this._upLatch){ this._upLatch = true; openUpgrades(this); } else if(!onUp) this._upLatch = false;   // opens once per visit to the pad
     }
@@ -17841,7 +17864,7 @@ P.start = function(){
   for(const k in this.blockDiffs){ if(this.blockDiffs[k] === SAPLING_ID){ const [x, y, z] = k.split('_').map(Number); trackSapling(this, x, y, z, SAPLING_ID); } }   // saplings from a saved world keep growing
   const r = startBase.apply(this, arguments);
   if(WORLD_TYPE === 'hub') this._say('Welcome to Mineplex! Step on the gold pad to open your own Skyblock island.');
-  else if(WORLD_TYPE === 'skyblock') this._say('This is your private island. Pads by spawn: quartz = Mineplex hub, green = upgrades (also the Upgrades button and /upgrades).');
+  else if(WORLD_TYPE === 'skyblock') this._say('This is your private island. The green pad by spawn opens upgrades (also the Upgrades button and /upgrades). Use the Mineplex Hub button or /hub to go back.');
   return r;
 };
 const base = P._adminCommand;
