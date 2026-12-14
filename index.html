@@ -3915,16 +3915,56 @@ function hubColumnAt(wx, wz) {
   return hubPlan().cols.get(wx + ',' + wz) || null;
 }
 
-// Skyblock island: a tapering blob of dirt with a grass top and one oak tree, everything else is void.
+// Skyblock map: one main island (grass, dirt, a rocky underside with ore, an oak tree) plus two small islets to bridge to.
+// Shapes come from smooth value noise, so the outline and the underside are irregular rather than round or square.
 const SKY_TREE = { x: 2, z: -2, h: 5 };
+const SKY_ISLANDS = [
+  { kind: 'main', cx: 0,   cz: 0,  top: SKY_FLOOR_Y,     R: 7,   depth: 10 },
+  { kind: 'sand', cx: 17,  cz: -8, top: SKY_FLOOR_Y - 2, R: 3.8, depth: 5 },
+  { kind: 'ore',  cx: -15, cz: 11, top: SKY_FLOOR_Y + 1, R: 4.2, depth: 7 },
+];
+// Where the return-to-hub pad sits on the main island (3x3 cells starting at this corner), and its top surface.
+const SKY_HUB_PAD = { minX: -5, maxX: -2, minZ: 2, maxZ: 5, topY: SKY_FLOOR_Y + 1 };
+function skyHash(x, y, z) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1103515245);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function skyNoise(x, z, seed) {   // smooth value noise, 0..1
+  const x0 = Math.floor(x), z0 = Math.floor(z), fx = x - x0, fz = z - z0;
+  const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+  const a = skyHash(x0, seed, z0), b = skyHash(x0 + 1, seed, z0), c = skyHash(x0, seed, z0 + 1), d = skyHash(x0 + 1, seed, z0 + 1);
+  return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
+}
 function skyIslandBlock(wx, wy, wz) {
-  if (wx < -8 || wx > 8 || wz < -8 || wz > 8 || wy < SKY_FLOOR_Y - 6 || wy > SKY_FLOOR_Y + 8) return 0;
-  const dy = wy - SKY_FLOOR_Y;
-  if (dy >= 1) return treeBlock(wx - SKY_TREE.x, dy, wz - SKY_TREE.z, SKY_TREE.h);
-  const R = [4.8, 4.8, 4.0, 3.1, 2.2, 1.3][-dy];
-  const jitter = (((wx * 73856093) ^ (wz * 19349663)) >>> 0) % 1000 / 1000;
-  if (Math.hypot(wx - 0.2, wz + 0.2) >= R + (jitter - 0.5) * 0.9) return 0;
-  return dy === 0 ? 1 : 2;
+  if (wy < SKY_FLOOR_Y - 13 || wy > SKY_FLOOR_Y + 9) return 0;
+  for (const isl of SKY_ISLANDS) {
+    const dx = wx - isl.cx, dz = wz - isl.cz, reach = isl.R * 1.4 + 1;
+    if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue;
+    const dy = wy - isl.top;
+    if (dy > 0) {                                                  // above the surface: tree / cactus
+      if (isl.kind === 'main') { const id = treeBlock(dx - SKY_TREE.x, dy, dz - SKY_TREE.z, SKY_TREE.h); if (id) return id; }
+      else if (isl.kind === 'sand' && dx === 0 && dz === 0 && dy <= 2) return 40;
+      continue;
+    }
+    const d = Math.hypot(dx, dz);
+    const edge = isl.R * (0.78 + 0.5 * skyNoise(wx * 0.22 + isl.cx, wz * 0.22 + isl.cz, 7));
+    if (d >= edge) continue;
+    const t = 1 - d / edge;
+    const depth = 1 + Math.floor(isl.depth * Math.pow(t, 1.1) * (0.65 + 0.7 * skyNoise(wx * 0.35, wz * 0.35, 11)));
+    const k = -dy;
+    if (k > depth) continue;
+    const r = skyHash(wx, wy, wz);
+    if (isl.kind === 'main') {
+      if (k === 0 && wx >= SKY_HUB_PAD.minX && wx < SKY_HUB_PAD.maxX && wz >= SKY_HUB_PAD.minZ && wz < SKY_HUB_PAD.maxZ) return (wx === -4 && wz === 3) ? 196 : 190;   // the return-to-hub pad
+      if (k === 0) return 1;                                       // grass
+      if (k <= 3) return 2;                                        // dirt
+      return r < 0.05 ? 13 : r < 0.065 ? 14 : 3;                   // stone with coal and a little iron
+    }
+    if (isl.kind === 'sand') return (k > 2 || k === depth) ? 27 : 5;   // sand over sandstone; the bottom row is never loose sand
+    return r < 0.12 ? 13 : r < 0.17 ? 14 : r > 0.98 ? 15 : 3;      // ore islet: stone with coal, iron, a rare gold
+  }
+  return 0;
 }
 
 
@@ -4278,14 +4318,15 @@ class World{
     const fam = def.liquidFamily || 'water';
     const isSrc = !!def.isSource;
     // Lava is sluggish: act on about 1 check in 4 (it re-queues itself, so it only slows down).
-    if(fam==='lava' && Math.random() < 0.75){ this.queueLiquid(x,y,z); return; }
+    if(fam==='lava' && Math.random() < 0.5){ this.queueLiquid(x,y,z); return; }
 
     // --- lava touching water cools to basalt ---
     if(fam==='lava'){
       if(this._isLiq(this._fb(x+1,y,z),'water') || this._isLiq(this._fb(x-1,y,z),'water') ||
          this._isLiq(this._fb(x,y+1,z),'water') || this._isLiq(this._fb(x,y-1,z),'water') ||
          this._isLiq(this._fb(x,y,z+1),'water') || this._isLiq(this._fb(x,y,z-1),'water')){
-        this.setBlock(x,y,z,59);
+        // Skyblock cobble generator: flowing lava meeting water sets as cobblestone, a lava source as obsidian. Elsewhere it stays basalt.
+        this.setBlock(x,y,z, WORLD_TYPE==='skyblock' ? (isSrc ? 25 : 4) : 59);
         return;
       }
     }
@@ -17608,9 +17649,15 @@ P.checkArchCrossing = function(delta){
     for(const pad of plan.pads){
       if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35 && pad.key === 'skyblock') enterSkyblock(this);
     }
-  } else if(WORLD_TYPE === 'skyblock' && this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
-    teleport(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
-    this.showCenterMsg('Back on your island', 1400);
+  } else if(WORLD_TYPE === 'skyblock'){
+    if(!this._hubSigns) this._hubSigns = [{ text:'MINEPLEX HUB', sub:'STEP ON THE PAD', x:-3.5, y:SKY_FLOOR_Y + 4, z:3.5, w:7, color:'#7fd4ff' }].map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
+    if(this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
+      teleport(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
+      this.showCenterMsg('Back on your island', 1400);
+    } else if(!this._travelling && !this.dead && this.onGround){
+      const q = this.pos, pad = SKY_HUB_PAD;
+      if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35) goHub(this);
+    }
   }
 };
 const leaveBase = P._leaveMultiplayer;
@@ -17620,13 +17667,19 @@ const hubReturnBtn = el('button', { className: 'vf-btn', id: 'hubReturnBtn', tex
 hubReturnBtn.style.display = 'none';
 $('saveQuitBtn').before(hubReturnBtn);
 hubReturnBtn.addEventListener('click', ()=>{ if(gameInstance) goHub(gameInstance); });
+// Always-visible button on the island HUD (works by touch on mobile, by mouse once the cursor is free)
+const hubHudBtn = el('button', { className: 'vf-btn', id: 'hubHudBtn', textContent: 'Mineplex Hub' });
+Object.assign(hubHudBtn.style, { display: 'none', position: 'absolute', top: '58px', left: '10px', width: 'auto', padding: '8px 14px', fontSize: '13px', pointerEvents: 'auto', zIndex: '30' });
+$('hud').appendChild(hubHudBtn);
+hubHudBtn.addEventListener('click', ()=>{ if(gameInstance) goHub(gameInstance); });
 const startBase = P.start;
 P.start = function(){
   if(WORLD_TYPE === 'skyblock') this.respawnPos.set(SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
   hubReturnBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
+  hubHudBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
   const r = startBase.apply(this, arguments);
   if(WORLD_TYPE === 'hub') this._say('Welcome to Mineplex! Step on the gold pad to open your own Skyblock island.');
-  else if(WORLD_TYPE === 'skyblock') this._say('This is your private island. Type /hub (or use the pause menu) to return to Mineplex.');
+  else if(WORLD_TYPE === 'skyblock') this._say('This is your private island. Return to Mineplex with the Mineplex Hub button, the quartz pad, or /hub.');
   return r;
 };
 const base = P._adminCommand;
