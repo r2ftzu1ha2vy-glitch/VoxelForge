@@ -17313,7 +17313,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
 </script>
 <script>
 /* ---------- Background music ----------
-   A three-song playlist (Little Worlds, After Glow, Relaxing Hill) that plays one after the other and loops.
+   An eleven-song playlist (Little Worlds, After Glow, Relaxing Hill and eight more) that plays one after the other and loops.
    Each song is searched for in the folders listed in DIRS (first hit wins), so the files can live in
    assets/music/ or a few other usual places. Browsers block autoplay until the player interacts, so
    playback starts on the first tap / click / key press. */
@@ -17322,6 +17322,14 @@ window.addEventListener('DOMContentLoaded', ()=>{
     { title:'Little Worlds', file:'Little_Worlds.mp3' },
     { title:'After Glow',    file:'After_glow.mp3' },
     { title:'Relaxing Hill', file:'Relaxing_hill.mp3' },
+    { title:'Old Memories',     file:'Old_Memories.mp3' },
+    { title:'Lost In Dust',     file:'Lost_In_Dust.mp3' },
+    { title:'Castling Honours', file:'Castling_Honours.mp3' },
+    { title:'Once Again',       file:'Once_Again.mp3' },
+    { title:'Tears Of Sorrow',  file:'Tears_Of_Sorrow.mp3' },
+    { title:'Calmity',          file:'Calmity.mp3' },
+    { title:'Just Like Home',   file:'Just_Like_Home.mp3' },
+    { title:'Raindrops',        file:'Raindrops.mp3' },
   ];
   const DIRS = ['assets/music/', 'assets/Music/', 'assets/Sounds/', 'assets/', 'music/', ''];
   const found = {};                                   // file -> url, or false when no folder has it
