@@ -16466,6 +16466,8 @@ async function joinRoom(rawCode){
       status.style.color = '#d1495b';
       return;
     }
+    const typeSnap = await fbDB.ref(`worlds/${code}/meta/worldType`).get().catch(()=>null);
+    if(typeSnap && typeSnap.val() === 'skyblock'){ await joinIsland(code); return; }   // islands have a whitelist: see joinIsland
     const ban = await fbDB.ref(`worlds/${code}/bans/${fbUID}`).get().catch(()=>null);
     if(ban && ban.exists()){
       status.textContent = 'You are banned from that server.';
@@ -16985,6 +16987,13 @@ window.addEventListener('DOMContentLoaded', ()=>{
     localStorage.setItem('vf_name', PLAYER_NAME);
     joinRoom(code);
   }
+  function visitFriendIsland(fid){
+    friendsPanelEl.style.display = 'none';
+    const name = document.getElementById('nameInput').value.trim();
+    PLAYER_NAME = name || ('Player'+Math.floor(Math.random()*1000));
+    localStorage.setItem('vf_name', PLAYER_NAME);
+    joinIsland(fid);
+  }
   function renderFriends(){
     const v = FriendsNet.view();
     document.getElementById('friendsUidNote').textContent = `Your friend ID: ${PLAYER_ID} - share it so others can add you` + (v.idChanged ? ' (new ID: the old one belonged to another account)' : '');
@@ -17024,6 +17033,9 @@ window.addEventListener('DOMContentLoaded', ()=>{
           j.onclick = ()=> joinFriendRoom(room);
           box.appendChild(j);
         }
+        const isl = document.createElement('button'); isl.className = 'frBtn'; isl.textContent = 'Island'; isl.title = 'Visit their Skyblock island (they must have whitelisted you)';
+        isl.onclick = ()=> visitFriendIsland(f.id);
+        box.appendChild(isl);
         const rm = document.createElement('button'); rm.className = 'frRemove'; rm.textContent = 'Remove';
         rm.onclick = ()=>{ if(confirm(`Remove ${f.name} from your friends?`)) FriendsNet.remove(f.id).catch(()=>{}); };
         box.appendChild(rm);
@@ -17669,7 +17681,104 @@ function newIslandSave(id){
     blockDiffs: {}, carvings: {}, savedAt: Date.now(),
   };
 }
+/* ---- Online islands ----
+   An island is an ordinary database room, worlds/<owner's friend ID>, with meta/worldType 'skyblock'. Only its owner and the
+   friend IDs listed in worlds/<id>/whitelist/<friend ID> may read or write it. database.rules.json enforces that, this client
+   only gives friendlier messages. The island upgrades live in meta/up so a visitor sees the same island size as the owner. */
+const ISLAND_FID_RE = /^[A-HJ-NP-Z2-9]{8}$/, ISLAND_KEY_RE = /^-?\d{1,9}_\d{1,3}_-?\d{1,9}$/, ISLAND_CARVE_RE = /^[a-z][0-9a-f]+$/;
+const ISLAND_BATCH = 400, WHITELIST_MAX = 50;
+const islandSay = (text, color)=>{ const st = document.getElementById('menuStatus'); if(st){ st.textContent = text; st.style.color = color || '#9aa4c0'; } };
+function applyIslandUp(up){
+  for(const k in SKY_UP) SKY_UP[k] = Math.max(0, Math.min(SKY_UP_MAX[k], Math.floor(+(up && up[k]) || 0)));
+}
+async function islandOwnerName(fid){
+  try{ const s = await fbDB.ref(`users/${fid}/name`).get(); return s.exists() ? String(s.val()).slice(0, 16) : null; }catch(e){ return null; }
+}
+// First time you open your island online: create the room and copy your offline island (blocks, carvings, upgrades, items) into it.
+async function createIsland(fid){
+  await WorldStore.ready;
+  const local = loadWorldSlot(skyblockWorldId());
+  const old = local && local.worldType === 'skyblock' ? local : null;
+  const up = {};
+  for(const k in SKY_UP) up[k] = Math.max(0, Math.min(SKY_UP_MAX[k], Math.floor(+(old && old.islandUp && old.islandUp[k]) || 0)));
+  await fbDB.ref(`worlds/${fid}/meta`).set({ seed: SKY_SEED, created: firebase.database.ServerValue.TIMESTAMP, owner: fbUID, worldType: 'skyblock', up });
+  if(old){
+    try{
+      const put = async (node, entries)=>{
+        for(let i = 0; i < entries.length; i += ISLAND_BATCH){
+          const part = {}; for(const [k, v] of entries.slice(i, i + ISLAND_BATCH)) part[k] = v;
+          await fbDB.ref(`worlds/${fid}/${node}`).update(part);
+        }
+      };
+      await put('blocks', Object.entries(old.blockDiffs || {}).map(([k, v]) => [k, v == null ? 0 : v])
+        .filter(([k, v]) => ISLAND_KEY_RE.test(k) && Number.isInteger(v) && v >= 0 && v <= 65535));
+      await put('carvings', Object.entries(old.carvings || {})
+        .filter(([k, v]) => ISLAND_KEY_RE.test(k) && typeof v === 'string' && v.length >= 2 && v.length <= 600 && ISLAND_CARVE_RE.test(v)));
+    }catch(e){
+      await fbDB.ref(`worlds/${fid}`).remove().catch(()=>{});   // a half-copied island is worse than none: the offline copy is untouched, try again later
+      throw e;
+    }
+    try{   // carry the items and position over too (online rooms keep those per browser)
+      if(!localStorage.getItem('vf_room_' + fid)) localStorage.setItem('vf_room_' + fid, JSON.stringify({
+        pos: old.pos, yaw: old.yaw, pitch: old.pitch, hotbar: old.hotbar, selectedBlock: old.selectedBlock, inventoryCounts: old.inventoryCounts,
+        toolDurability: old.toolDurability, armor: old.armor, health: old.health, maxHealth: old.maxHealth, invOrder: old.invOrder || [],
+        food: old.food, saturation: old.saturation, mode: old.mode || 'survival', stash: old.stash || {}, savedAt: Date.now() }));
+    }catch(e){ console.warn('could not carry the island items over', e); }
+  }
+  return { seed: SKY_SEED, owner: fbUID, worldType: 'skyblock', up };
+}
+// Opens the island of `fid` (your own, or a whitelisted visit). Returns true when the game started, 'offline' when the
+// database could not be reached, false when it was refused (the reason is on the menu status line).
+async function joinIsland(fid){
+  fid = String(fid || '').trim().toUpperCase();
+  if(!ISLAND_FID_RE.test(fid)){ islandSay('That is not a valid friend ID.', '#e0a24a'); return false; }
+  if(!initFirebase()) return 'offline';
+  const mine = fid === PLAYER_ID;
+  try{
+    islandSay(mine ? 'Opening your island...' : 'Visiting island...');
+    const known = await new Promise(res=>{ const off = fbAuth.onAuthStateChanged(u=>{ setTimeout(()=>off()); res(u); }); });
+    fbUID = (known || (await fbAuth.signInAnonymously()).user).uid;
+    await FriendsNet.start();   // claims your friend ID: the rules identify a visitor by it
+    if(!FriendsNet.view().ok) throw new Error(FriendsNet.view().error || 'offline');
+    let meta = (await fbDB.ref(`worlds/${fid}/meta`).get()).val();
+    if(!meta){
+      if(!mine){ const n = await islandOwnerName(fid); islandSay(`${n ? n + "'s" : 'That player\'s'} island does not exist yet.`, '#d1495b'); return false; }
+      islandSay('Creating your island online...');
+      meta = await createIsland(fid);
+    }
+    if(meta.worldType !== 'skyblock'){ islandSay('That is not an island.', '#d1495b'); return false; }
+    const isOwner = meta.owner === fbUID;
+    if(mine && !isOwner){ islandSay('Your island belongs to the account that created it. Sign in with that account to open it.', '#d1495b'); return false; }
+    if(!mine){
+      const [ban, wl] = await Promise.all([
+        fbDB.ref(`worlds/${fid}/bans/${fbUID}`).get().catch(()=>null),
+        fbDB.ref(`worlds/${fid}/whitelist/${PLAYER_ID}`).get().catch(()=>null) ]);
+      if(ban && ban.exists()){ islandSay('You are banned from that island.', '#d1495b'); return false; }
+      if(!(wl && wl.exists())){
+        const n = await islandOwnerName(fid);
+        islandSay(`You are not on ${n ? n + "'s" : 'that'} whitelist. Ask them to add your friend ID (${PLAYER_ID}).`, '#d1495b');
+        return false;
+      }
+    }
+    applyIslandUp(meta.up);
+    ONLINE_MODE = true; WORLD_ID = fid; WORLD_SEED = SKY_SEED; WORLD_TYPE = 'skyblock'; KEEP_INVENTORY = false;
+    let mode = 'survival';   // visitors start in survival; the owner can change that per player in the Game tab
+    if(isOwner){ try{ const st = JSON.parse(localStorage.getItem('vf_room_' + fid) || 'null'); if(st && st.mode === 'creative') mode = 'creative'; }catch(e){} }
+    GAME_MODE = mode;
+    islandSay('Connected! Loading island...');
+    launchGame();
+    return true;
+  }catch(e){
+    console.warn('island join failed', e);
+    if(e && e.code === 'PERMISSION_DENIED'){ islandSay('The database refused that. Publish the new database.rules.json to Firebase first.', '#d1495b'); return false; }
+    return 'offline';
+  }
+}
+window.joinIsland = joinIsland;   // joinRoom and the Friends panel live outside this script and call it by name
 async function startSkyblock(){
+  const r = await joinIsland(PLAYER_ID);
+  if(r === true || r === false) return;
+  islandSay('Could not reach the island server. Opening your offline copy instead.', '#e0a24a');
   try{
     await WorldStore.ready;
     const id = skyblockWorldId();
@@ -17800,6 +17909,7 @@ function renderUpgrades(g){
   }
 }
 function buyUpgrade(g, u){
+  if(ONLINE_MODE && !IS_WORLD_OWNER){ g.showCenterMsg('Only the island owner can buy upgrades', 1800); return; }
   const lvl = SKY_UP[u.key];
   if(lvl >= SKY_UP_MAX[u.key]) return;
   const cost = u.costs[lvl];
@@ -17810,6 +17920,7 @@ function buyUpgrade(g, u){
     if($('inventoryPanel').style.display === 'flex') g._refreshAll();
   }
   SKY_UP[u.key] = lvl + 1;
+  if(ONLINE_MODE && fbDB) fbDB.ref(`worlds/${WORLD_ID}/meta/up`).set(Object.assign({}, SKY_UP)).catch(()=> g.showCenterMsg('Upgrade could not be shared with visitors', 2200));
   if(u.key === 'size') growIsland(g);
   g.showCenterMsg(`${u.name} upgraded to level ${lvl + 1}`, 2200);
   g.saveWorld(false);
@@ -17817,6 +17928,7 @@ function buyUpgrade(g, u){
 }
 function openUpgrades(g){
   if(WORLD_TYPE !== 'skyblock'){ g._say('Island upgrades only exist on your Skyblock island.'); return; }
+  if(ONLINE_MODE && !IS_WORLD_OWNER){ g._say('Only the island owner can buy upgrades.'); return; }
   renderUpgrades(g);
   upPanel.style.display = 'flex';
   if(g.locked) document.exitPointerLock();
@@ -17847,7 +17959,11 @@ P.checkArchCrossing = function(delta){
   }
 };
 const leaveBase = P._leaveMultiplayer;
-P._leaveMultiplayer = function(){ try{ disposeHubSigns(this); }catch(e){ console.warn('sign cleanup failed', e); } return leaveBase.apply(this, arguments); };
+P._leaveMultiplayer = function(){
+  try{ disposeHubSigns(this); }catch(e){ console.warn('sign cleanup failed', e); }
+  try{ islandNetStop(this); }catch(e){ console.warn('island cleanup failed', e); }
+  return leaveBase.apply(this, arguments);
+};
 
 const hubReturnBtn = el('button', { className: 'vf-btn', id: 'hubReturnBtn', textContent: 'Return to Mineplex Hub' });
 hubReturnBtn.style.display = 'none';
@@ -17862,17 +17978,150 @@ const upHudBtn = el('button', { className: 'vf-btn', id: 'upHudBtn', textContent
 Object.assign(upHudBtn.style, { display: 'none', position: 'absolute', top: '104px', left: '10px', width: 'auto', padding: '8px 14px', fontSize: '13px', pointerEvents: 'auto', zIndex: '30' });
 $('hud').appendChild(upHudBtn);
 upHudBtn.addEventListener('click', ()=>{ if(gameInstance) openUpgrades(gameInstance); });
+// ---- Island whitelist: the owner's panel, the /whitelist and /visit commands, and the live listeners ----
+const wlPanel = el('div', { id: 'whitelistPanel' });
+Object.assign(wlPanel.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
+wlPanel.innerHTML = '<div class="panel-box" style="max-width:520px;width:92%;max-height:86vh;overflow:auto"><h2>Island whitelist</h2>'
+  + '<div style="font-size:12px;color:#9aa4c0;margin-bottom:10px;text-align:left">Only you and the players below can visit your island. They can build, but only you can buy upgrades. Your friend ID is <b id="wlMyId"></b>.</div>'
+  + '<div id="wlList"></div><div id="wlFriends"></div>'
+  + '<button class="vf-btn" id="wlAddId">Add by friend ID</button><button class="vf-btn" id="wlClose">Close</button></div>';
+document.body.appendChild(wlPanel);
+const closeWhitelist = ()=>{ wlPanel.style.display = 'none'; if(gameInstance && gameInstance.canvas) gameInstance.canvas.focus(); };
+$('wlClose').addEventListener('click', closeWhitelist);
+wlPanel.addEventListener('click', e=>{ if(e.target === wlPanel) closeWhitelist(); });
+const isIslandOwner = ()=> WORLD_TYPE === 'skyblock' && ONLINE_MODE && IS_WORLD_OWNER;
+const wlHead = (text)=>{ const h = el('div', { textContent: text }); h.style.cssText = 'font-size:11px;color:#8892ab;margin:12px 0 6px;text-align:left'; return h; };
+const wlRow = (name, sub, btnText, onClick)=>{
+  const row = el('div'); row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid #2c3550;border-radius:8px;padding:8px 10px;margin-bottom:6px;background:rgba(20,26,44,.85);text-align:left';
+  const l = el('span'); l.innerHTML = `<b>${escapeHtml(name)}</b><br><span style="font-size:11px;color:#8892ab">${escapeHtml(sub)}</span>`;
+  const b = el('button', { className: 'vf-btn', textContent: btnText }); b.style.cssText = 'width:auto;padding:5px 12px;font-size:12px;margin:0;flex:none';
+  b.addEventListener('click', onClick);
+  row.append(l, b); return row;
+};
+function renderWhitelist(g){
+  if(wlPanel.style.display !== 'flex') return;
+  $('wlMyId').textContent = PLAYER_ID;
+  const wl = (g && g._whitelist) || {}, ids = Object.keys(wl).sort((a, b)=> String(wl[a].name).localeCompare(String(wl[b].name)));
+  const list = $('wlList'); list.innerHTML = '';
+  list.append(wlHead(`On the whitelist (${ids.length}/${WHITELIST_MAX})`));
+  if(!ids.length){ const none = el('div', { textContent: 'Nobody yet.' }); none.style.cssText = 'font-size:12px;color:#6b7590;text-align:left'; list.append(none); }
+  for(const id of ids) list.append(wlRow(wl[id].name || id, id, 'Remove', ()=> whitelistRemove(g, id)));
+  const fr = $('wlFriends'); fr.innerHTML = '';
+  const open = FriendsNet.view().friends.filter(f => !wl[f.id]);
+  if(open.length){
+    fr.append(wlHead('Your friends'));
+    for(const f of open) fr.append(wlRow(f.name, f.id, 'Add', ()=> whitelistAdd(g, f.id)));
+  }
+}
+function openWhitelist(g){
+  if(!isIslandOwner()){ g._say('Only the owner of an online Skyblock island has a whitelist.'); return; }
+  wlPanel.style.display = 'flex';
+  renderWhitelist(g);
+  if(g.locked) document.exitPointerLock();
+}
+// "AB12CD34" or the exact name of a friend (or of someone already on the whitelist) -> friend ID, else null (the reason is said in chat)
+function resolveFriendId(g, raw, pool){
+  const key = String(raw || '').trim();
+  if(!key){ return null; }
+  if(ISLAND_FID_RE.test(key.toUpperCase())) return key.toUpperCase();
+  const hits = pool.filter(f => String(f.name).toLowerCase() === key.toLowerCase());
+  if(hits.length === 1) return hits[0].id;
+  g._say(hits.length ? `More than one player is called ${key}: use their friend ID.` : `No friend called ${key}. Use their friend ID.`);
+  return null;
+}
+async function whitelistAdd(g, raw){
+  if(!isIslandOwner()) return g._say('Only the island owner can do that.');
+  const wl = g._whitelist || {};
+  const friends = FriendsNet.view().friends.map(f => ({ id: f.id, name: f.name }));
+  const fid = resolveFriendId(g, raw, friends);
+  if(!fid) return;
+  if(fid === PLAYER_ID) return g._say('That is you: the owner never needs the whitelist.');
+  if(wl[fid]) return g._say(`${wl[fid].name} is already on the whitelist.`);
+  if(Object.keys(wl).length >= WHITELIST_MAX) return g._say(`The whitelist is full (${WHITELIST_MAX}). Remove someone first.`);
+  const name = await islandOwnerName(fid);
+  if(!name) return g._say('No player has that friend ID.');
+  try{ await fbDB.ref(`worlds/${WORLD_ID}/whitelist/${fid}`).set({ name, t: firebase.database.ServerValue.TIMESTAMP }); }
+  catch(e){ return g._say('Denied. Publish the new database.rules.json to Firebase.'); }
+  g._say(`${name} can now visit your island. Tell them to use /visit ${PLAYER_ID} or the Island button in their Friends list.`);
+}
+async function whitelistRemove(g, raw){
+  if(!isIslandOwner()) return g._say('Only the island owner can do that.');
+  const wl = g._whitelist || {};
+  const fid = resolveFriendId(g, raw, Object.keys(wl).map(id => ({ id, name: wl[id].name })));
+  if(!fid) return;
+  if(!wl[fid]) return g._say('That player is not on the whitelist.');
+  const name = wl[fid].name;
+  try{ await fbDB.ref(`worlds/${WORLD_ID}/whitelist/${fid}`).remove(); }
+  catch(e){ return g._say('Denied. Publish the new database.rules.json to Firebase.'); }
+  g._say(`${name} was removed from the whitelist.`);
+}
+// Travel to someone's island (or yours): saves this world, returns to the menu, then joinIsland.
+function visitIsland(g, fid){
+  if(g._travelling) return;
+  if(WORLD_TYPE === 'skyblock' && ONLINE_MODE && WORLD_ID === fid){ g._say('You are already on that island.'); return; }
+  g.showCenterMsg(fid === PLAYER_ID ? 'Going to your island...' : 'Visiting island...', 4000);
+  vfTravel(g, fid === PLAYER_ID ? startSkyblock : ()=> joinIsland(fid));
+}
+// Everyone on an island: follow the shared upgrades. The owner also follows the whitelist; a visitor watches its own entry and
+// leaves when the owner removes it.
+function islandNetStart(g){
+  const base = fbDB.ref(`worlds/${WORLD_ID}`), refs = g._islandRefs = [];
+  const watch = (ref, fn)=>{ ref.on('value', fn, err=> console.warn('island listener denied (publish database.rules.json)', err)); refs.push([ref, fn]); };
+  watch(base.child('meta/up'), s=>{
+    const before = SKY_UP.size;
+    applyIslandUp(s.val());
+    if(SKY_UP.size > before) growIsland(g);
+    if(upPanel.style.display === 'flex') renderUpgrades(g);
+  });
+  if(IS_WORLD_OWNER){
+    g._whitelist = {};
+    watch(base.child('whitelist'), s=>{ g._whitelist = s.val() || {}; renderWhitelist(g); });
+  } else {
+    let seen = false;
+    watch(base.child(`whitelist/${PLAYER_ID}`), s=>{
+      if(s.exists()){ seen = true; return; }
+      if(seen && !g._quitting){
+        g.addChatLine('System', 'The owner removed you from the whitelist. Leaving the island...', false);
+        setTimeout(()=>{ if(!g._quitting) g.saveAndQuit(); }, 2500);
+      }
+    });
+  }
+}
+function islandNetStop(g){
+  for(const [ref, fn] of (g._islandRefs || [])){ try{ ref.off('value', fn); }catch(e){} }
+  g._islandRefs = null; g._whitelist = null;
+  if(wlPanel.style.display === 'flex') wlPanel.style.display = 'none';
+}
+const initMultiBase = P.initMultiplayer;
+P.initMultiplayer = function(){
+  const r = initMultiBase.apply(this, arguments);
+  if(WORLD_TYPE === 'skyblock' && ONLINE_MODE) islandNetStart(this);
+  return r;
+};
+const wlHudBtn = el('button', { className: 'vf-btn', id: 'wlHudBtn', textContent: 'Whitelist' });
+Object.assign(wlHudBtn.style, { display: 'none', position: 'absolute', top: '150px', left: '10px', width: 'auto', padding: '8px 14px', fontSize: '13px', pointerEvents: 'auto', zIndex: '30' });
+$('hud').appendChild(wlHudBtn);
+wlHudBtn.addEventListener('click', ()=>{ if(gameInstance) openWhitelist(gameInstance); });
+$('wlAddId').addEventListener('click', ()=>{
+  const raw = prompt('Friend ID of the player to add (8 characters)');
+  if(raw && gameInstance) whitelistAdd(gameInstance, raw);
+});
 const startBase = P.start;
 P.start = function(){
   if(WORLD_TYPE === 'skyblock') this.respawnPos.set(SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
+  const visiting = WORLD_TYPE === 'skyblock' && ONLINE_MODE && !IS_WORLD_OWNER;
   hubReturnBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
   hubHudBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
-  upHudBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
+  upHudBtn.style.display = WORLD_TYPE === 'skyblock' && !visiting ? '' : 'none';
+  wlHudBtn.style.display = isIslandOwner() ? '' : 'none';
   this._saplings = new Map();
   for(const k in this.blockDiffs){ if(this.blockDiffs[k] === SAPLING_ID){ const [x, y, z] = k.split('_').map(Number); trackSapling(this, x, y, z, SAPLING_ID); } }   // saplings from a saved world keep growing
   const r = startBase.apply(this, arguments);
   if(WORLD_TYPE === 'hub') this._say('Welcome to Mineplex! Step on the gold pad to open your own Skyblock island.');
-  else if(WORLD_TYPE === 'skyblock') this._say('This is your private island. The green pad by spawn opens upgrades (also the Upgrades button and /upgrades). Use the Mineplex Hub button or /hub to go back.');
+  else if(visiting) islandOwnerName(WORLD_ID).then(n => this._say(`You are visiting ${n ? n + "'s" : 'an'} island. You can build here, but only the owner can buy upgrades. Use the Mineplex Hub button or /hub to leave.`));
+  else if(WORLD_TYPE === 'skyblock') this._say(ONLINE_MODE
+    ? `This is your island. Only players on your whitelist can visit (Whitelist button or /whitelist). Your friend ID is ${PLAYER_ID}. The green pad by spawn opens upgrades. Use the Mineplex Hub button or /hub to go back.`
+    : 'This is your offline island copy: nobody can visit it. The green pad by spawn opens upgrades (also the Upgrades button and /upgrades). Use the Mineplex Hub button or /hub to go back.');
   return r;
 };
 const base = P._adminCommand;
@@ -17892,6 +18141,23 @@ P._adminCommand = function(t){
   }
   if(c==='/hub' || c==='/lobby'){ goHub(this); return true; }
   if(c==='/upgrades'){ openUpgrades(this); return true; }
+  if(c==='/whitelist'){
+    if(!isIslandOwner()){ this._say('/whitelist only works on your own online Skyblock island.'); return true; }
+    const sub = (a[0] || '').toLowerCase(), who = a.slice(1).join(' ');
+    if(sub === 'add' && who) whitelistAdd(this, who);
+    else if(sub === 'remove' && who) whitelistRemove(this, who);
+    else if(sub === 'list'){
+      const wl = this._whitelist || {}, ids = Object.keys(wl);
+      this._say(ids.length ? 'Whitelist: ' + ids.map(id => `${wl[id].name} (${id})`).join(', ') : 'The whitelist is empty. Use /whitelist add friendID');
+    } else if(!sub) openWhitelist(this);
+    else this._say('Usage: /whitelist [add|remove] friendID_or_name, /whitelist list');
+    return true;
+  }
+  if(c==='/visit'){
+    const fid = resolveFriendId(this, a.join(' '), FriendsNet.view().friends.map(f => ({ id: f.id, name: f.name })));
+    if(fid) visitIsland(this, fid); else if(!a.length) this._say('Usage: /visit friendID_or_friend_name  (you must be on their whitelist)');
+    return true;
+  }
   if(!['/tp','/tphere','/give','/time','/pvp','/fill','/undo','/redo','/alwaysday','/peaceful'].includes(c)) return base.call(this, t);
   if(!this.canEditGamemodes()){ this._say('Only the server owner can do that.'); return true; }
   const one = name => { const m = ONLINE_MODE ? findPlayer(this,name) : []; if(m.length===1) return m[0][0]; this._say('Need exactly one player named ' + name); return null; };
@@ -17957,7 +18223,7 @@ P._initModeration = function(){
   }, warn);
 };
 CHAT_COMMANDS.push(...[['/wp','add|del|list name'],['/tp','Owner: x y z, x z, or player'],['/tphere','Owner: bring a player'],
-  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/hub','Return to the Mineplex hub'],['/upgrades','Open the Skyblock island upgrades'],['/undo','Owner: undo your last /fill'],['/redo','Owner: redo an undone /fill'],['/alwaysday','Owner: on|off'],['/peaceful','Owner: on|off'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
+  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/hub','Return to the Mineplex hub'],['/upgrades','Open the Skyblock island upgrades'],['/whitelist','Island owner: add|remove|list'],['/visit','Visit a friend\'s island (whitelist needed)'],['/undo','Owner: undo your last /fill'],['/redo','Owner: redo an undone /fill'],['/alwaysday','Owner: on|off'],['/peaceful','Owner: on|off'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
 
 // gamepad (standard mapping). Releases only the keys it pressed itself.
 const held = new Set(); let prev = [], last = performance.now(), mining = false;
