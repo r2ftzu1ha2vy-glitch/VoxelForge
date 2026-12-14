@@ -3735,6 +3735,199 @@ let WORLD_SEED = 1337;
 let WORLD_TYPE = 'default'; // 'default' | 'flat' (superflat: bedrock, stone, dirt, grass — no biomes/trees)
 const FLAT_SURFACE_Y = SEA_LEVEL + 2; // first air block above the grass in a flat world
 
+/* =========================================================================
+   MINEPLEX HUB + SKYBLOCK ISLAND  (pure layouts: no THREE, no DOM, no world state)
+   WORLD_TYPE 'hub'      the Mineplex world: flat ground with the hub paved over it, centred on world (0,0).
+                         +x east, +z south (-z north), dy 0 = the grass layer (y = HUB_FLOOR_Y), dy 1 = first air layer.
+   WORLD_TYPE 'skyblock' a void world with one island at (0,0), grass layer at y = SKY_FLOOR_Y.
+   ========================================================================= */
+const FLAT_LIKE_TYPES = new Set(['flat', 'hub', 'skyblock']);
+const isFlatLike = () => FLAT_LIKE_TYPES.has(WORLD_TYPE);
+const HUB_FLOOR_Y = FLAT_SURFACE_Y - 1;            // the grass block layer the hub paves over; players stand at HUB_FLOOR_Y + 1
+const HUB_RADIUS = 41;                              // columns farther out than this are plain flat world
+const SKY_FLOOR_Y = 64;                             // island grass layer; players stand at SKY_FLOOR_Y + 1
+const SKY_SURFACE_Y = SKY_FLOOR_Y + 1;
+const SKY_SEED = 8675309;
+const SKY_SPAWN = { x: 0.5, y: SKY_FLOOR_Y + 1.2, z: 0.5, yaw: 0 };
+
+// Oak tree around a trunk at (0,0): trunk dy 1..h, canopy from h-2 to h+1. Returns 6 (log), 7 (leaves) or 0.
+function treeBlock(lx, dy, lz, h) {
+  if (dy < 1 || dy > h + 1) return 0;
+  if (lx === 0 && lz === 0 && dy <= h) return 6;
+  if (dy < h - 2) return 0;
+  const r = dy >= h ? 1 : 2, ax = Math.abs(lx), az = Math.abs(lz);
+  if (ax > r || az > r) return 0;
+  if (r === 2 && ax === 2 && az === 2) return 0;
+  if (dy === h + 1 && ax + az > 1) return 0;
+  return 7;
+}
+
+// Block ids used below: 1 grass, 2 dirt, 6 log, 7 leaves, 10 water, 38 melon, 39 pumpkin, 42 stone_bricks, 44 mossy_stone_bricks,
+// 190 quartz_block, 191 smooth_stone, 192 stone_slab, 193 planks_slab, 189 dark_oak_planks, 196 sea_lantern, 197 gold_block,
+// 222 concrete_gray, 228 coal_block, 262 dark_oak_log, concretes 212 red, 214 yellow, 215 green, 217 orange, 219 light_blue,
+// 220 lime, 225 purple, 213 blue.
+function buildHubPlan() {
+  const cols = new Map(), labels = [], pads = [];
+  const hyp = Math.hypot, R_IN = 37, R_OUT = 40;
+  const put = (x, dy, z, id) => {
+    const k = x + ',' + z;
+    let c = cols.get(k);
+    if (!c) { c = new Map(); cols.set(k, c); }
+    c.set(dy, id);
+  };
+  const SPAWN = { x: 0, z: 27 };
+  const stations = [
+    { key: 'skyblock',    x: 0,   z: -27, pad: 197, accent: 219, title: 'SKYBLOCK',     sub: 'STEP ON THE PAD TO PLAY', color: '#ffd84a', live: true },
+    { key: 'bedwars',     x: -21, z: -17, pad: 228, accent: 212, title: 'BEDWARS',      sub: 'COMING SOON',             color: '#ff7a7a', live: false },
+    { key: 'buildbattle', x: 21,  z: -17, pad: 228, accent: 220, title: 'BUILD BATTLE', sub: 'COMING SOON',             color: '#8dff9a', live: false },
+  ];
+  const gardens = [[-17, 17], [17, 17]];
+
+  // 1. plaza floor, outer wall with battlements
+  for (let x = -R_OUT; x <= R_OUT; x++) for (let z = -R_OUT; z <= R_OUT; z++) {
+    const d = hyp(x, z);
+    if (d >= R_OUT) continue;
+    const ax = Math.abs(x), az = Math.abs(z);
+    if (d >= R_IN) {
+      put(x, 0, z, 42);
+      for (let dy = 1; dy <= 8; dy++) put(x, dy, z, (x * 7 + z * 13 + dy * 5) % 9 === 0 ? 44 : 42);
+      if (((x + z) & 1) === 0) put(x, 9, z, 42);
+      continue;
+    }
+    let f = 191;
+    if (d < 12) f = ((x + z) & 1) ? 190 : 191;               // checkered apron round the fountain
+    else if (d >= 33 && d < 34.5) f = 222;                    // dark band along the wall
+    else if (d >= 22 && d < 23.2) f = 190;                    // quartz ring
+    if (d >= 12 && (ax <= 2 || az <= 2)) f = (ax === 0 || az === 0) ? 190 : 42; // the four avenues
+    put(x, 0, z, f);
+  }
+
+  // 2. gardens (grass, mossy border, trees, a pumpkin, a melon, a bench)
+  for (const [gx, gz] of gardens) {
+    for (let x = gx - 8; x <= gx + 8; x++) for (let z = gz - 8; z <= gz + 8; z++) {
+      const d = hyp(x - gx, z - gz);
+      if (d < 8) put(x, 0, z, d >= 7 ? 44 : 1);
+    }
+    for (const [tx, tz, h] of [[gx - 3, gz - 2, 5], [gx + 3, gz + 3, 4]]) {
+      for (let lx = -2; lx <= 2; lx++) for (let lz = -2; lz <= 2; lz++) for (let dy = 1; dy <= h + 1; dy++) {
+        const id = treeBlock(lx, dy, lz, h);
+        if (id) put(tx + lx, dy, tz + lz, id);
+      }
+    }
+    put(gx + 3, 1, gz - 3, 39);
+    put(gx - 4, 1, gz + 3, 38);
+    for (let b = -1; b <= 1; b++) put(gx + b, 1, gz + 5, 193);
+  }
+
+  // 3. fountain: sunken quartz basin, one block of water, rim with four entrances, spire
+  for (let x = -9; x <= 9; x++) for (let z = -9; z <= 9; z++) {
+    const d = hyp(x, z), ax = Math.abs(x), az = Math.abs(z);
+    if (d < 8) { put(x, -1, z, 190); put(x, 0, z, 10); }
+    else if (d < 9.5) { put(x, 0, z, 190); if (ax > 1 && az > 1) put(x, 1, z, 190); }
+  }
+  for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) for (let dy = 0; dy <= 3; dy++) put(x, dy, z, 190);
+  for (let dy = 4; dy <= 5; dy++) for (const [x, z] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) put(x, dy, z, 190);
+  for (let dy = 6; dy <= 9; dy++) put(0, dy, 0, 190);
+  put(0, 10, 0, 196);
+  labels.push({ text: 'MINEPLEX', sub: '', x: 0.5, dy: 15, z: 0.5, w: 18, color: '#ffffff' });
+
+  // 4. game stations: round dais, 3x3 pad, corner lanterns, pillared frame
+  for (const s of stations) {
+    for (let x = s.x - 6; x <= s.x + 6; x++) for (let z = s.z - 6; z <= s.z + 6; z++) {
+      const dx = x - s.x, dz = z - s.z, d = hyp(dx, dz);
+      if (d >= 6) continue;
+      let f = d >= 4.5 ? s.accent : 190;
+      if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) f = s.pad;
+      else if (Math.abs(dx) === 2 && Math.abs(dz) === 2) f = 196;
+      put(x, 0, z, f);
+    }
+    for (const sx of [-3, 3]) {
+      for (let dy = 1; dy <= 5; dy++) put(s.x + sx, dy, s.z, 190);
+      put(s.x + sx, 6, s.z, 196);
+    }
+    for (let dx = -2; dx <= 2; dx++) put(s.x + dx, 6, s.z, 42);
+    for (let dx = -3; dx <= 3; dx++) put(s.x + dx, 7, s.z, 192);
+    labels.push({ text: s.title, sub: s.sub, x: s.x + 0.5, dy: 10.5, z: s.z + 0.5, w: 12, color: s.color });
+    if (s.live) pads.push({ key: s.key, minX: s.x - 1, maxX: s.x + 2, minZ: s.z - 1, maxZ: s.z + 2, topY: HUB_FLOOR_Y + 1 });
+  }
+
+  // 5. spawn dais and welcome arch
+  for (let x = -4; x <= 4; x++) for (let z = SPAWN.z - 4; z <= SPAWN.z + 4; z++) {
+    const d = hyp(x - SPAWN.x, z - SPAWN.z);
+    if (d < 3.8) put(x, 0, z, d >= 3 ? 44 : 190);
+  }
+  for (const sx of [-4, 4]) for (let dy = 1; dy <= 6; dy++) put(sx, dy, 33, 190);
+  for (let x = -4; x <= 4; x++) put(x, 7, 33, 42);
+  for (let x = -5; x <= 5; x++) put(x, 8, 33, 192);
+  for (const sx of [-3, 3]) put(sx, 6, 33, 196);
+  labels.push({ text: 'WELCOME', sub: '', x: 0.5, dy: 10.5, z: 33.5, w: 9, color: '#ffffff' });
+
+  // 6. lamp posts along the avenues
+  for (const [ux, uz] of [[0, -1], [0, 1], [1, 0], [-1, 0]]) {
+    for (const t of (uz !== 0 ? [14, 20] : [14, 20, 26, 32])) for (const side of [-3, 3]) {
+      const x = ux * t + Math.abs(uz) * side, z = uz * t + Math.abs(ux) * side;
+      for (let dy = 1; dy <= 3; dy++) put(x, dy, z, 262);
+      put(x, 4, z, 196);
+    }
+  }
+
+  // 7. wall pilasters in eight colours
+  [212, 217, 214, 220, 215, 219, 213, 225].forEach((id, k) => {
+    const a = (22.5 + 45 * k) * Math.PI / 180, x = Math.round(36 * Math.cos(a)), z = Math.round(36 * Math.sin(a));
+    for (let dy = 1; dy <= 5; dy++) put(x, dy, z, id);
+    put(x, 6, z, 196);
+  });
+
+  // 8. corner towers
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const cx = sx * 27, cz = sz * 27;
+    for (let x = cx - 5; x <= cx + 5; x++) for (let z = cz - 5; z <= cz + 5; z++) {
+      const d = hyp(x - cx, z - cz);
+      if (d < 3.6) { put(x, 0, z, 42); for (let dy = 1; dy <= 13; dy++) put(x, dy, z, (x + z + dy) % 7 === 0 ? 44 : 42); }
+      if (d < 4.6) put(x, 14, z, 189);
+      if (d < 3.6) put(x, 15, z, 42);
+      if (d < 2.2) put(x, 16, z, 190);
+    }
+    put(cx, 17, cz, 196);
+  }
+
+  // pack every column into { lo: lowest absolute y, ids: Int16Array (-1 = untouched) }
+  const out = new Map();
+  for (const [k, c] of cols) {
+    let lo = Infinity, hi = -Infinity;
+    for (const dy of c.keys()) { if (dy < lo) lo = dy; if (dy > hi) hi = dy; }
+    const ids = new Int16Array(hi - lo + 1).fill(-1);
+    for (const [dy, id] of c) ids[dy - lo] = id;
+    out.set(k, { lo: HUB_FLOOR_Y + lo, ids });
+  }
+  return {
+    cols: out,
+    pads,
+    labels: labels.map(l => ({ text: l.text, sub: l.sub, x: l.x, y: HUB_FLOOR_Y + l.dy, z: l.z, w: l.w, color: l.color })),
+    spawn: { x: SPAWN.x + 0.5, y: HUB_FLOOR_Y + 1.2, z: SPAWN.z + 0.5, yaw: 0 },
+  };
+}
+let HUB_PLAN = null;
+const hubPlan = () => HUB_PLAN || (HUB_PLAN = buildHubPlan());
+// The packed override column at world (wx, wz), or null when the hub leaves that column to the flat world.
+function hubColumnAt(wx, wz) {
+  if (wx < -HUB_RADIUS || wx > HUB_RADIUS || wz < -HUB_RADIUS || wz > HUB_RADIUS) return null;
+  return hubPlan().cols.get(wx + ',' + wz) || null;
+}
+
+// Skyblock island: a tapering blob of dirt with a grass top and one oak tree, everything else is void.
+const SKY_TREE = { x: 2, z: -2, h: 5 };
+function skyIslandBlock(wx, wy, wz) {
+  if (wx < -8 || wx > 8 || wz < -8 || wz > 8 || wy < SKY_FLOOR_Y - 6 || wy > SKY_FLOOR_Y + 8) return 0;
+  const dy = wy - SKY_FLOOR_Y;
+  if (dy >= 1) return treeBlock(wx - SKY_TREE.x, dy, wz - SKY_TREE.z, SKY_TREE.h);
+  const R = [4.8, 4.8, 4.0, 3.1, 2.2, 1.3][-dy];
+  const jitter = (((wx * 73856093) ^ (wz * 19349663)) >>> 0) % 1000 / 1000;
+  if (Math.hypot(wx - 0.2, wz + 0.2) >= R + (jitter - 0.5) * 0.9) return 0;
+  return dy === 0 ? 1 : 2;
+}
+
+
 // Distance (in blocks, on either axis) at which the world gives up on normal
 // terrain and switches to "the Gray Pillars" — our nod to Minecraft's
 // Farlands glitch. Real Farlands were an unintentional precision-overflow
@@ -4160,7 +4353,7 @@ class World{
 
   // height map function (world x,z) -> surface Y
   heightAt(wx,wz){
-    if(WORLD_TYPE==='flat') return FLAT_SURFACE_Y;
+    if(isFlatLike()) return WORLD_TYPE==='skyblock' ? SKY_SURFACE_Y : FLAT_SURFACE_Y;
     const cache = this._heights || (this._heights = new Map());
     const key = wx+','+wz;
     let y = cache.get(key);
@@ -4217,7 +4410,7 @@ class World{
   // tree/cactus placement, and (via heightAt's continent mask) terrain shape.
   // Returns one of: 'ocean','beach','desert','volcanic','mountains','snowy_peak','snow','forest','birch_forest','spruce_forest','jungle','dark_forest','savanna','plains'.
   biomeAt(wx,wz){
-    if(WORLD_TYPE==='flat') return 'plains';
+    if(isFlatLike()) return 'plains';
     const surfaceY = this.heightAt(wx,wz);
     if(surfaceY <= SEA_LEVEL) return 'ocean';
     if(surfaceY <= SEA_LEVEL+1) return 'beach';
@@ -4288,7 +4481,7 @@ class World{
     return BIOME_TREES[this.biomeAt(wx,wz)] || 'oak';
   }
   _treeRootedAt(wx, wz){
-    if(WORLD_TYPE==='flat' || this.isFarlands(wx,wz)) return false;
+    if(isFlatLike() || this.isFarlands(wx,wz)) return false;
     const lx = ((wx%CHUNK_SIZE)+CHUNK_SIZE)%CHUNK_SIZE;
     const lz = ((wz%CHUNK_SIZE)+CHUNK_SIZE)%CHUNK_SIZE;
     if(lx<2 || lx>=CHUNK_SIZE-2 || lz<2 || lz>=CHUNK_SIZE-2) return false;
@@ -4504,7 +4697,7 @@ class World{
   // Is this column in a patch where tunnels may open onto the surface? Never near
   // sea level, so caves cannot punch into oceans, beaches or rivers.
   _caveEntranceAt(wx,wz,surfaceY){
-    if(WORLD_TYPE==='flat' || surfaceY <= SEA_LEVEL+2) return false;
+    if(isFlatLike() || surfaceY <= SEA_LEVEL+2) return false;
     return fbm3(wx*0.018, 0.5, wz*0.018, this.seed+704, 2) > CAVE_ENTRANCE_T;
   }
   // a,b,c = blended noise fields; depth = blocks below the surface (top block = 1).
@@ -4532,7 +4725,7 @@ class World{
   generateChunk(chunk){
     if(chunk.generated) return;
     const {cx,cy,cz} = chunk;
-    const veinMap = this._oreVeinMap(cx,cy,cz);
+    const veinMap = WORLD_TYPE==='skyblock' ? null : this._oreVeinMap(cx,cy,cz);   // the island world has no ore
     let caveL = null;                    // 5x5x5 cave noise lattice, built only if a column needs it
     const cv = new Float32Array(3);
     for(let lx=0; lx<CHUNK_SIZE; lx++){
@@ -4567,8 +4760,14 @@ class World{
           continue; // skip the normal biome/height/cave/ore column below
         }
 
-        if(WORLD_TYPE==='flat'){
-          // Superflat: bedrock, stone (with the usual ores), 3 dirt, 1 grass.
+        if(WORLD_TYPE==='skyblock'){
+          // Void world: only the starter island (skyIslandBlock) exists.
+          for(let ly=0; ly<CHUNK_SIZE; ly++) chunk.set(lx,ly,lz, skyIslandBlock(wx, cy*CHUNK_SIZE+ly, wz));
+          continue;
+        }
+        if(WORLD_TYPE==='flat' || WORLD_TYPE==='hub'){
+          // Superflat: bedrock, stone (with the usual ores), 3 dirt, 1 grass. The Mineplex hub is stamped over it (hubColumnAt).
+          const hc = WORLD_TYPE==='hub' ? hubColumnAt(wx,wz) : null;
           for(let ly=0; ly<CHUNK_SIZE; ly++){
             const wy = cy*CHUNK_SIZE+ly;
             let id = 0;
@@ -4581,6 +4780,7 @@ class World{
             }
             else if(wy < FLAT_SURFACE_Y-1) id = 2;
             else if(wy === FLAT_SURFACE_Y-1) id = 1;
+            if(hc){ const hi = wy - hc.lo; if(hi >= 0 && hi < hc.ids.length && hc.ids[hi] >= 0) id = hc.ids[hi]; }
             chunk.set(lx,ly,lz,id);
           }
           continue;
@@ -4649,7 +4849,7 @@ class World{
     for(let lx=2; lx<CHUNK_SIZE-2; lx++){
       for(let lz=2; lz<CHUNK_SIZE-2; lz++){
         const wx = cx*CHUNK_SIZE+lx, wz = cz*CHUNK_SIZE+lz;
-        if(WORLD_TYPE==='flat' || this.isFarlands(wx,wz)) continue; // no trees/cacti out among the pillars (or in a flat world)
+        if(isFlatLike() || this.isFarlands(wx,wz)) continue; // no trees/cacti out among the pillars (or in a flat world)
         if(this.isArchClearing(wx,wz)) continue; // no trees/cacti inside either arch's clearing
         const surfaceY = this.heightAt(wx,wz);
         const groundChunkY = Math.floor(surfaceY/CHUNK_SIZE);
@@ -6651,7 +6851,7 @@ const FriendsNet = (()=>{
 // (worlds/MINEPLEX) with a fixed seed. It is always open: whoever joins first creates the world record, and
 // nobody has to wait for the owner. The account signed in with `adminEmail` (verified) is made the owner on
 // join (meta/owner), which unlocks gamemodes, kicks, bans and rules for them. database.rules.json enforces the same email.
-const MINEPLEX = { sid:'MINEPLEX', name:'Mineplex', seed:20240613, adminEmail:'r2ftzu1ha2vy@gmail.com', blurb:'Official public server. Everyone plays in the same shared world.' };
+const MINEPLEX = { sid:'MINEPLEX', name:'Mineplex', seed:20240613, adminEmail:'r2ftzu1ha2vy@gmail.com', blurb:'Official hub. Everyone shares one lobby; step on the gold pad for your own private Skyblock island.' };
 const ServersNet = (()=>{
   const SID_RE = /^[A-Z0-9]{4,10}$/;
   const MAX_OWNED = 8;
@@ -8045,6 +8245,12 @@ class Game{
   //                      {deterministic:true} = derive the search origin from the world seed,
   //                      so every client searching the same seed lands on the SAME grass block.
   async findSpawn(maxAttempts=1000, onProgress=null, opts=null){
+    if(WORLD_TYPE==='hub' || WORLD_TYPE==='skyblock'){   // fixed spawn: the hub's spawn dais / the island
+      const sp = WORLD_TYPE==='hub' ? hubPlan().spawn : SKY_SPAWN;
+      this.pos.set(sp.x, sp.y, sp.z); this.respawnPos.copy(this.pos); this.yaw = sp.yaw; this.pitch = 0;
+      if(onProgress) onProgress(maxAttempts, maxAttempts, true);
+      return true;
+    }
     if(opts && Number.isFinite(opts.x) && Number.isFinite(opts.z)){
       const sx = Math.floor(opts.x), sz = Math.floor(opts.z);
       this.pos.set(sx+0.5, this.world.heightAt(sx,sz)+2, sz+0.5);
@@ -11469,6 +11675,7 @@ class Game{
   }
 
   trySpawnMobs(delta){
+    if(WORLD_TYPE==='hub') return; // the lobby is mob-free
     // Passive animals: keep a small population loosely near the player, on
     // grass, in daylight-agnostic fashion (they just don't like to spawn at
     // night, matching classic survival-game rules).
@@ -15759,6 +15966,11 @@ function vfReturnToMenu(g){
   if(cv){ const fresh = cv.cloneNode(false); fresh.removeAttribute('style'); cv.replaceWith(fresh); }
   for(const k of Object.keys(KEY)) KEY[k] = false;
   ONLINE_MODE = false; WORLD_ID = 'world1'; IS_WORLD_OWNER = true; KEEP_INVENTORY = false;
+  { // 'hub' and 'skyblock' are not menu choices: put WORLD_TYPE back to whatever the menu's type buttons show
+    let ty = document.querySelector('#typeRow .modeBtn.selected');
+    if(!ty){ ty = document.querySelector('#typeRow .modeBtn[data-wtype="default"]'); if(ty) ty.classList.add('selected'); }
+    WORLD_TYPE = ty && ty.dataset.wtype ? ty.dataset.wtype : 'default';
+  }
   PENDING_LOAD = null; WORLD_CLOCK = null;
   const sel = document.querySelector('#modeRow .modeBtn.selected');
   GAME_MODE = sel && sel.dataset.mode ? sel.dataset.mode : 'survival';
@@ -15772,10 +15984,13 @@ function vfReturnToMenu(g){
   try{ updateSeedThumbPreview(); }catch(e){}
   const note = document.getElementById('uidNote'); if(note) note.textContent = `Your friend ID: ${PLAYER_ID} (share this so others can add you)`;
   if(typeof window.vfAccountRefresh === 'function') window.vfAccountRefresh();
+  const trip = VF_TRAVEL; VF_TRAVEL = null;
+  if(trip && trip.game === g){ try{ trip.next(); }catch(e){ console.warn('travel failed', e); } }
 }
 
 let gameInstance = null;
 let PENDING_LOAD = null; // set by loadSavedWorld() before launchGame() runs
+let VF_TRAVEL = null;    // { game, next }: what to start once that game has saved and returned to the menu (hub <-> Skyblock)
 
 // warmAllBlockTextures() (called at page load, before any renderer exists)
 // only builds the JS-side THREE.Material objects and kicks off image
@@ -16031,9 +16246,11 @@ async function launchGame(){
       try{
         const st = JSON.parse(localStorage.getItem('vf_room_' + WORLD_ID) || 'null');
         if(st && st.pos && [st.pos.x, st.pos.y, st.pos.z].every(Number.isFinite)){
-          gameInstance.pos.set(st.pos.x, st.pos.y + 0.5, st.pos.z);
-          gameInstance.yaw = Number.isFinite(st.yaw) ? st.yaw : 0;
-          gameInstance.pitch = Number.isFinite(st.pitch) ? st.pitch : 0;
+          if(WORLD_TYPE !== 'hub'){   // the hub always puts you back on its spawn dais
+            gameInstance.pos.set(st.pos.x, st.pos.y + 0.5, st.pos.z);
+            gameInstance.yaw = Number.isFinite(st.yaw) ? st.yaw : 0;
+            gameInstance.pitch = Number.isFinite(st.pitch) ? st.pitch : 0;
+          }
           // an inventory saved in the other gamemode must not carry over (creative items in survival)
           const sameMode = !st.mode || st.mode === GAME_MODE;
           if(sameMode && Array.isArray(st.hotbar) && st.hotbar.length === gameInstance.hotbar.length) gameInstance.hotbar = st.hotbar;
@@ -16174,7 +16391,7 @@ async function joinRoom(rawCode){
     WORLD_ID = code;
     ServersNet.remember(code); // lands in My servers, so no code is needed next time
     WORLD_SEED = seedSnap.val();
-    WORLD_TYPE = 'default';
+    WORLD_TYPE = code === MINEPLEX.sid ? 'hub' : 'default';
 
     status.textContent = 'Connected! Loading world…';
     status.style.color = '#9aa4c0';
@@ -16377,7 +16594,7 @@ function startLoadedWorld(save){
   GAME_MODE = save.mode || 'survival';
   KEEP_INVENTORY = !!save.keepInventory;
   WORLD_TYPE = save.worldType || 'default';
-  document.querySelectorAll('#typeRow .modeBtn').forEach(b=>{
+  if(WORLD_TYPE==='default' || WORLD_TYPE==='flat') document.querySelectorAll('#typeRow .modeBtn').forEach(b=>{
     b.classList.toggle('selected', b.dataset.wtype===WORLD_TYPE);
   });
   PLAYER_NAME = save.name || PLAYER_NAME;
@@ -16429,13 +16646,15 @@ function renderSavedWorldsList(){
     const thumb = document.createElement('canvas');
     thumb.className = 'swThumb'; thumb.width = 38; thumb.height = 38;
     card.appendChild(thumb);
-    if(w.seed!=null){ try{ renderWorldThumbnail(thumb, w.seed); }catch(e){} }
+    if(w.worldType==='skyblock'){   // a void world has no terrain to sample: draw the island instead
+      try{ const tc = thumb.getContext('2d'), tw = thumb.width, th = thumb.height; tc.fillStyle = '#6fb7ff'; tc.fillRect(0,0,tw,th); tc.fillStyle = '#5aa84a'; tc.fillRect(tw*0.28, th*0.5, tw*0.44, th*0.1); tc.fillStyle = '#7a5230'; tc.fillRect(tw*0.34, th*0.6, tw*0.32, th*0.12); }catch(e){}
+    } else if(w.seed!=null){ try{ renderWorldThumbnail(thumb, w.seed); }catch(e){} }
     const mode = (w.mode==='creative') ? 'creative' : 'survival';
     const info = document.createElement('div');
     info.className = 'swInfo';
     info.innerHTML = `
       <div class="swName" title="${escapeHtml(w.worldName||'Unnamed World')}">${escapeHtml(w.worldName||'Unnamed World')}</div>
-      <div class="swTags"><span class="swTag ${mode}">${mode}</span><span class="swTag">${w.worldType==='flat' ? 'Flat' : 'Default'}</span></div>
+      <div class="swTags"><span class="swTag ${mode}">${mode}</span><span class="swTag">${w.worldType==='flat' ? 'Flat' : w.worldType==='skyblock' ? 'Skyblock' : 'Default'}</span></div>
       <div class="swMeta">Saved ${escapeHtml(formatSavedAt(w.savedAt)||'earlier')}${w.seed!=null ? ' &middot; Seed ' + escapeHtml(String(w.seed)) : ''}</div>`;
     const actions = document.createElement('div');
     actions.className = 'swActions';
@@ -17299,91 +17518,117 @@ function runHistory(g, undo){
   finishEdit(g, changes, changed, (changed ? `${undo ? 'Undid' : 'Redid'} ${plural(changed)}.` : 'Nothing changed.')
     + (skipped ? ` ${skipped} skipped (chunk not loaded).` : ''));
 }
-// /hub: builds the Mineplex spawn hub around the shared spawn column (worlds/<room>/meta/spawn). Offline it builds around you.
-// The floor top sits at the natural surface height of the spawn column, because players spawn at heightAt+2 and fall onto it.
-// hubBlueprint is pure: dx/dz are relative to the spawn column, dy 0 is the floor top, `stack` holds dy 1.. (a hole means air).
-function hubBlueprint(){
-  const R = 24, H = 14, ARM = R + 6, cols = new Map();
-  const col = (x, z) => { const k = x + ',' + z; let c = cols.get(k); if(!c){ c = { floor: 191, under: 0, stack: [] }; cols.set(k, c); } return c; };
-  const put = (x, y, z, id) => { const c = col(x, z); if(y === 0) c.floor = id; else c.stack[y-1] = id; };
-  // ids: 191 smooth_stone, 190 quartz_block, 197 gold_block, 222 concrete_gray, 42 stone_bricks, 10 water, 196 sea_lantern,
-  //      262 dark_oak_log, 186 spruce_planks, 187 birch_planks, 189 dark_oak_planks, 9 glass, 30 bookshelf
-  for(let x = -ARM; x <= ARM; x++) for(let z = -ARM; z <= ARM; z++){
-    const d = Math.hypot(x, z), arm = Math.abs(x) <= 2 || Math.abs(z) <= 2, inDisk = d < R;
-    if(!inDisk && !arm) continue;
-    const c = col(x, z), cut = Math.abs(x) <= 1 || Math.abs(z) <= 1;
-    let f = 191;
-    if(d <= 1.5) f = 197; else if(d <= 3.5) f = 190; else if(d >= 9 && d < 10) f = 190; else if(d >= R-4 && d < R-3) f = 222;
-    if(d >= R-1.5) f = 42;
-    if(d < 4.5) c.floor = f;
-    else if(d < 6.5 && !cut){ c.floor = 10; c.under = 190; }     // moat around the spawn pad, four bridges cross it
-    else if(arm) c.floor = (x === 0 || z === 0) ? 190 : 42;      // the four paths
-    else c.floor = f;
-  }
-  for(const [k, c] of cols){                                      // boundary wall, open where the paths leave
-    const [x, z] = k.split(',').map(Number), d = Math.hypot(x, z);
-    if(d >= R-1.5 && d < R && !(Math.abs(x) <= 2 || Math.abs(z) <= 2)) c.stack = [42, 42, 42];
-  }
-  for(const [x, z] of [[3,3],[3,-3],[-3,3],[-3,-3]]){ for(let y = 1; y <= 3; y++) put(x, y, z, 190); put(x, 4, z, 196); } // pad pillars
-  for(const [ax, az] of [[0,-1],[0,1],[1,0],[-1,0]]){             // gate arches
-    const lx = Math.abs(az), lz = Math.abs(ax), D = R - 1;
-    for(const l of [-3, 3]) for(let y = 1; y <= 5; y++) put(ax*D + lx*l, y, az*D + lz*l, 262);
-    for(let l = -2; l <= 2; l++) put(ax*D + lx*l, 5, az*D + lz*l, 42);
-    put(ax*D, 4, az*D, 196);
-  }
-  [[1,1,212],[1,-1,213],[-1,1,215],[-1,-1,214]].forEach(([sx, sz, roof]) => {   // four 7x7 huts
-    for(let lx = -3; lx <= 3; lx++) for(let lz = -3; lz <= 3; lz++){
-      const x = 12*sx + lx, z = 12*sz + lz, edge = Math.max(Math.abs(lx), Math.abs(lz)) === 3, corner = Math.abs(lx) === 3 && Math.abs(lz) === 3;
-      put(x, 0, z, 186);
-      if(edge) for(let y = 1; y <= 4; y++){
-        const side = Math.abs(lx) === 3 ? lz : lx;
-        let id = corner ? 262 : 187;
-        if(!corner && y >= 2 && y <= 3 && Math.abs(side) <= 1) id = 9;
-        if(lz === -sz*3 && lx === 0 && y <= 2) id = 0;            // doorway, facing the paths
-        put(x, y, z, id);
-      }
-      put(x, 5, z, 189);
-      if(Math.abs(lx) <= 2 && Math.abs(lz) <= 2) put(x, 6, z, roof);
-      if(Math.abs(lx) <= 1 && Math.abs(lz) <= 1) put(x, 7, z, roof);
-      if(lx === 0 && lz === 0){ put(x, 4, z, 196); put(x, 8, z, 196); }
-      if(lz === sz*2 && Math.abs(lx) <= 2){ put(x, 1, z, 30); put(x, 2, z, 30); }
+// ---- Mineplex hub runtime: floating signs, the SKYBLOCK pad, and travel between the hub and your private island ----
+// The hub itself is generated with the world (see buildHubPlan), so there is nothing to build by command any more.
+function makeHubSign(l){
+  const W = 1024, H = l.sub ? 320 : 220;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const paint = ()=>{
+    const c = cv.getContext('2d');
+    c.clearRect(0, 0, W, H); c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+    const fit = (txt, px, maxW)=>{ let size = px; do{ c.font = `${size}px 'VoxelPixel', monospace`; size -= 4; }while(c.measureText(txt).width > maxW && size > 20); };
+    const mainY = l.sub ? 120 : H / 2;
+    fit(l.text, 170, W - 60);
+    c.lineWidth = 22; c.strokeStyle = '#1a1a24'; c.strokeText(l.text, W / 2, mainY);
+    c.fillStyle = l.color; c.fillText(l.text, W / 2, mainY);
+    if(l.sub){
+      fit(l.sub, 64, W - 80);
+      c.lineWidth = 12; c.strokeStyle = '#1a1a24'; c.strokeText(l.sub, W / 2, 262);
+      c.fillStyle = '#ffffff'; c.fillText(l.sub, W / 2, 262);
     }
-  });
-  for(let k = 0; k < 8; k++){                                      // lamp posts
-    const a = (22.5 + 45*k) * Math.PI / 180, x = Math.round(20*Math.cos(a)), z = Math.round(20*Math.sin(a));
-    for(let y = 1; y <= 3; y++) put(x, y, z, 262); put(x, 4, z, 196);
-  }
-  return { cols, R, H };
-}
-function runHub(g, cx, cz, y0){
-  const bp = hubBlueprint(), w = g.world, S = CHUNK_SIZE, changes = {}, rec = [];
-  let changed = 0, skipped = 0;
-  const put = (x, y, z, id) => {
-    if(y < MIN_Y || y > MAX_Y) return false;
-    const ch = w.getChunk(Math.floor(x/S), Math.floor(y/S), Math.floor(z/S));
-    if(!(ch && ch.generated)){ skipped++; return false; }
-    const cur = w.getBlock(x, y, z);
-    if(cur === id) return true;
-    setCell(g, x, y, z, cur, id, changes, false);
-    rec.push(x, y, z, cur, id); changed++;
-    return true;
   };
-  for(const [k, c] of bp.cols){
-    const [dx, dz] = k.split(',').map(Number), x = cx + dx, z = cz + dz;
-    put(x, y0, z, c.floor);
-    for(let dy = 1; dy <= bp.H; dy++) put(x, y0 + dy, z, c.stack[dy-1] ?? 0);
-    let y = y0 - 1;
-    if(c.under){ put(x, y, z, c.under); y--; }
-    for(let n = 0; n < 24 && y >= MIN_Y; n++, y--){               // where the terrain is lower, build a column down to ground
-      const def = BLOCKS[w.getBlock(x, y, z)];
-      if(def && def.solid !== false && !def.liquid && !def.leafy) break;
-      if(!put(x, y, z, n < 3 ? 2 : 3)) break;
-    }
-  }
-  if(rec.length){ const h = fillHist(g); h.undo.push(rec); if(h.undo.length > UNDO_MAX) h.undo.shift(); h.redo.length = 0; }
-  finishEdit(g, changes, changed, (changed ? `Hub built around ${cx} ${cz}, floor at y ${y0}: ${plural(changed)}. /undo reverts it.` : (skipped ? 'Nothing was built.' : 'The hub is already there.'))
-    + (skipped ? ` ${skipped} cells skipped (chunk not loaded): stand near ${cx} ${cz} and run /hub again.` : ''));
+  paint();
+  const tex = new THREE.CanvasTexture(cv);
+  tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  try{ document.fonts.load("64px 'VoxelPixel'").then(()=>{ paint(); tex.needsUpdate = true; }); }catch(e){}   // repaint once the pixel font is in
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(l.w, l.w * H / W, 1);
+  sp.position.set(l.x, l.y, l.z);
+  sp.renderOrder = 5;
+  return { sp, mat, tex };
 }
+function disposeHubSigns(g){
+  if(!g._hubSigns) return;
+  for(const t of g._hubSigns){ g.scene.remove(t.sp); t.mat.dispose(); t.tex.dispose(); }
+  g._hubSigns = null;
+}
+
+// Saves this game, returns to the menu, then runs `next` (see vfReturnToMenu). A save the player declines to skip cancels the trip.
+function vfTravel(g, next){
+  if(g._travelling || g._quitting) return;
+  g._travelling = true;
+  VF_TRAVEL = { game: g, next };
+  g.saveAndQuit();
+  setTimeout(()=>{ if(!g._quitting && VF_TRAVEL && VF_TRAVEL.game === g){ VF_TRAVEL = null; g._travelling = false; } }, 20000);
+}
+// The island is an offline, per-device world keyed by your friend ID: nobody else can join it because it is not on the server.
+const skyblockWorldId = ()=> 'skyblock_' + PLAYER_ID;
+function newIslandSave(id){
+  return {
+    worldId: id, worldName: 'Skyblock Island', seed: SKY_SEED, mode: 'survival', worldType: 'skyblock', keepInventory: false,
+    name: PLAYER_NAME, palette: PLAYER_PALETTE,
+    pos: { x: SKY_SPAWN.x, y: SKY_SPAWN.y, z: SKY_SPAWN.z }, yaw: 0, pitch: 0,
+    hotbar: [127, 128, 0, 0, 0, 0, 0, 0, 0], selectedBlock: 127, inventoryCounts: { 127: 1, 128: 1 },   // water bucket + lava bucket
+    blockDiffs: {}, carvings: {}, savedAt: Date.now(),
+  };
+}
+async function startSkyblock(){
+  try{
+    await WorldStore.ready;
+    const id = skyblockWorldId();
+    let save = loadWorldSlot(id);
+    if(!save || save.worldType !== 'skyblock') save = newIslandSave(id);
+    startLoadedWorld(save);
+  }catch(e){
+    console.warn('could not open the island', e);
+    const st = document.getElementById('menuStatus');
+    if(st){ st.textContent = 'Could not open your Skyblock island.'; st.style.color = '#d1495b'; }
+  }
+}
+function enterSkyblock(g){
+  if(g._travelling) return;
+  g.showCenterMsg('Creating your island...', 4000);
+  vfTravel(g, startSkyblock);
+}
+function goHub(g){
+  if(WORLD_TYPE === 'hub'){ const sp = hubPlan().spawn; teleport(g, sp.x, sp.y, sp.z); g.yaw = sp.yaw; g.pitch = 0; g._say('Back at the hub spawn.'); }
+  else if(WORLD_TYPE === 'skyblock'){ g.showCenterMsg('Returning to Mineplex...', 4000); vfTravel(g, ()=> joinRoom(MINEPLEX.sid)); }
+  else g._say('/hub only works inside Mineplex and Skyblock.');
+}
+
+const archBase = P.checkArchCrossing;
+P.checkArchCrossing = function(delta){
+  archBase.call(this, delta);
+  if(WORLD_TYPE === 'hub'){
+    const plan = hubPlan();
+    if(!this._hubSigns) this._hubSigns = plan.labels.map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
+    if(this._travelling || this.dead || !this.onGround) return;
+    const q = this.pos;
+    for(const pad of plan.pads){
+      if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35 && pad.key === 'skyblock') enterSkyblock(this);
+    }
+  } else if(WORLD_TYPE === 'skyblock' && this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
+    teleport(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
+    this.showCenterMsg('Back on your island', 1400);
+  }
+};
+const leaveBase = P._leaveMultiplayer;
+P._leaveMultiplayer = function(){ try{ disposeHubSigns(this); }catch(e){ console.warn('sign cleanup failed', e); } return leaveBase.apply(this, arguments); };
+
+const hubReturnBtn = el('button', { className: 'vf-btn', id: 'hubReturnBtn', textContent: 'Return to Mineplex Hub' });
+hubReturnBtn.style.display = 'none';
+$('saveQuitBtn').before(hubReturnBtn);
+hubReturnBtn.addEventListener('click', ()=>{ if(gameInstance) goHub(gameInstance); });
+const startBase = P.start;
+P.start = function(){
+  if(WORLD_TYPE === 'skyblock') this.respawnPos.set(SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
+  hubReturnBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
+  const r = startBase.apply(this, arguments);
+  if(WORLD_TYPE === 'hub') this._say('Welcome to Mineplex! Step on the gold pad to open your own Skyblock island.');
+  else if(WORLD_TYPE === 'skyblock') this._say('This is your private island. Type /hub (or use the pause menu) to return to Mineplex.');
+  return r;
+};
 const base = P._adminCommand;
 P._adminCommand = function(t){
   const [cmd, ...a] = t.trim().split(/\s+/), c = cmd.toLowerCase();
@@ -17399,7 +17644,8 @@ P._adminCommand = function(t){
     }
     return true;
   }
-  if(!['/tp','/tphere','/give','/time','/pvp','/fill','/undo','/redo','/hub','/alwaysday','/peaceful'].includes(c)) return base.call(this, t);
+  if(c==='/hub' || c==='/lobby'){ goHub(this); return true; }
+  if(!['/tp','/tphere','/give','/time','/pvp','/fill','/undo','/redo','/alwaysday','/peaceful'].includes(c)) return base.call(this, t);
   if(!this.canEditGamemodes()){ this._say('Only the server owner can do that.'); return true; }
   const one = name => { const m = ONLINE_MODE ? findPlayer(this,name) : []; if(m.length===1) return m[0][0]; this._say('Need exactly one player named ' + name); return null; };
   if(c==='/tp'){
@@ -17426,14 +17672,6 @@ P._adminCommand = function(t){
     // commas are allowed as separators: /fill 165, 36, 622 185, 36, 605 air gravel
     const f = parseFill(a.join(' ').replace(/,/g,' ').trim().split(/\s+/), [this.pos.x, this.pos.y, this.pos.z]);
     if(f.error) this._say(f.error); else runFill(this, f);
-  } else if(c==='/hub'){
-    const build = (x, z) => runHub(this, x, z, Math.floor(this.world.heightAt(x, z)));
-    if(!ONLINE_MODE) build(Math.floor(this.pos.x), Math.floor(this.pos.z));
-    else fbDB.ref(`worlds/${WORLD_ID}/meta/spawn`).get().then(snap => {
-      const v = snap.val();
-      if(v && Number.isFinite(v.x) && Number.isFinite(v.z)) build(Math.floor(v.x), Math.floor(v.z));
-      else this._say('No shared spawn is published for this server yet, so I will not guess where the hub goes.');
-    }).catch(() => this._say('Could not read the shared spawn, so I will not guess where the hub goes.'));
   } else if(c==='/undo' || c==='/redo'){
     runHistory(this, c==='/undo');
   } else if(c==='/alwaysday' || c==='/peaceful'){
@@ -17472,7 +17710,7 @@ P._initModeration = function(){
   }, warn);
 };
 CHAT_COMMANDS.push(...[['/wp','add|del|list name'],['/tp','Owner: x y z, x z, or player'],['/tphere','Owner: bring a player'],
-  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/hub','Owner: build the spawn hub'],['/undo','Owner: undo your last /fill or /hub'],['/redo','Owner: redo an undone /fill'],['/alwaysday','Owner: on|off'],['/peaceful','Owner: on|off'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
+  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/hub','Return to the Mineplex hub'],['/undo','Owner: undo your last /fill'],['/redo','Owner: redo an undone /fill'],['/alwaysday','Owner: on|off'],['/peaceful','Owner: on|off'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
 
 // gamepad (standard mapping). Releases only the keys it pressed itself.
 const held = new Set(); let prev = [], last = performance.now(), mining = false;
