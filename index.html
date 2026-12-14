@@ -2167,6 +2167,12 @@ const TexturePainters = {
     ctx.fillStyle = '#fff2c0';
     ctx.fillRect(TEX_SIZE/2-1, TEX_SIZE*0.18, 2, TEX_SIZE*0.14);
   },
+  sapling(ctx, seed){
+    ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
+    const u = TEX_SIZE/16, rect = (x,y,w,h,c)=>{ ctx.fillStyle = c; ctx.fillRect(x*u, y*u, w*u, h*u); };
+    rect(7,9,2,7,'#6b4a2a');
+    rect(4,5,8,5,'#3f8a2a'); rect(6,2,4,4,'#4aa032'); rect(3,7,3,3,'#2f6f22'); rect(10,6,3,3,'#2f6f22'); rect(7,3,2,2,'#7bd05a');
+  },
 };
 
 
@@ -2480,6 +2486,7 @@ const BLOCKS = {
   266: {name:'acacia_leaves', tex:{all:'leaves_acacia'}, transparent:true, leafy:true, hardness:0.15},
   267: {name:'dark_oak_leaves', tex:{all:'leaves_dark_oak'}, transparent:true, leafy:true, hardness:0.15},
   268: {name:'jungle_planks', tex:{all:'jungle_planks'}, hardness:1.0, tool:'axe'},
+  269: {name:'sapling', tex:{all:'sapling'}, transparent:true, boxes:[[0.15,0,0.15,0.85,0.75,0.85]], hardness:0.05},   // plant on grass or dirt: grows into an oak tree
 };
 const LOG_IDS = new Set([6,258,259,260,261,262]);
 const LEAF_IDS = new Set([7,263,264,265,266,267]);
@@ -2955,7 +2962,7 @@ function paintNameForKey(key){
 }
 function layerForPaint(paintName){
   // cut-out: pixels with alpha 0 are see-through (leaves, and doors so PNG windows can be transparent)
-  if(paintName === 'leaves' || paintName.startsWith('leaves_') || paintName === 'door_wood' || paintName === 'door_wood_top') return LAYER_CUTOUT;
+  if(paintName === 'sapling' || paintName === 'leaves' || paintName.startsWith('leaves_') || paintName === 'door_wood' || paintName === 'door_wood_top') return LAYER_CUTOUT;
   if(paintName === 'glass' || paintName === 'water' || paintName.startsWith('stained_glass_')) return LAYER_TRANSPARENT;
   return LAYER_SOLID;
 }
@@ -3748,6 +3755,11 @@ const HUB_RADIUS = 41;                              // columns farther out than 
 const SKY_FLOOR_Y = 64;                             // island grass layer; players stand at SKY_FLOOR_Y + 1
 const SKY_SURFACE_Y = SKY_FLOOR_Y + 1;
 const SKY_SEED = 8675309;
+const SAPLING_ID = 269;
+const SKY_UP = { size: 0, luck: 0, grow: 0 };             // island upgrade levels (saved with the island)
+const SKY_UP_MAX = { size: 4, luck: 3, grow: 3 };
+const SKY_LUCK = [1, 1.5, 2, 3];                          // sapling drop chance multiplier per Leaf Luck level
+const SKY_GROW_SECONDS = [70, 45, 25, 10];                // typical sapling growth time per Fast Growth level
 const SKY_SPAWN = { x: 0.5, y: SKY_FLOOR_Y + 1.2, z: 0.5, yaw: 0 };
 
 // Oak tree around a trunk at (0,0): trunk dy 1..h, canopy from h-2 to h+1. Returns 6 (log), 7 (leaves) or 0.
@@ -3925,6 +3937,8 @@ const SKY_ISLANDS = [
 ];
 // Where the return-to-hub pad sits on the main island (3x3 cells starting at this corner), and its top surface.
 const SKY_HUB_PAD = { minX: -5, maxX: -2, minZ: 2, maxZ: 5, topY: SKY_FLOOR_Y + 1 };
+// The upgrades pad: stepping on it opens the Island Upgrades panel.
+const SKY_UP_PAD = { minX: -5, maxX: -2, minZ: -2, maxZ: 1, topY: SKY_FLOOR_Y + 1 };
 function skyHash(x, y, z) {
   let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177);
   h = Math.imul(h ^ (h >>> 13), 1103515245);
@@ -3937,9 +3951,10 @@ function skyNoise(x, z, seed) {   // smooth value noise, 0..1
   return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
 }
 function skyIslandBlock(wx, wy, wz) {
-  if (wy < SKY_FLOOR_Y - 13 || wy > SKY_FLOOR_Y + 9) return 0;
+  if (wy < SKY_FLOOR_Y - 21 || wy > SKY_FLOOR_Y + 9) return 0;
   for (const isl of SKY_ISLANDS) {
-    const dx = wx - isl.cx, dz = wz - isl.cz, reach = isl.R * 1.4 + 1;
+    const grow = isl.kind === 'main' ? SKY_UP.size : 0, R = isl.R + 2 * grow, maxDepth = isl.depth + 2 * grow;   // Island Size upgrade
+    const dx = wx - isl.cx, dz = wz - isl.cz, reach = R * 1.4 + 1;
     if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue;
     const dy = wy - isl.top;
     if (dy > 0) {                                                  // above the surface: tree / cactus
@@ -3948,15 +3963,16 @@ function skyIslandBlock(wx, wy, wz) {
       continue;
     }
     const d = Math.hypot(dx, dz);
-    const edge = isl.R * (0.78 + 0.5 * skyNoise(wx * 0.22 + isl.cx, wz * 0.22 + isl.cz, 7));
+    const edge = R * (0.78 + 0.5 * skyNoise(wx * 0.22 + isl.cx, wz * 0.22 + isl.cz, 7));
     if (d >= edge) continue;
     const t = 1 - d / edge;
-    const depth = 1 + Math.floor(isl.depth * Math.pow(t, 1.1) * (0.65 + 0.7 * skyNoise(wx * 0.35, wz * 0.35, 11)));
+    const depth = 1 + Math.floor(maxDepth * Math.pow(t, 1.1) * (0.65 + 0.7 * skyNoise(wx * 0.35, wz * 0.35, 11)));
     const k = -dy;
     if (k > depth) continue;
     const r = skyHash(wx, wy, wz);
     if (isl.kind === 'main') {
       if (k === 0 && wx >= SKY_HUB_PAD.minX && wx < SKY_HUB_PAD.maxX && wz >= SKY_HUB_PAD.minZ && wz < SKY_HUB_PAD.maxZ) return (wx === -4 && wz === 3) ? 196 : 190;   // the return-to-hub pad
+      if (k === 0 && wx >= SKY_UP_PAD.minX && wx < SKY_UP_PAD.maxX && wz >= SKY_UP_PAD.minZ && wz < SKY_UP_PAD.maxZ) return (wx === -4 && wz === -1) ? 196 : 227;   // the upgrades pad
       if (k === 0) return 1;                                       // grass
       if (k <= 3) return 2;                                        // dirt
       return r < 0.05 ? 13 : r < 0.065 ? 14 : 3;                   // stone with coal and a little iron
@@ -11030,6 +11046,10 @@ class Game{
       this.showCenterMsg('Cactus can only be placed on sand', 1400);
       return;
     }
+    if(heldId===SAPLING_ID && !this.canPlaceSaplingAt(px,py,pz)){ // saplings need grass or dirt underneath
+      this.showCenterMsg('Saplings need grass or dirt below', 1400);
+      return;
+    }
     if(GAME_MODE!=='creative'){
       if((this.inventoryCounts[heldId]||0)<=0) return;
     }
@@ -11404,7 +11424,8 @@ class Game{
   }
   // sticks (100), apples (124), bananas (125)
   _spawnLeafBonus(x,y,z,scale,share){
-    for(const [id,chance] of [[100,0.20],[124,0.08],[125,0.06]]){
+    const luck = WORLD_TYPE === 'skyblock' ? (SKY_LUCK[SKY_UP.luck] || 1) : 1;
+    for(const [id,chance] of [[100,0.20],[124,0.08],[125,0.06],[SAPLING_ID,0.10*luck]]){
       if(Math.random() >= chance*scale) continue;
       const a = Math.random()*Math.PI*2;
       const d = this._spawnDrop(id, 1, undefined, {
@@ -12176,6 +12197,7 @@ class Game{
       seed: WORLD_SEED,
       mode: GAME_MODE,
       worldType: WORLD_TYPE,
+      islandUp: WORLD_TYPE === 'skyblock' ? Object.assign({}, SKY_UP) : undefined,
       name: PLAYER_NAME,
       palette: PLAYER_PALETTE,
       pos: { x:this.pos.x, y:this.pos.y, z:this.pos.z },
@@ -14854,7 +14876,7 @@ function shapeIconDataUrl(blockId){
   };
 
   // Torches are a thin stick: a flat picture of the art reads better than a cube.
-  if(blockId === 41){
+  if(blockId === 41 || blockId === SAPLING_ID){
     const t = tile(blockId, 'side');
     try{ ctx.drawImage(atlas, t[0], t[1], t[2], t[3], 8, 8, 48, 48); }catch(e){}
     const url = c.toDataURL();
@@ -16635,6 +16657,7 @@ function startLoadedWorld(save){
   GAME_MODE = save.mode || 'survival';
   KEEP_INVENTORY = !!save.keepInventory;
   WORLD_TYPE = save.worldType || 'default';
+  for(const k in SKY_UP) SKY_UP[k] = WORLD_TYPE === 'skyblock' ? Math.max(0, Math.min(SKY_UP_MAX[k], Math.floor(+(save.islandUp && save.islandUp[k]) || 0))) : 0;
   if(WORLD_TYPE==='default' || WORLD_TYPE==='flat') document.querySelectorAll('#typeRow .modeBtn').forEach(b=>{
     b.classList.toggle('selected', b.dataset.wtype===WORLD_TYPE);
   });
@@ -17638,9 +17661,139 @@ function goHub(g){
   else g._say('/hub only works inside Mineplex and Skyblock.');
 }
 
+
+// ---- Saplings: plant one on grass or dirt and it grows into an oak tree ----
+P.canPlaceSaplingAt = function(x, y, z){ const b = this.world.getBlock(x, y - 1, z); return b === 1 || b === 2; };
+const saplingDelay = ()=> (WORLD_TYPE === 'skyblock' ? (SKY_GROW_SECONDS[SKY_UP.grow] || 70) : 70) * (0.7 + Math.random() * 0.6);
+function trackSapling(g, x, y, z, id){
+  const m = g._saplings || (g._saplings = new Map()), k = x + ',' + y + ',' + z;
+  if(id === SAPLING_ID) m.set(k, { x, y, z, t: saplingDelay() }); else m.delete(k);
+}
+const syncBase = P.syncBlockChange;
+P.syncBlockChange = function(x, y, z, id){ trackSapling(this, x, y, z, id); return syncBase.apply(this, arguments); };
+P._saplingTick = function(delta){
+  const m = this._saplings;
+  if(!m || !m.size) return;
+  const w = this.world;
+  for(const [k, sp] of [...m]){
+    sp.t -= delta;
+    if(sp.t > 0) continue;
+    if(w.getBlock(sp.x, sp.y, sp.z) !== SAPLING_ID){ m.delete(k); continue; }
+    const below = w.getBlock(sp.x, sp.y - 1, sp.z);
+    if(below !== 1 && below !== 2){ sp.t = 20; continue; }          // the ground was removed: wait
+    const h = 4 + Math.floor(Math.random() * 2), cells = [];
+    let blocked = false;
+    for(let lx = -2; lx <= 2 && !blocked; lx++) for(let lz = -2; lz <= 2 && !blocked; lz++) for(let dy = 1; dy <= h + 1; dy++){
+      const id = treeBlock(lx, dy, lz, h);
+      if(!id) continue;
+      const wx = sp.x + lx, wy = sp.y + dy - 1, wz = sp.z + lz, cur = w.getBlock(wx, wy, wz);
+      if(id === 6){ if(!(cur === 0 || cur === SAPLING_ID || LEAF_IDS.has(cur))){ blocked = true; break; } cells.push([wx, wy, wz, id]); }
+      else if(cur === 0) cells.push([wx, wy, wz, id]);               // leaves only fill free air
+    }
+    if(blocked){ sp.t = 30; continue; }                               // no room for the trunk: try again later
+    m.delete(k);
+    for(const [wx, wy, wz, id] of cells){ w.setBlock(wx, wy, wz, id); this.markChunkRebuildsAround(wx, wy, wz); this.syncBlockChange(wx, wy, wz, id); }
+  }
+};
+
+// ---- Island upgrades (Skyblock): Island Size, Leaf Luck, Fast Growth. Costs are [item id, count] per level. ----
+// ids: 2 dirt, 4 cobblestone, 6 log, 113 iron ingot, 114 gold ingot, 116 coal, 124 apple
+const SKY_UPGRADES = [
+  { key: 'size', name: 'Island Size', desc: l => `Main island radius ${7 + 2 * l}`, costs: [
+      [[4, 48], [6, 8]], [[4, 96], [6, 16], [116, 16]], [[4, 160], [6, 24], [113, 8]], [[4, 256], [6, 32], [113, 16], [114, 4]] ] },
+  { key: 'luck', name: 'Leaf Luck', desc: l => `Leaves drop saplings x${SKY_LUCK[l]} as often`, costs: [
+      [[6, 16], [124, 4]], [[6, 32], [124, 8], [116, 8]], [[6, 64], [124, 16], [113, 8]] ] },
+  { key: 'grow', name: 'Fast Growth', desc: l => `Saplings grow in about ${SKY_GROW_SECONDS[l]} s`, costs: [
+      [[6, 16], [2, 16]], [[6, 32], [2, 32], [116, 8]], [[6, 64], [2, 64], [114, 8]] ] },
+];
+const itemLabel = id => String((ALL_DEFS[id] && ALL_DEFS[id].name) || id).replace(/_/g, ' ');
+function takeItem(g, id, n){
+  const c = g.inventoryCounts;
+  c[id] = (c[id] || 0) - n;
+  if(c[id] <= 0){
+    delete c[id];
+    const si = g.hotbar.indexOf(id);
+    if(si !== -1) g.hotbar[si] = 0;
+    if(g.selectedBlock === id) g.selectedBlock = 0;
+  }
+}
+// Fills in the new land after an Island Size purchase. Only air in already-generated chunks is touched (your builds stay);
+// chunks that are not loaded yet are generated at the new size, and the level is saved with the island.
+function growIsland(g){
+  const w = g.world, main = SKY_ISLANDS[0], R = main.R + 2 * SKY_UP.size, reach = Math.ceil(R * 1.4) + 2, depth = main.depth + 2 * SKY_UP.size, S = CHUNK_SIZE;
+  for(let x = -reach; x <= reach; x++) for(let z = -reach; z <= reach; z++) for(let y = SKY_FLOOR_Y - depth - 1; y <= SKY_FLOOR_Y; y++){
+    const id = skyIslandBlock(x, y, z);
+    if(!id || w.getBlock(x, y, z) !== 0) continue;
+    const ch = w.getChunk(Math.floor(x / S), Math.floor(y / S), Math.floor(z / S));
+    if(ch && ch.generated) w.setBlock(x, y, z, id);
+  }
+}
+const upPanel = el('div', { id: 'upgradePanel' });
+Object.assign(upPanel.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
+upPanel.innerHTML = '<div class="panel-box" style="max-width:580px;width:92%;max-height:86vh;overflow:auto"><h2>Island Upgrades</h2><div id="upList"></div><button class="vf-btn" id="upClose">Close</button></div>';
+document.body.appendChild(upPanel);
+const closeUpgrades = ()=>{ upPanel.style.display = 'none'; if(gameInstance && gameInstance.canvas) gameInstance.canvas.focus(); };
+$('upClose').addEventListener('click', closeUpgrades);
+upPanel.addEventListener('click', e=>{ if(e.target === upPanel) closeUpgrades(); });
+function renderUpgrades(g){
+  const box = $('upList');
+  box.innerHTML = '';
+  for(const u of SKY_UPGRADES){
+    const lvl = SKY_UP[u.key], max = SKY_UP_MAX[u.key], maxed = lvl >= max, row = el('div');
+    row.style.cssText = 'border:1px solid #2c3550;border-radius:8px;padding:10px;margin-bottom:10px;background:rgba(20,26,44,.85);text-align:left';
+    const head = el('div', { textContent: `${u.name}  (level ${lvl}/${max})` });
+    head.style.cssText = 'font-weight:bold;font-size:15px;margin-bottom:4px';
+    const now = el('div', { textContent: 'Now: ' + u.desc(lvl) });
+    now.style.cssText = 'font-size:12px;color:#9aa4c0';
+    row.append(head, now);
+    if(!maxed){
+      const nxt = el('div', { textContent: 'Next: ' + u.desc(lvl + 1) });
+      nxt.style.cssText = 'font-size:12px;color:#7fd4ff;margin-bottom:6px';
+      row.append(nxt);
+      let can = true;
+      const cost = el('div'); cost.style.cssText = 'font-size:12px;margin-bottom:8px';
+      for(const [id, n] of u.costs[lvl]){
+        const have = GAME_MODE === 'creative' ? n : (g.inventoryCounts[id] || 0), ok = have >= n;
+        if(!ok) can = false;
+        const chip = el('span', { textContent: `${itemLabel(id)} ${Math.min(have, 99999)}/${n}` });
+        chip.style.cssText = `display:inline-block;margin:0 8px 3px 0;color:${ok ? '#7bd88a' : '#ff8a8a'}`;
+        cost.append(chip);
+      }
+      const buy = el('button', { className: 'vf-btn' + (can ? ' green' : ''), textContent: can ? 'Upgrade' : 'Missing materials' });
+      buy.style.cssText = 'width:auto;padding:6px 14px;font-size:13px';
+      buy.addEventListener('click', ()=> buyUpgrade(g, u));
+      row.append(cost, buy);
+    } else row.append(el('div', { textContent: 'Maxed out' }));
+    box.append(row);
+  }
+}
+function buyUpgrade(g, u){
+  const lvl = SKY_UP[u.key];
+  if(lvl >= SKY_UP_MAX[u.key]) return;
+  const cost = u.costs[lvl];
+  if(GAME_MODE !== 'creative'){
+    if(cost.some(([id, n]) => (g.inventoryCounts[id] || 0) < n)){ g.showCenterMsg('Not enough materials', 1400); return; }
+    for(const [id, n] of cost) takeItem(g, id, n);
+    g.updateHotbarUI();
+    if($('inventoryPanel').style.display === 'flex') g._refreshAll();
+  }
+  SKY_UP[u.key] = lvl + 1;
+  if(u.key === 'size') growIsland(g);
+  g.showCenterMsg(`${u.name} upgraded to level ${lvl + 1}`, 2200);
+  g.saveWorld(false);
+  renderUpgrades(g);
+}
+function openUpgrades(g){
+  if(WORLD_TYPE !== 'skyblock'){ g._say('Island upgrades only exist on your Skyblock island.'); return; }
+  renderUpgrades(g);
+  upPanel.style.display = 'flex';
+  if(g.locked) document.exitPointerLock();
+}
+
 const archBase = P.checkArchCrossing;
 P.checkArchCrossing = function(delta){
   archBase.call(this, delta);
+  this._saplingTick(delta);
   if(WORLD_TYPE === 'hub'){
     const plan = hubPlan();
     if(!this._hubSigns) this._hubSigns = plan.labels.map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
@@ -17650,13 +17803,15 @@ P.checkArchCrossing = function(delta){
       if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35 && pad.key === 'skyblock') enterSkyblock(this);
     }
   } else if(WORLD_TYPE === 'skyblock'){
-    if(!this._hubSigns) this._hubSigns = [{ text:'MINEPLEX HUB', sub:'STEP ON THE PAD', x:-3.5, y:SKY_FLOOR_Y + 4, z:3.5, w:7, color:'#7fd4ff' }].map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
+    if(!this._hubSigns) this._hubSigns = [{ text:'MINEPLEX HUB', sub:'STEP ON THE PAD', x:-3.5, y:SKY_FLOOR_Y + 4, z:3.5, w:7, color:'#7fd4ff' }, { text:'UPGRADES', sub:'STEP ON THE PAD', x:-3.5, y:SKY_FLOOR_Y + 4, z:-0.5, w:7, color:'#6dffb0' }].map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
     if(this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
       teleport(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
       this.showCenterMsg('Back on your island', 1400);
     } else if(!this._travelling && !this.dead && this.onGround){
       const q = this.pos, pad = SKY_HUB_PAD;
       if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35) goHub(this);
+      const up = SKY_UP_PAD, onUp = q.x >= up.minX && q.x < up.maxX && q.z >= up.minZ && q.z < up.maxZ && Math.abs(q.y - up.topY) < 0.35;
+      if(onUp && !this._upLatch){ this._upLatch = true; openUpgrades(this); } else if(!onUp) this._upLatch = false;   // opens once per visit to the pad
     }
   }
 };
@@ -17672,14 +17827,21 @@ const hubHudBtn = el('button', { className: 'vf-btn', id: 'hubHudBtn', textConte
 Object.assign(hubHudBtn.style, { display: 'none', position: 'absolute', top: '58px', left: '10px', width: 'auto', padding: '8px 14px', fontSize: '13px', pointerEvents: 'auto', zIndex: '30' });
 $('hud').appendChild(hubHudBtn);
 hubHudBtn.addEventListener('click', ()=>{ if(gameInstance) goHub(gameInstance); });
+const upHudBtn = el('button', { className: 'vf-btn', id: 'upHudBtn', textContent: 'Upgrades' });
+Object.assign(upHudBtn.style, { display: 'none', position: 'absolute', top: '104px', left: '10px', width: 'auto', padding: '8px 14px', fontSize: '13px', pointerEvents: 'auto', zIndex: '30' });
+$('hud').appendChild(upHudBtn);
+upHudBtn.addEventListener('click', ()=>{ if(gameInstance) openUpgrades(gameInstance); });
 const startBase = P.start;
 P.start = function(){
   if(WORLD_TYPE === 'skyblock') this.respawnPos.set(SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
   hubReturnBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
   hubHudBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
+  upHudBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
+  this._saplings = new Map();
+  for(const k in this.blockDiffs){ if(this.blockDiffs[k] === SAPLING_ID){ const [x, y, z] = k.split('_').map(Number); trackSapling(this, x, y, z, SAPLING_ID); } }   // saplings from a saved world keep growing
   const r = startBase.apply(this, arguments);
   if(WORLD_TYPE === 'hub') this._say('Welcome to Mineplex! Step on the gold pad to open your own Skyblock island.');
-  else if(WORLD_TYPE === 'skyblock') this._say('This is your private island. Return to Mineplex with the Mineplex Hub button, the quartz pad, or /hub.');
+  else if(WORLD_TYPE === 'skyblock') this._say('This is your private island. Pads by spawn: quartz = Mineplex hub, green = upgrades (also the Upgrades button and /upgrades).');
   return r;
 };
 const base = P._adminCommand;
@@ -17698,6 +17860,7 @@ P._adminCommand = function(t){
     return true;
   }
   if(c==='/hub' || c==='/lobby'){ goHub(this); return true; }
+  if(c==='/upgrades'){ openUpgrades(this); return true; }
   if(!['/tp','/tphere','/give','/time','/pvp','/fill','/undo','/redo','/alwaysday','/peaceful'].includes(c)) return base.call(this, t);
   if(!this.canEditGamemodes()){ this._say('Only the server owner can do that.'); return true; }
   const one = name => { const m = ONLINE_MODE ? findPlayer(this,name) : []; if(m.length===1) return m[0][0]; this._say('Need exactly one player named ' + name); return null; };
@@ -17763,7 +17926,7 @@ P._initModeration = function(){
   }, warn);
 };
 CHAT_COMMANDS.push(...[['/wp','add|del|list name'],['/tp','Owner: x y z, x z, or player'],['/tphere','Owner: bring a player'],
-  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/hub','Return to the Mineplex hub'],['/undo','Owner: undo your last /fill'],['/redo','Owner: redo an undone /fill'],['/alwaysday','Owner: on|off'],['/peaceful','Owner: on|off'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
+  ['/give','Owner: [player] item [count]'],['/time','Owner: day|noon|night|midnight'],['/fill','Owner: x y z x y z [replace_only] block'],['/hub','Return to the Mineplex hub'],['/upgrades','Open the Skyblock island upgrades'],['/undo','Owner: undo your last /fill'],['/redo','Owner: redo an undone /fill'],['/alwaysday','Owner: on|off'],['/peaceful','Owner: on|off'],['/pvp','Owner: on|off']].map(([name,desc])=>({name,desc})));
 
 // gamepad (standard mapping). Releases only the keys it pressed itself.
 const held = new Set(); let prev = [], last = performance.now(), mining = false;
