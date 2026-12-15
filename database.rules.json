@@ -402,6 +402,13 @@
             ".validate": "newData.isBoolean() && newData.val() === true"
           }
         },
+        "beds": {
+          ".read": "(auth != null && root.child('worlds').child($room).child('meta/seed').exists()) && (!root.child('worlds').child($room).child('bans').child(auth.uid).exists() && (root.child('worlds').child($room).child('meta/worldType').val() !== 'skyblock' || root.child('worlds').child($room).child('meta/owner').val() === auth.uid || root.child('worlds').child($room).child('whitelist').child(root.child('uids').child(auth.uid).val()).exists()))",
+          "$bed": {
+            ".write": "(auth != null && root.child('worlds').child($room).child('meta/seed').exists()) && ((!newData.exists() && data.val() === auth.uid) || (newData.val() === auth.uid && !root.child('worlds').child($room).child('bans').child(auth.uid).exists() && (root.child('worlds').child($room).child('meta/worldType').val() !== 'skyblock' || root.child('worlds').child($room).child('meta/owner').val() === auth.uid || root.child('worlds').child($room).child('whitelist').child(root.child('uids').child(auth.uid).val()).exists()) && (!data.exists() || data.val() === auth.uid || !root.child('worlds').child($room).child('sleeping').child(data.val()).exists())))",
+            ".validate": "newData.isString() && newData.val() === auth.uid && $bed.matches(/^-?[0-9]+_-?[0-9]+_-?[0-9]+$/)"
+          }
+        },
         "clock": {
           ".read": "(auth != null && root.child('worlds').child($room).child('meta/seed').exists()) && (!root.child('worlds').child($room).child('bans').child(auth.uid).exists() && (root.child('worlds').child($room).child('meta/worldType').val() !== 'skyblock' || root.child('worlds').child($room).child('meta/owner').val() === auth.uid || root.child('worlds').child($room).child('whitelist').child(root.child('uids').child(auth.uid).val()).exists()))",
           "skip": {
