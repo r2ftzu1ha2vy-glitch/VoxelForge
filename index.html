@@ -1159,6 +1159,24 @@
     .vfSheet{padding:30px 14px 16px;}
   }
   @media (prefers-reduced-motion:reduce){ .vfSheet{animation:none;} }
+
+  /* Skyblock: one compact Island menu instead of a column of buttons down the left edge */
+  #islandMenuBtn{position:absolute; top:58px; left:10px; width:auto; margin:0; padding:8px 14px; font-size:13px; display:none; align-items:center; gap:6px; pointer-events:auto; z-index:30;}
+  #islandMenuBtn .ico{margin:0;}
+  #islandMenu{position:absolute; top:102px; left:10px; z-index:31; display:none; flex-direction:column; gap:6px; min-width:190px; padding:8px; background:#10141fee; border:2px solid var(--vf-line); border-radius:6px; box-shadow:0 8px 24px #000a; pointer-events:auto;}
+  #islandMenu.open{display:flex;}
+  body.chatting #islandMenuBtn, body.chatting #islandMenu{display:none !important;}
+  @media (pointer:coarse){
+    /* sits in the top bar, right after pause / settings / fullscreen */
+    #islandMenuBtn{
+      position:fixed; top:calc(8px + env(safe-area-inset-top,0px)); left:calc(8px + env(safe-area-inset-left,0px) + 3*(var(--mb) + 6px));
+      width:var(--mb); height:var(--mb); padding:0; justify-content:center; border-radius:10px;
+      font-size:calc(var(--mb)*.5); background:#0e111aaa; border:2px solid #ffffff55;
+    }
+    body.no-fsbtn #islandMenuBtn{left:calc(8px + env(safe-area-inset-left,0px) + 2*(var(--mb) + 6px));}
+    #islandMenuBtn .lbl{display:none;}
+    #islandMenu{position:fixed; top:calc(8px + env(safe-area-inset-top,0px) + var(--mb) + 8px); left:calc(8px + env(safe-area-inset-left,0px));}
+  }
 </style>
 </head>
 <body>
@@ -1724,6 +1742,7 @@
   <div class="mBar mBarLeft">
     <div class="mbtnSmall" id="pauseBtnMobile" aria-label="Menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></div>
     <div class="mbtnSmall" id="settingsBtnMobile" aria-label="Settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></div>
+    <div class="mbtnSmall" id="fsBtnMobile" role="button" aria-label="Enter fullscreen"></div>
   </div>
   <div class="mBar mBarRight">
     <div class="mbtnSmall" id="viewBtnMobile" aria-label="Camera view"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
@@ -16552,7 +16571,7 @@ function vfReturnToMenu(g){
     if(!ty){ ty = document.querySelector('#typeRow .modeBtn[data-wtype="default"]'); if(ty) ty.classList.add('selected'); }
     WORLD_TYPE = ty && ty.dataset.wtype ? ty.dataset.wtype : 'default';
   }
-  PENDING_LOAD = null; WORLD_CLOCK = null;
+  PENDING_LOAD = null; stopWorldClock();
   const sel = document.querySelector('#modeRow .modeBtn.selected');
   GAME_MODE = sel && sel.dataset.mode ? sel.dataset.mode : 'survival';
   const search = document.getElementById('invSearch'); if(search) search._wired = false;   // its listeners went with the session
@@ -16698,6 +16717,32 @@ async function wlAcquire(){
     sentinel.addEventListener('release', ()=>{ if(WL_SENTINEL === sentinel) WL_SENTINEL = null; });
   }catch(e){ /* unsupported, insecure context or denied: harmless */ }
 }
+
+// Fullscreen toggle for phones and tablets (top-left bar). The game enters fullscreen on launch, but a swipe or Back gesture can
+// leave it and there was no way back in. Hidden where the browser has no element fullscreen (iPhone Safari): nothing to toggle.
+(function(){
+  const btn = document.getElementById('fsBtnMobile');
+  if(!btn) return;
+  const de = document.documentElement;
+  if(!(de.requestFullscreen || de.webkitRequestFullscreen)){ btn.style.display = 'none'; document.body.classList.add('no-fsbtn'); return; }
+  const ICON_ENTER = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+  const ICON_EXIT  = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
+  const sync = ()=>{
+    const on = fsIsActive();
+    btn.innerHTML = on ? ICON_EXIT : ICON_ENTER;
+    btn.setAttribute('aria-label', on ? 'Exit fullscreen' : 'Enter fullscreen');
+  };
+  // 'click' (not touchstart): browsers only count touchend / click as the user gesture that fullscreen needs
+  btn.addEventListener('click', ()=>{
+    if(fsIsActive()){
+      FS_WANTED = false; FS_SYSTEM = false; fsDisarm();   // left on purpose, so the auto re-enter must not fight it
+      try{ const ex = document.exitFullscreen || document.webkitExitFullscreen; const p = ex && ex.call(document); if(p && p.catch) p.catch(()=>{}); }catch(e){}
+    } else enterFullscreen();
+  });
+  document.addEventListener('fullscreenchange', sync);
+  document.addEventListener('webkitfullscreenchange', sync);
+  sync();
+})();
 function wlRelease(){
   WL_WANTED = false;
   const sentinel = WL_SENTINEL; WL_SENTINEL = null;
@@ -16707,23 +16752,70 @@ function wlRelease(){
 // Shared day/night clock for online rooms. Every client derives dayTime from the
 // room's server-side creation time (meta/created, already required by the rules),
 // corrected by Firebase's measured clock skew, so all players see the same sun.
-// null = not online or the lookup failed -> the local free-running clock is used.
+// null = not online, or the lookup has not succeeded (yet) -> the local free-running clock is used meanwhile.
 let WORLD_CLOCK = null; // { created:ms (server time), offset:ms (server - local), skip:seconds of night everybody slept through }
-async function syncWorldClock(){
+let WORLD_CLOCK_TOKEN = 0;        // bumped on every start and stop, so a late answer for an old session is thrown away
+let WORLD_CLOCK_STOPOFFSET = null; // detaches the live .info/serverTimeOffset listener
+let WORLD_CLOCK_RETRY = null;      // timer of the background retry after a failed lookup
+
+// .info/serverTimeOffset only exists inside the client SDK (filled in by the connection handshake). get() asks the server's
+// data tree, which has no such path, so it can never return the real offset: a listener is the only way to read it.
+// The offset is kept live because the SDK re-measures it after a reconnect.
+function watchServerOffset(onValue){
+  const ref = fbDB.ref('.info/serverTimeOffset');
+  const cb = (snap)=>{ const v = snap.val(); if(typeof v === 'number' && Number.isFinite(v)) onValue(v); };   // null = not measured yet
+  ref.on('value', cb);
+  return ()=> ref.off('value', cb);
+}
+function stopWorldClock(){
+  WORLD_CLOCK_TOKEN++;
+  clearTimeout(WORLD_CLOCK_RETRY); WORLD_CLOCK_RETRY = null;
+  if(WORLD_CLOCK_STOPOFFSET){ try{ WORLD_CLOCK_STOPOFFSET(); }catch(e){} WORLD_CLOCK_STOPOFFSET = null; }
   WORLD_CLOCK = null;
+}
+// One lookup of this room's creation time and sleep skip. 'ok' | 'invalid' (read fine, no usable created: retrying cannot help) | 'error' (retry).
+async function loadWorldClock(token, offsetRef){
+  let cSnap, kSnap;
   try{
-    if(!ONLINE_MODE || typeof fbDB === 'undefined' || !fbDB) return;
-    const [cSnap, oSnap, kSnap] = await Promise.all([
+    [cSnap, kSnap] = await Promise.all([
       fbDB.ref(`worlds/${WORLD_ID}/meta/created`).get(),
-      fbDB.ref('.info/serverTimeOffset').get(),
       fbDB.ref(`worlds/${WORLD_ID}/clock/skip`).get().catch(()=>null) // missing/denied -> no skip yet
     ]);
-    const created = cSnap.val(), offset = oSnap.val(), skipV = kSnap ? kSnap.val() : null;
-    if(typeof created === 'number' && Number.isFinite(created) && created > 0){
-      WORLD_CLOCK = { created, offset: (typeof offset === 'number' && Number.isFinite(offset)) ? offset : 0,
-                      skip: (typeof skipV === 'number' && Number.isFinite(skipV) && skipV >= 0) ? skipV : 0 };
-    }
-  }catch(e){ console.warn('world clock sync failed, using local clock', e); }
+  }catch(e){ console.warn('world clock lookup failed, will retry', e); return 'error'; }
+  if(token !== WORLD_CLOCK_TOKEN) return 'ok';          // the session ended while we waited: nothing to publish
+  const created = cSnap.val(), skipV = kSnap ? kSnap.val() : null;
+  if(!(typeof created === 'number' && Number.isFinite(created) && created > 0)){ console.warn('world clock: this room has no usable meta/created, using the local clock'); return 'invalid'; }
+  WORLD_CLOCK = { created, offset: offsetRef.value ?? 0,
+                  skip: (typeof skipV === 'number' && Number.isFinite(skipV) && skipV >= 0) ? skipV : 0 };
+  return 'ok';
+}
+function scheduleWorldClockRetry(token, offsetRef, delay){
+  WORLD_CLOCK_RETRY = setTimeout(async ()=>{
+    if(token !== WORLD_CLOCK_TOKEN || WORLD_CLOCK) return;
+    const r = await loadWorldClock(token, offsetRef);
+    if(r === 'error' && token === WORLD_CLOCK_TOKEN) scheduleWorldClockRetry(token, offsetRef, Math.min(delay * 2, 30000));
+  }, delay);
+}
+async function syncWorldClock(){
+  stopWorldClock();
+  if(!ONLINE_MODE || typeof fbDB === 'undefined' || !fbDB) return;
+  const token = WORLD_CLOCK_TOKEN;
+  const offsetRef = { value: null };                    // server - local in ms, null until the SDK has measured it
+  let measured; const offsetReady = new Promise(res=>{ measured = res; });
+  WORLD_CLOCK_STOPOFFSET = watchServerOffset(v=>{
+    offsetRef.value = v;
+    if(WORLD_CLOCK && token === WORLD_CLOCK_TOKEN) WORLD_CLOCK.offset = v;   // follows later re-measurements
+    measured();
+  });
+  const r = await loadWorldClock(token, offsetRef);
+  if(token !== WORLD_CLOCK_TOKEN) return;
+  if(r === 'error'){ scheduleWorldClockRetry(token, offsetRef, 3000); return; }
+  // The handshake that measures the offset normally finishes before any read above can be answered; if it has not, wait a moment
+  // (the listener still corrects WORLD_CLOCK.offset later, so a timeout only means a short stretch on the device clock).
+  if(r === 'ok' && offsetRef.value === null){
+    await Promise.race([offsetReady, new Promise(res=> setTimeout(res, 4000))]);
+    if(token === WORLD_CLOCK_TOKEN && WORLD_CLOCK && offsetRef.value !== null) WORLD_CLOCK.offset = offsetRef.value;
+  }
 }
 
 // Online: who owns this server, and which gamemode (if any) the owner assigned to me. Runs before the Game is
@@ -18595,6 +18687,81 @@ const rsHudBtn = el('button', { className: 'vf-btn', id: 'rsHudBtn', textContent
 Object.assign(rsHudBtn.style, { display: 'none', position: 'absolute', top: '196px', left: '10px', width: 'auto', padding: '8px 14px', fontSize: '13px', pointerEvents: 'auto', zIndex: '30' });
 $('hud').appendChild(rsHudBtn);
 rsHudBtn.addEventListener('click', ()=>{ if(gameInstance) openRestart(gameInstance); });
+// In-game text dialog that replaces window.prompt(). Resolves to the typed text (trimmed), or null when cancelled.
+// validate(text) may return an error string (or a promise of one): it is shown inside the dialog and the dialog stays open.
+// The game's global key handler only ignores #invSearch, so every key event is stopped here, or typing E / C / Q / Enter
+// would toggle the inventory, crafting, drop items or open chat.
+function vfAsk({ title, hint = '', placeholder = '', okText = 'OK', maxLength = 64, upper = false, validate = null }){
+  return new Promise(resolve=>{
+    const veil = el('div');
+    veil.style.cssText = 'position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;background:rgba(8,10,18,.72)';
+    const box = el('div', { className: 'panel-box' });
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
+    box.style.cssText = 'max-width:420px;width:92%';
+    const h = el('h2', { textContent: title });
+    const note = el('div', { textContent: hint }); note.style.cssText = 'font-size:12px;color:#9aa4c0;margin-bottom:10px;text-align:left';
+    const input = el('input', { className: 'vf-input', type: 'text', placeholder, maxLength });
+    input.autocomplete = 'off'; input.spellcheck = false; input.setAttribute('autocapitalize', upper ? 'characters' : 'off'); input.setAttribute('aria-label', title);
+    const err = el('div'); err.style.cssText = 'min-height:16px;font-size:12px;color:#ff8a8a;text-align:left;margin:-6px 0 8px';
+    const row = el('div', { className: 'menu-row' });
+    const cancel = el('button', { className: 'vf-btn', type: 'button', textContent: 'Cancel' });
+    const ok = el('button', { className: 'vf-btn primary', type: 'button', textContent: okText });
+    row.append(cancel, ok); box.append(h, note, input, err, row); veil.append(box);
+    let done = false, busy = false;
+    const finish = (v)=>{ if(done) return; done = true; veil.remove(); resolve(v); };
+    const submit = async ()=>{
+      if(busy || done) return;
+      let v = input.value.trim(); if(upper) v = v.toUpperCase();
+      if(!v){ err.style.color = '#ff8a8a'; err.textContent = 'Type something first.'; input.focus(); return; }
+      if(validate){
+        let msg = '';
+        try{
+          const r = validate(v);
+          if(r && typeof r.then === 'function'){ busy = true; ok.disabled = true; err.style.color = '#9aa4c0'; err.textContent = 'Checking...'; msg = await r; }
+          else msg = r;
+        }catch(e){ msg = 'Something went wrong. Try again.'; }
+        busy = false; ok.disabled = false;
+        if(done) return;                                   // cancelled while checking
+        if(msg){ err.style.color = '#ff8a8a'; err.textContent = msg; input.focus(); return; }
+      }
+      finish(v);
+    };
+    input.addEventListener('input', ()=>{
+      err.textContent = '';
+      if(upper){ const at = input.selectionStart; input.value = input.value.toUpperCase(); try{ input.setSelectionRange(at, at); }catch(e){} }
+    });
+    veil.addEventListener('keydown', e=>{
+      e.stopPropagation();
+      if(e.key === 'Enter'){ e.preventDefault(); submit(); }
+      else if(e.key === 'Escape'){ e.preventDefault(); finish(null); }
+    });
+    veil.addEventListener('keyup', e=> e.stopPropagation());
+    veil.addEventListener('click', e=>{ if(e.target === veil) finish(null); });
+    cancel.addEventListener('click', ()=> finish(null));
+    ok.addEventListener('click', submit);
+    document.body.appendChild(veil);
+    setTimeout(()=> input.focus(), 30);
+  });
+}
+
+// ---- Island menu: one compact button (top-left on desktop, in the top bar on phones) holds the island actions ----
+const islandMenuBtn = el('button', { className: 'vf-btn', id: 'islandMenuBtn', type: 'button' });
+islandMenuBtn.innerHTML = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-5h4v5"/></svg><span class="lbl">Island</span>';
+islandMenuBtn.setAttribute('aria-label', 'Island menu'); islandMenuBtn.setAttribute('aria-haspopup', 'true'); islandMenuBtn.setAttribute('aria-expanded', 'false');
+const islandMenu = el('div', { id: 'islandMenu' });
+const setIslandMenu = (open)=>{ islandMenu.classList.toggle('open', open); islandMenuBtn.setAttribute('aria-expanded', String(open)); };
+const closeIslandMenu = ()=> setIslandMenu(false);
+// the three actions keep their own handlers and their per-world show/hide; they just live in the menu now
+for(const b of [hubHudBtn, upHudBtn, rsHudBtn]){
+  b.style.cssText = 'display:none;position:static;width:100%;margin:0;padding:10px 14px;font-size:13px;text-align:left';
+  islandMenu.appendChild(b);
+  b.addEventListener('click', closeIslandMenu);
+}
+$('hud').append(islandMenuBtn, islandMenu);
+islandMenuBtn.addEventListener('click', ()=> setIslandMenu(!islandMenu.classList.contains('open')));
+document.addEventListener('pointerdown', e=>{ if(islandMenu.classList.contains('open') && !islandMenu.contains(e.target) && !islandMenuBtn.contains(e.target)) closeIslandMenu(); });
+document.addEventListener('keydown', e=>{ if(e.key === 'Escape') closeIslandMenu(); }, true);
+
 // ---- Island whitelist: the owner's panel, the /whitelist and /visit commands, and the live listeners ----
 const wlPanel = el('div', { id: 'whitelistPanel' });
 Object.assign(wlPanel.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
@@ -18767,12 +18934,19 @@ document.body.appendChild(shPanel);
 const closeSkyHub = ()=>{ shPanel.style.display = 'none'; if(gameInstance && gameInstance.canvas) gameInstance.canvas.focus(); };
 $('shClose').addEventListener('click', closeSkyHub);
 shPanel.addEventListener('click', e=>{ if(e.target === shPanel) closeSkyHub(); });
-$('shById').addEventListener('click', ()=>{
+$('shById').addEventListener('click', async ()=>{
   const g = gameInstance;
   if(!g) return;
-  const fid = String(prompt('Friend ID of the island owner (8 characters)') || '').trim().toUpperCase();
+  const fid = await vfAsk({
+    title: 'Visit an island', okText: 'Visit', placeholder: 'Friend ID', maxLength: 8, upper: true,
+    hint: 'Type the friend ID of the island owner (8 characters). You can only enter if they put you on their whitelist.',
+    validate: async (v)=>{
+      if(!ISLAND_FID_RE.test(v)) return 'That is not a valid friend ID. It has 8 characters.';
+      if(!(await islandOwnerName(v))) return 'No player was found for that friend ID. Check it and your connection.';
+      return '';
+    }
+  });
   if(!fid) return;
-  if(!ISLAND_FID_RE.test(fid)){ g._say('That is not a valid friend ID.'); return; }
   closeSkyHub(); visitIsland(g, fid);
 });
 function renderSkyHub(g){
@@ -18800,13 +18974,26 @@ P.initMultiplayer = function(){
   if(WORLD_TYPE === 'skyblock' && ONLINE_MODE) islandNetStart(this);
   return r;
 };
-const wlHudBtn = el('button', { className: 'vf-btn', id: 'wlHudBtn', textContent: 'Whitelist' });
-Object.assign(wlHudBtn.style, { display: 'none', position: 'absolute', top: '150px', left: '10px', width: 'auto', padding: '8px 14px', fontSize: '13px', pointerEvents: 'auto', zIndex: '30' });
-$('hud').appendChild(wlHudBtn);
-wlHudBtn.addEventListener('click', ()=>{ if(gameInstance) openWhitelist(gameInstance); });
-$('wlAddId').addEventListener('click', ()=>{
-  const raw = prompt('Friend ID of the player to add (8 characters)');
-  if(raw && gameInstance) whitelistAdd(gameInstance, raw);
+$('wlAddId').addEventListener('click', async ()=>{
+  const g = gameInstance;
+  if(!g) return;
+  const raw = await vfAsk({
+    title: 'Add to whitelist', okText: 'Add', placeholder: 'Friend ID or name', maxLength: 24,
+    hint: 'Type a friend ID (8 characters) or the exact name of one of your friends. They can then visit and build on your island.',
+    validate: async (v)=>{
+      let msg = '';
+      const wl = g._whitelist || {};
+      const friends = FriendsNet.view().friends.map(f => ({ id: f.id, name: f.name }));
+      const fid = resolveFriendId({ _say: m => { msg = m; } }, v, friends);   // same lookup as /whitelist add, but the reason is shown in the dialog
+      if(!fid) return msg || 'Type a friend ID or a friend\'s name.';
+      if(fid === PLAYER_ID) return 'That is you: the owner never needs the whitelist.';
+      if(wl[fid]) return `${wl[fid].name} is already on the whitelist.`;
+      if(Object.keys(wl).length >= WHITELIST_MAX) return `The whitelist is full (${WHITELIST_MAX}). Remove someone first.`;
+      if(!(await islandOwnerName(fid))) return 'No player was found for that friend ID. Check it and your connection.';
+      return '';
+    }
+  });
+  if(raw) whitelistAdd(g, raw);
 });
 const startBase = P.start;
 P.start = function(){
@@ -18816,15 +19003,16 @@ P.start = function(){
   hubHudBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
   upHudBtn.style.display = WORLD_TYPE === 'skyblock' && !visiting ? '' : 'none';
   rsHudBtn.style.display = WORLD_TYPE === 'skyblock' && !visiting ? '' : 'none';
-  wlHudBtn.style.display = isIslandOwner() ? '' : 'none';
+  islandMenuBtn.style.display = WORLD_TYPE === 'skyblock' ? 'inline-flex' : 'none';
+  closeIslandMenu();
   this._saplings = new Map();
   for(const k in this.blockDiffs){ if(this.blockDiffs[k] === SAPLING_ID){ const [x, y, z] = k.split('_').map(Number); trackSapling(this, x, y, z, SAPLING_ID); } }   // saplings from a saved world keep growing
   const r = startBase.apply(this, arguments);
   if(WORLD_TYPE === 'hub') this._say('Welcome to Mineplex! Step on the gold pad to open your own Skyblock island.');
-  else if(visiting) islandOwnerName(WORLD_ID).then(n => this._say(`You are visiting ${n ? n + "'s" : 'an'} island. You can build here, but only the owner can buy upgrades. Use the Mineplex Hub button or /hub to leave.`));
+  else if(visiting) islandOwnerName(WORLD_ID).then(n => this._say(`You are visiting ${n ? n + "'s" : 'an'} island. You can build here, but only the owner can buy upgrades. Use the Island menu or /hub to leave.`));
   else if(WORLD_TYPE === 'skyblock') this._say(ONLINE_MODE
-    ? `This is your island. Only players on your whitelist can visit (Whitelist button or /whitelist). Your friend ID is ${PLAYER_ID}. The stone island to the east is your mining area (plank bridge). The green pad on the bridge islet to the north opens upgrades; the portal on the south islet visits friends' islands. Use the Mineplex Hub button or /hub to go back.`
-    : 'This is your offline island copy: nobody can visit it. The stone island to the east is your mining area (plank bridge). The green pad on the bridge islet to the north opens upgrades (also the Upgrades button and /upgrades). Use the Mineplex Hub button or /hub to go back.');
+    ? `This is your island. Only players on your whitelist can visit (use /whitelist). Your friend ID is ${PLAYER_ID}. The stone island to the east is your mining area (plank bridge). The green pad on the bridge islet to the north opens upgrades; the portal on the south islet visits friends' islands. Use the Island menu or /hub to go back.`
+    : 'This is your offline island copy: nobody can visit it. The stone island to the east is your mining area (plank bridge). The green pad on the bridge islet to the north opens upgrades (also the Island menu and /upgrades). Use the Island menu or /hub to go back.');
   return r;
 };
 const base = P._adminCommand;
