@@ -2544,6 +2544,7 @@ const ITEMS = {
   139: { name:'diamond_leggings', isItem:true, icon:'diamond_leggings', armorSlot:'legs', armorTier:'diamond', defense:6, durability:495 },
   140: { name:'diamond_boots', isItem:true, icon:'diamond_boots', armorSlot:'feet', armorTier:'diamond', defense:3, durability:429 },
   141: { name:'carver', isItem:true, icon:'carver', carver:true },
+  142: { name:'shears', isItem:true, tool:'shears', tier:0, durability:238, icon:'shears' },   // leaves only drop as blocks when broken with these
 };
 // Merge ITEMS into a combined lookup so BLOCKS[id] and ITEMS[id] can both be
 // resolved with one table where convenient (definitions, not the placeable list).
@@ -2768,16 +2769,19 @@ const SHAPE2 = (function(){
     return flip ? b.map(mirrorY) : b;
   };
   const stairIds = {};
+  // stair -> the full block whose art it uses (the same idea as SLAB_FULL below): a stair always looks like the block it is cut from
+  const STAIR_FULL_NAME = { 22:'stone', 23:'planks', 242:'cobblestone', 243:'stone_bricks', 244:'brick', 245:'sandstone', 246:'quartz_block', 247:'spruce_planks', 248:'birch_planks', 249:'acacia_planks', 250:'dark_oak_planks' };
+  const blockIdByNameEnum = n=>{ for(const k in BLOCKS) if(BLOCKS[k].name===n) return +k; return 0; };
   STAIR_BASES.forEach(base=>{
-    const bd = BLOCKS[base];
+    const bd = BLOCKS[base], full = blockIdByNameEnum(STAIR_FULL_NAME[base]) || base;
     if(base!==22 && base!==23){ bd.transparent = true; bd.boxes = stairBoxes('st',0,false); bd.dropId = base; }
     for(let flip=0; flip<2; flip++) for(let f=0; f<4; f++) for(const sh of SHAPES){
-      const meta = { stairBase:base, facing:f, flip:!!flip, shape:sh, boxes:stairBoxes(sh,f,!!flip), texFrom:base, dropId:base, solid:true, transparent:true };
+      const meta = { stairBase:base, facing:f, flip:!!flip, shape:sh, boxes:stairBoxes(sh,f,!!flip), texFrom:full, dropId:base, solid:true, transparent:true };
       let id;
       if(sh==='st' && (base===22 || base===23)) id = SHAPE.stairs(base,f,!!flip);       // keep the ids existing worlds already use
       else if(sh==='st' && f===0 && !flip && base!==22 && base!==23) id = base;
       else id = hide(bd, meta);
-      if(id===base || sh==='st' && (base===22 || base===23)) Object.assign(BLOCKS[id], { stairBase:base, facing:f, flip:!!flip, shape:sh, dropId:base });
+      if(id===base || sh==='st' && (base===22 || base===23)) Object.assign(BLOCKS[id], { stairBase:base, facing:f, flip:!!flip, shape:sh, dropId:base, texFrom:full });
       stairIds[base+'_'+f+'_'+flip+'_'+sh] = id;
     }
   });
@@ -7239,6 +7243,7 @@ const RECIPES = [
   { pattern:[[4,4,4],[0,100,0],[0,100,0]], out:{id:102,count:1} },
   // iron pickaxe
   { pattern:[[113,113,113],[0,100,0],[0,100,0]], out:{id:103,count:1} },
+  { pattern:[[0,113,0],[113,0,0],[0,0,0]], out:{id:142,count:1} },   // shears: two iron ingots on a diagonal
   // wood axe
   { pattern:[[8,8,0],[8,100,0],[0,100,0]], out:{id:104,count:1} },
   { pattern:[[0,8,8],[0,100,8],[0,100,0]], out:{id:104,count:1} },
@@ -10902,7 +10907,8 @@ class Game{
     if(def.tool && def.minTier!==undefined){
       canHarvest = heldItem && heldItem.tool===def.tool && heldItem.tier>=def.minTier;
     }
-    if(GAME_MODE==='creative' || canHarvest){
+    const leafNoDrop = LEAF_IDS.has(m.id) && !(heldItem && heldItem.tool==='shears');   // leaves need shears to drop as a block; the sapling / apple / banana / stick chance below stays
+    if((GAME_MODE==='creative' || canHarvest) && !leafNoDrop){
       const dropId = oreDropFor(m.id) || m.id;
       if(GAME_MODE === 'creative'){
         // creative: breaking a block gives nothing; take blocks from the inventory instead
@@ -14908,6 +14914,14 @@ function positionTooltip(e){
 // Simple flat 2D icon painters for hand items (tools, ingots, sticks) that
 // aren't placeable blocks, so they don't need a pseudo-3D cube icon.
 const ItemIconPainters = {
+  shears(ctx){
+    ctx.lineCap='round'; ctx.lineWidth=3; ctx.strokeStyle='#dcdce4';
+    ctx.beginPath(); ctx.moveTo(9,4); ctx.lineTo(21,21); ctx.stroke();      // the two crossed blades
+    ctx.beginPath(); ctx.moveTo(23,4); ctx.lineTo(11,21); ctx.stroke();
+    ctx.lineWidth=2.5; ctx.strokeStyle='#c0392b';                            // red ring handles
+    ctx.beginPath(); ctx.arc(21,25,3.6,0,Math.PI*2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(11,25,3.6,0,Math.PI*2); ctx.stroke();
+  },
   stick(ctx){
     ctx.strokeStyle='#8a5a35'; ctx.lineWidth=3; ctx.lineCap='round';
     ctx.beginPath(); ctx.moveTo(6,26); ctx.lineTo(26,6); ctx.stroke();
