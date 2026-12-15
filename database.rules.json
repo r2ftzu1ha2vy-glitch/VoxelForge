@@ -47,6 +47,9 @@
             "grow": {
               ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3 && newData.val() % 1 === 0"
             },
+            "ore": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4 && newData.val() % 1 === 0"
+            },
             "$other": {
               ".validate": false
             }
