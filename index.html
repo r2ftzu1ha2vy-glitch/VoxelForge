@@ -11326,28 +11326,29 @@ class Game{
     playSfxUrl(open ? DOOR_OPEN_SOUND_URL : DOOR_CLOSE_SOUND_URL);
     this._setShaped(x,y,z, SHAPE2.trap(b.trapBase, b.trapSide, b.trapTop, open));
   }
+  // A bed is two blocks. Its claim key is the FOOT cell, whichever half was clicked.
+  _bedKey(x,y,z){
+    const d = BLOCKS[this.world.getBlock(x,y,z)];
+    if(!d || !d.bedPart) return null;
+    let fx = x, fz = z;
+    if(d.bedPart === 'head'){ const [dx,dz] = SHAPE.bedOff(d.facing); fx = x - dx; fz = z - dz; }
+    return `${fx}_${y}_${fz}`;
+  }
+  _nameOfPlayer(uid){
+    const p = this.otherPlayers && this.otherPlayers.get(uid);
+    return (p && p.name) || 'Another player';
+  }
   _useBed(x,y,z){
     this.bedPos = {x,y,z};
     this.respawnPos.set(x+0.5, y+0.6, z+0.5);
-    const t = this.dayTime;
+    const t = this.dayTime, night = t < 0.25 || t > 0.75;
     if(ONLINE_MODE && WORLD_CLOCK){
       // the clock is shared by everyone in the room: the night is only skipped once EVERY player is in bed
-      if(this.sleeping){
-        this._wakeUp('manual');
-      } else if(t < 0.25 || t > 0.75){
-        this.sleeping = true;
-        this._sleepBed = {x,y,z};
-        this._sleepPos = {x:this.pos.x, y:this.pos.y, z:this.pos.z};
-        this._sleepT = 0;
-        this._skipWarned = false;
-        this._setSleepFlag(true);
-        this.addChatLine('System', 'Spawn point set. You are sleeping. Move away or click the bed again to get up.', false);
-        this._announceSleep();
-        this._checkAllAsleep();
-      } else {
-        this.addChatLine('System', 'Spawn point set. You can only sleep at night.', false);
-      }
-    } else if(t < 0.25 || t > 0.75){ // night: skip to morning
+      if(this.sleeping){ this._wakeUp('manual'); return; }
+      if(this._sleepPending) return;   // a bed claim is still on its way to the database
+      if(!night){ this.addChatLine('System', 'Spawn point set. You can only sleep at night.', false); return; }
+      this._beginSleep(x,y,z);
+    } else if(night){ // night: skip to morning
       this.dayTime = 0.27;
       this.isNight = false;
       this.addChatLine('System', 'You slept through the night. Spawn point set.', false);
@@ -11355,30 +11356,95 @@ class Game{
       this.addChatLine('System', 'Spawn point set. You can only sleep at night.', false);
     }
   }
+  // Multiplayer: claim the bed and raise my "sleeping" flag in ONE atomic database write. The database rules only let
+  // the write through while the bed is free (or its holder is no longer asleep), so two players can never share a bed.
+  async _beginSleep(x,y,z){
+    const key = this._bedKey(x,y,z);
+    if(!key || !fbDB || !fbUID) return;
+    const room = WORLD_ID;
+    this._sleepPending = true;
+    try{
+      await this._publishSleep(room, key);
+    }catch(err){
+      await this._explainSleepDenied(room, key, err);
+      return;
+    }finally{
+      this._sleepPending = false;
+    }
+    if(!ONLINE_MODE || room !== WORLD_ID || this.dead){ this._unpublishSleep(room, key); return; } // left the room or died while the claim was in flight
+    this.sleeping = true;
+    this._sleepBedKey = key;
+    this._sleepBed = {x,y,z};
+    this._sleepPos = {x:this.pos.x, y:this.pos.y, z:this.pos.z};
+    this._sleepT = 0;
+    this._skipWarned = false;
+    this.addChatLine('System', 'Spawn point set. You are sleeping. Move away or click the bed again to get up.', false);
+    this._announceSleep();
+    this._checkAllAsleep();
+  }
+  _publishSleep(room, key){
+    const base = fbDB.ref(`worlds/${room}`);
+    const s = base.child(`sleeping/${fbUID}`), b = base.child(`beds/${key}`);
+    s.onDisconnect().remove().catch(()=>{});
+    b.onDisconnect().remove().catch(()=>{});
+    return base.update({ [`sleeping/${fbUID}`]: true, [`beds/${key}`]: fbUID }).catch(err=>{
+      s.onDisconnect().cancel().catch(()=>{});
+      b.onDisconnect().cancel().catch(()=>{});
+      throw err;
+    });
+  }
+  _unpublishSleep(room, key){
+    if(!fbDB || !fbUID) return;
+    const base = fbDB.ref(`worlds/${room}`);
+    const s = base.child(`sleeping/${fbUID}`);
+    s.onDisconnect().cancel().catch(()=>{}); s.remove().catch(()=>{});
+    if(key){
+      const b = base.child(`beds/${key}`);
+      b.onDisconnect().cancel().catch(()=>{}); b.remove().catch(()=>{});   // the rules only let me remove my own claim
+    }
+  }
+  async _explainSleepDenied(room, key, err){
+    let holder = null;
+    try{ holder = (await fbDB.ref(`worlds/${room}/beds/${key}`).get()).val(); }catch(e){}
+    if(typeof holder === 'string' && holder !== fbUID){
+      this.addChatLine('System', `${this._nameOfPlayer(holder)} is already sleeping in this bed.`, false);
+    } else {
+      console.warn('sleep write rejected by the database rules', err);
+      this.addChatLine('System', 'Could not sleep: deploy the updated database rules ("beds" and "sleeping").', false);
+    }
+  }
   /* ---- multiplayer sleep: the night is skipped only when every player in the room is in bed ----
      Each sleeper publishes worlds/<room>/sleeping/<uid> = true. Once all present players are
      asleep, one client runs a transaction that adds the remaining night to worlds/<room>/clock/skip;
      every client adds that to the shared clock, so everybody wakes at the same morning. */
+  // on: re-assert my sleeping flag and bed claim (after a reconnect removed them); off: withdraw both.
   _setSleepFlag(on){
     if(!ONLINE_MODE || !fbDB || !fbUID) return;
-    const r = fbDB.ref(`worlds/${WORLD_ID}/sleeping/${fbUID}`);
     if(on){
-      r.onDisconnect().remove();
-      r.set(true).catch(err=>{
-        console.warn('sleeping flag rejected by database rules', err);
-        this.sleeping = false;
-        this.addChatLine('System', 'Could not sleep: add the "sleeping" and "clock" rules to your database rules.', false);
+      const key = this._sleepBedKey; if(!key) return;
+      this._publishSleep(WORLD_ID, key).catch(err=>{
+        console.warn('could not re-assert sleep after reconnecting', err);
+        this._wakeUp('taken');   // somebody else took the bed while I was offline
       });
     } else {
-      r.onDisconnect().cancel();
-      r.remove().catch(()=>{});
+      const key = this._sleepBedKey; this._sleepBedKey = null;
+      this._unpublishSleep(WORLD_ID, key);
     }
   }
   _wakeUp(reason){
     if(!this.sleeping) return;
     this.sleeping = false;
     this._setSleepFlag(false);
-    this.addChatLine('System', reason === 'morning' ? 'Good morning!' : 'You got out of bed.', false);
+    if(this._skipWatch){ clearTimeout(this._skipWatch); this._skipWatch = null; }
+    const why = {
+      morning:'Good morning!',
+      manual:'You got out of bed.',
+      bed:'You got out of bed: the bed is gone.',
+      moved:'You got out of bed: you moved away from it.',
+      hurt:'You got out of bed: you were hurt.',
+      taken:'You got out of bed: the bed was taken while you were offline.'
+    };
+    this.addChatLine('System', why[reason] || 'You got out of bed.', false);
   }
   _sleepCounts(){
     // players whose presence has not updated for 45s (frozen tab, locked phone) are not waited for
@@ -14112,9 +14178,8 @@ class Game{
       fbDB.ref(`${base}/meta/seed`).off();
       fbDB.ref(`${base}/modes`).off();
       fbDB.ref(`${base}/defaultMode`).off();
-      const mySleep = fbDB.ref(`${base}/sleeping/${fbUID}`);
-      mySleep.onDisconnect().cancel(); mySleep.remove().catch(()=>{});
-      this.sleeping = false; this._sleepers = new Set();
+      this._setSleepFlag(false);   // withdraws my sleeping flag and my bed claim
+      this.sleeping = false; this._sleepPending = false; this._sleepers = new Set();
       fbDB.ref(`${base}/hits/${fbUID}`).off();
       fbDB.ref(`${base}/mobhits/${fbUID}`).off();
       const myMobs = fbDB.ref(`${base}/mobs/${fbUID}`);
@@ -18492,6 +18557,7 @@ function refreshMine(g, oldOre, newOre){
   for(const c of SKY_MINE_CELLS){
     const was = skyMineOre(c.dx, oldOre), now = skyMineOre(c.dx, newOre), cur = w.getBlock(c.x, c.y, c.z);
     if(was === now || !(cur === was || cur === 0)) continue;
+    if(cur === 0 && g._mineCellOccupied(c)) continue;   // empty with somebody standing in it: _mineTick fills it with the new tier once they step out
     w.setBlock(c.x, c.y, c.z, now);
     g.markChunkRebuildsAround(c.x, c.y, c.z);
     g.syncBlockChange(c.x, c.y, c.z, now);
@@ -18499,19 +18565,35 @@ function refreshMine(g, oldOre, newOre){
   if(g._mineWait) g._mineWait.clear();
 }
 // The mining area refills itself: a cell found empty waits SKY_MINE_RESPAWN seconds, then gets the block its column has at the current Ore
-// level. It waits longer while a player stands in the cell, and it skips cells whose chunk is not generated yet. Any client that sees the
+// level. It waits longer while ANY player in the room stands in the cell, and it skips cells whose chunk is not generated yet. Any client that sees the
 // gap does this; they all write the same block, so it does no harm.
+// True while any player's body overlaps this cell of the mining area. Every client runs the refill, so each one has to look at ALL players,
+// not only at itself. Other players are taken at their published position (target) and at the smoothed one they are drawn at (current),
+// with a margin for network delay. Someone whose presence has not updated for 45 s (frozen tab) is ignored, like in the sleep count.
+P._mineCellOccupied = function(c){
+  const hw = this.width / 2 + 0.5 + 0.05, cx = c.x + 0.5, cz = c.z + 0.5;
+  const hits = (p, hm, vm)=> Math.abs(p.x - cx) < hw + hm && Math.abs(p.z - cz) < hw + hm && p.y < c.y + 1 + vm && p.y + this.height + vm > c.y;
+  if(hits(this.pos, 0, 0)) return true;
+  if(this.otherPlayers){
+    const now = performance.now();
+    for(const p of this.otherPlayers.values()){
+      if(now - (p.lastSeen || now) > 45000) continue;
+      if((p.target && hits(p.target, 0.35, 0.1)) || (p.current && hits(p.current, 0.35, 0.1))) return true;
+    }
+  }
+  return false;
+};
 P._mineTick = function(delta){
   this._mineClock = (this._mineClock || 0) + delta;
   if(this._mineClock < 0.25) return;
   const dt = this._mineClock; this._mineClock = 0;
-  const wait = this._mineWait || (this._mineWait = new Map()), w = this.world, S = CHUNK_SIZE, q = this.pos;
+  const wait = this._mineWait || (this._mineWait = new Map()), w = this.world, S = CHUNK_SIZE;
   for(const c of SKY_MINE_CELLS){
     const key = c.x + ',' + c.z, ch = w.getChunk(Math.floor(c.x / S), Math.floor(c.y / S), Math.floor(c.z / S));
     if(!ch || !ch.generated || w.getBlock(c.x, c.y, c.z) !== 0){ wait.delete(key); continue; }
     const t = (wait.has(key) ? wait.get(key) : SKY_MINE_RESPAWN) - dt;
     if(t > 0){ wait.set(key, t); continue; }
-    if(Math.abs(q.x - (c.x + 0.5)) < 0.8 && Math.abs(q.z - (c.z + 0.5)) < 0.8 && q.y < c.y + 1 && q.y + 1.8 > c.y){ wait.set(key, 0.5); continue; }
+    if(this._mineCellOccupied(c)){ wait.set(key, 0.5); continue; }
     wait.delete(key);
     const id = skyMineOre(c.dx, SKY_UP.ore);
     w.setBlock(c.x, c.y, c.z, id);
