@@ -8085,6 +8085,68 @@ async function badAppleLoad(){
   return (_badAppleClip = { w:hd.w, h:hd.h, fps:hd.fps, count:hd.count, frameBytes, deltas });
 }
 
+// The song that goes with the frames. It is the master clock while it plays: the screen shows the frame for song.time(),
+// so picture and sound cannot drift. The file is searched for in these places, first hit wins.
+const BADAPPLE_SONG_URLS = ['assets/badapple.mp3', 'assets/Sounds/badapple.mp3', 'assets/music/badapple.mp3', 'assets/Music/badapple.mp3', 'badapple.mp3'];
+
+// Resolves to a ready Audio element for the first url that loads, or null when none does.
+function badAppleFindSong(urls){
+  const tryOne = (url)=> new Promise(res=>{
+    const a = new Audio(); let done = false;
+    const fin = (ok)=>{ if(done) return; done = true; clearTimeout(t); if(!ok){ a.removeAttribute('src'); try{ a.load(); }catch(e){} } res(ok ? a : null); };
+    const t = setTimeout(()=>fin(false), 8000);
+    a.preload = 'auto';
+    a.addEventListener('loadedmetadata', ()=>fin(true), { once:true });
+    a.addEventListener('error', ()=>fin(false), { once:true });
+    a.src = url;
+  });
+  return (async ()=>{ for(const u of urls){ const a = await tryOne(u); if(a) return a; } return null; })();
+}
+
+class BadAppleSong{
+  constructor(){
+    this.audio = null; this.url = null;
+    this.state = 'loading';       // loading -> ready | missing;  ready -> starting -> playing | blocked;  any -> stopped
+    this.holding = false;         // true while the background playlist is held back by us
+    this._heldPause = false;
+    this._vis = ()=> this.setHeld(document.hidden);
+    document.addEventListener('visibilitychange', this._vis);
+    badAppleFindSong(BADAPPLE_SONG_URLS).then(a=>{
+      if(this.state === 'stopped'){ if(a){ a.removeAttribute('src'); try{ a.load(); }catch(e){} } return; }
+      if(!a){ this.state = 'missing'; return; }
+      this.audio = a; this.url = a.currentSrc || a.src; this.state = 'ready';
+    });
+  }
+  start(){
+    if(this.state !== 'ready') return;
+    this.state = 'starting';
+    if(window.vfMusic){ window.vfMusic.hold(); this.holding = true; }
+    const a = this.audio;
+    a.currentTime = 0; this._applyVolume();
+    a.play().then(()=>{ if(this.state === 'starting') this.state = 'playing'; })
+            .catch(()=>{ if(this.state === 'starting') this.state = 'blocked'; this._release(); });
+  }
+  _applyVolume(){ if(this.audio) this.audio.volume = window.vfMusic ? Math.max(0, Math.min(1, window.vfMusic.volume() / 100)) : 0.35; }
+  // true while the song is actually sounding, so its clock can be trusted
+  get active(){ return this.state === 'playing' && !!this.audio && !this.audio.paused && !this.audio.ended; }
+  get finished(){ return this.state === 'playing' && !!this.audio && this.audio.ended; }
+  time(){ return this.audio ? this.audio.currentTime : 0; }
+  // pause or resume with the game (pause menu, hidden tab); the picture stops too because its clock is the song
+  setHeld(h){
+    const a = this.audio;
+    if(!a || this.state !== 'playing') return;
+    if(h && !a.paused){ a.pause(); this._heldPause = true; }
+    else if(!h && this._heldPause){ this._heldPause = false; this._applyVolume(); a.play().catch(()=>{}); }
+  }
+  _release(){ if(this.holding){ this.holding = false; if(window.vfMusic) window.vfMusic.release(); } }
+  stop(){
+    document.removeEventListener('visibilitychange', this._vis);
+    this.state = 'stopped';
+    if(this.audio){ this.audio.pause(); this.audio.removeAttribute('src'); try{ this.audio.load(); }catch(e){} this.audio = null; }
+    this._release();
+  }
+}
+
 class BadAppleScreen{
   constructor(game, clip){
     this.game = game; this.clip = clip;
@@ -8093,6 +8155,7 @@ class BadAppleScreen{
     this.cells = [];                              // { x,y,z, col,row (0,0 = top-left as the player sees it), orig = block it replaced }
     this.face = 0;                                // carve face index (CARVE_FACES) that looks back at the player
     this.state = 'waiting'; this.t = 0; this.wait = 0; this.frame = -1; this.done = false;
+    this.song = new BadAppleSong();
   }
   // Places the pumpkin wall and its carving entries. Returns null on success, otherwise the reason it could not.
   build(){
@@ -8155,9 +8218,16 @@ class BadAppleScreen{
       mgr.nudge();
       const ready = this.wait >= 0.8 && this.cells.every(c=>{ const e = mgr.get(c.x,c.y,c.z); return e && e.mesh.visible; });
       if(!ready && this.wait < 5) return;
+      if(this.song.state === 'loading' && this.wait < 12) return;      // give the song a moment to be found
+      if(this.song.state === 'missing') this.game._say('Bad Apple song not found. Put it at ' + BADAPPLE_SONG_URLS[0] + ' (playing without sound).');
       this.state = 'playing'; this.t = 0;
+      this.song.start();
     }
-    this.t += delta;
+    const song = this.song;
+    if(song.state === 'starting') return;                              // hold on frame 0 until the song really sounds
+    if(song.finished){ this.stop(); this.game._say('Bad Apple finished.'); return; }
+    if(song.active) this.t = song.time(); else if(song.state !== 'playing') this.t += delta;   // song clock when sounding, own clock when silent
+    else return;                                                       // song paused (pause menu / hidden tab): picture waits with it
     if(this.t * clip.fps >= clip.count){ this.stop(); this.game._say('Bad Apple finished.'); return; }
     const target = Math.floor(this.t * clip.fps);
     let moved = false;
@@ -8184,6 +8254,7 @@ class BadAppleScreen{
   stop(){
     if(this.done) return;
     this.done = true;
+    if(this.song) this.song.stop();
     const g = this.game, w = g.world;
     for(const c of this.cells) g.carvings.forget(c.x,c.y,c.z);
     this._setAll((this.edits || []).filter(c=> w.getBlock(c.x,c.y,c.z) === c.id), c=> c.orig);
@@ -9233,7 +9304,7 @@ class Game{
       if(this._quitting) return;
       const s = new BadAppleScreen(this, clip);
       const err = s.build();
-      if(err){ this._say(err); return; }
+      if(err){ s.song.stop(); this._say(err); return; }
       this.badApple = s;
       this._say('Bad Apple: ' + clip.count + ' frames on a ' + s.cols + ' x ' + s.rows + ' pumpkin wall, ' + BADAPPLE_DIST + ' blocks ahead.' + (ONLINE_MODE ? ' Only you see the animation.' : ''));
     }catch(e){
@@ -14785,6 +14856,7 @@ class Game{
 
         if(this.invulnT>0) this.invulnT = Math.max(0, this.invulnT-delta);
         if((this.paused || this.dead) && this._mineLoopKey) this.stopMineLoop();
+        if(this.badApple) this.badApple.song.setHeld(this.paused);   // the song stops with the pause menu, the picture follows its clock
         if(this.dead && !this.paused){ if(this._cine) this._updateRespawnCine(delta); else this._updateDeathCam(delta); }
 
         if(!this.paused && !this.dead){
@@ -17802,7 +17874,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
   try{ const v = localStorage.getItem('vf_music_vol'); if(v!==null && !isNaN(+v)) vol = Math.max(0, Math.min(100, +v)); }catch(e){}
   audio.volume = vol/100;
   let idx = Math.floor(Math.random()*TRACKS.length);  // start somewhere different each visit
-  let started = false, wantPlay = false, loading = null;
+  let started = false, wantPlay = false, loading = null, held = false;   // held: the Bad Apple song owns the speakers
 
   // Point the player at track i (or the next one that exists in that direction).
   function load(i, dir){
@@ -17823,7 +17895,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
     return loading;
   }
   function play(){
-    if(vol===0 || !audio.getAttribute('src')) return Promise.resolve(false);
+    if(held || vol===0 || !audio.getAttribute('src')) return Promise.resolve(false);
     return audio.play().then(()=>{ started = true; remove(); return true; }).catch(()=>false);
   }
   async function step(dir){
@@ -17851,7 +17923,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
 
   // pause when the tab is hidden, resume when it is back
   document.addEventListener('visibilitychange', ()=>{
-    if(document.hidden) audio.pause(); else if(started && vol>0) audio.play().catch(()=>{});
+    if(document.hidden) audio.pause(); else if(started && vol>0 && !held) audio.play().catch(()=>{});
   });
 
   const sl = document.getElementById('musicSlider'), val = document.getElementById('musicVal');
@@ -17860,12 +17932,17 @@ window.addEventListener('DOMContentLoaded', ()=>{
     sl.addEventListener('input', ()=>{
       vol = +sl.value; audio.volume = vol/100; if(val) val.textContent = vol;
       try{ localStorage.setItem('vf_music_vol', String(vol)); }catch(e){}
-      if(vol===0) audio.pause(); else if(audio.paused){ wantPlay = true; play(); }
+      if(vol===0) audio.pause(); else if(audio.paused && !held){ wantPlay = true; play(); }
     });
   }
   const prev = document.getElementById('musicPrev'), next = document.getElementById('musicNext');
   if(prev) prev.addEventListener('click', ()=> step(-1));
   if(next) next.addEventListener('click', ()=> step(+1));
+  window.vfMusic = {
+    volume(){ return vol; },                                   // 0..100, the same slider the playlist uses
+    hold(){ held = true; audio.pause(); },
+    release(){ held = false; if(started && vol>0) audio.play().catch(()=>{}); },
+  };
 })();
 </script>
 <script>
