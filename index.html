@@ -3428,8 +3428,8 @@ self.onmessage = function(e){
     }
   }
   get isAsync(){ return this.workers.length > 0; }
-  get maxInflight(){ return this.isAsync ? this.workers.length*3 : 1; }
-  get perFrame(){ return this.isAsync ? this.workers.length*2 : 1; }
+  get maxInflight(){ return this.isAsync ? this.workers.length*6 : 1; }
+  get perFrame(){ return this.isAsync ? this.workers.length*4 : 1; }
 
   request(job){
     if(!this.isAsync){
@@ -7509,6 +7509,7 @@ const CHAT_COMMANDS = [
   { name:'/help',    desc:'List commands' },
   { name:'/locate',  desc:'Find the nearest biome, e.g. /locate jungle' },
   { name:'/pos',     desc:'Show your coordinates' },
+  { name:'/badapple', desc:'Play Bad Apple on a wall of carved pumpkins (/badapple stop)' },
   { name:'/clear',   desc:'Clear the chat window' },
   { name:'/gamemode', desc:'survival|creative [player]' },
   { name:'/keepinventory', desc:'on|off' },
@@ -7688,7 +7689,11 @@ class CarveManager{
   }
   paint(e){
     e.ctx.clearRect(0, 0, e.canvas.width, e.canvas.height);
-    for(let f=0; f<e.def.faces.length; f++) paintCarveFace(e.ctx, e.faces[f], f*CARVE_RES, 0, 1, e.def.cut);
+    for(let f=0; f<e.def.faces.length; f++){
+      // the /badapple screen draws the pumpkin skin itself at full brightness, so the picture reads in shade and at night too
+      if(e.litTile && e.lit === f) e.ctx.drawImage(e.litTile, f*CARVE_RES, 0);
+      paintCarveFace(e.ctx, e.faces[f], f*CARVE_RES, 0, 1, e.def.cut);
+    }
     e.tex.needsUpdate = true;
   }
   _drop(k, e){
@@ -7705,6 +7710,12 @@ class CarveManager{
     this.paint(e);
     this._sync(k, str);
   }
+  // Entries flagged `ephemeral` (the /badapple screen) are drawn exactly like real carvings but are never saved or synced.
+  forget(x,y,z){
+    const k = CarveManager.key(x,y,z), e = this.entries.get(k);
+    if(e) this._drop(k, e);
+  }
+  nudge(){ this._t = 0.5; }   // run the visibility pass on the next frame instead of waiting for the half-second tick
   // Block was broken/replaced: forget its carving (and tell the room when we are the one who did it).
   clearAt(x,y,z, sync){
     const k = CarveManager.key(x,y,z), e = this.entries.get(k);
@@ -7723,6 +7734,7 @@ class CarveManager{
     if(parts.length !== 3 || parts.some(n=> !Number.isInteger(n))) return;
     const [x,y,z] = parts;
     const cur = this.entries.get(k);
+    if(cur && cur.ephemeral) return;                                  // the local /badapple screen owns this block while it plays
     if(str == null){ if(cur){ this._drop(k, cur); if(this.onChanged) this.onChanged(null, k); } return; }
     if(cur && carveEncode(cur.def, cur.faces) === str) return;       // echo of our own write
     const d = carveDecode(str);
@@ -7735,7 +7747,7 @@ class CarveManager{
 
   serialize(){
     const out = {};
-    for(const [k,e] of this.entries){ const s = carveEncode(e.def, e.faces); if(s) out[k] = s; }
+    for(const [k,e] of this.entries){ if(e.ephemeral) continue; const s = carveEncode(e.def, e.faces); if(s) out[k] = s; }
     return out;
   }
   load(obj){
@@ -7805,6 +7817,8 @@ class CarverEditor{
 
   open(x,y,z, def, face){
     const g = this.game;
+    const live = g.carvings.get(x,y,z);
+    if(live && live.ephemeral){ g.showCenterMsg('The Bad Apple screen cannot be carved (/badapple stop)', 1800); return; }
     this.entry = g.carvings.ensure(x,y,z, def);
     this.def = def;
     this.hitFace = face; this.face = face;
@@ -8022,6 +8036,161 @@ class CarverEditor{
   }
 }
 
+/* =========================================================================
+   BAD APPLE  (/badapple)
+   Builds a wall of pumpkins in front of the player and plays the clip on it by rewriting every pumpkin's carving each
+   frame. The wall size comes from the frame file: the shipped assets/badapple.bin is 64 x 48 carve pixels, so 4 x 3
+   pumpkins (the 4:3 of the video). The carving overlay is the normal CarveManager one, flagged `ephemeral`, so nothing
+   is saved or synced: online, other players only see the plain pumpkins and each player runs /badapple for themselves.
+   The blocks the wall replaced are put back when it ends. Dark pixels of the video are the carved ones.
+   assets/badapple.bin is made by tools/make_badapple.py (the file layout is documented there).
+========================================================================= */
+const BADAPPLE_URL = 'assets/badapple.bin';
+const BADAPPLE_DIST = 6;                      // blocks from the player to the screen
+const BADAPPLE_PX = { min:16, max:256 }, BADAPPLE_MAX_FRAMES = 100000;
+
+// Pure: check the 16 byte header. Returns { w, h, fps, count, body } or throws an Error that says what is wrong.
+function badAppleParseHeader(u8){
+  if(!(u8 instanceof Uint8Array) || u8.length < 17) throw new Error('file too short');
+  if(u8[0] !== 0x42 || u8[1] !== 0x41 || u8[2] !== 0x44 || u8[3] !== 0x41) throw new Error('not a Bad Apple frame file');
+  if(u8[4] !== 1) throw new Error('unsupported version ' + u8[4]);
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const w = dv.getUint16(6, true), h = dv.getUint16(8, true), fps = dv.getUint16(10, true), count = dv.getUint32(12, true);
+  if(w % CARVE_RES || h % CARVE_RES || w < BADAPPLE_PX.min || h < BADAPPLE_PX.min || w > BADAPPLE_PX.max || h > BADAPPLE_PX.max) throw new Error('bad picture size ' + w + 'x' + h);
+  if(fps < 1 || fps > 120) throw new Error('bad frame rate ' + fps);
+  if(count < 1 || count > BADAPPLE_MAX_FRAMES) throw new Error('bad frame count ' + count);
+  return { w, h, fps, count, body: u8.subarray(16) };
+}
+async function badAppleInflate(body){
+  if(typeof DecompressionStream === 'undefined') throw new Error('this browser has no DecompressionStream');
+  const stream = new Blob([body]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+// Pure: carve bit (1 = carved) of picture pixel (x,y) in a packed frame (row-major, most significant bit first).
+function badAppleBit(cur, w, x, y){ const p = y*w + x; return (cur[p >> 3] >> (7 - (p & 7))) & 1; }
+// Pure: XOR the stored delta of frame `index` into `cur`, turning the previous frame into that frame.
+function badAppleStep(cur, deltas, frameBytes, index){
+  const o = index * frameBytes;
+  for(let i=0; i<frameBytes; i++) cur[i] ^= deltas[o + i];
+}
+let _badAppleClip = null;
+async function badAppleLoad(){
+  if(_badAppleClip) return _badAppleClip;
+  const res = await fetch(BADAPPLE_URL);
+  if(!res.ok) throw new Error(BADAPPLE_URL + ' is missing (HTTP ' + res.status + '); build it with tools/make_badapple.py');
+  const hd = badAppleParseHeader(new Uint8Array(await res.arrayBuffer()));
+  const deltas = await badAppleInflate(hd.body);
+  const frameBytes = hd.w * hd.h / 8;
+  if(deltas.length !== frameBytes * hd.count) throw new Error('frame data has the wrong length');
+  return (_badAppleClip = { w:hd.w, h:hd.h, fps:hd.fps, count:hd.count, frameBytes, deltas });
+}
+
+class BadAppleScreen{
+  constructor(game, clip){
+    this.game = game; this.clip = clip;
+    this.cols = clip.w / CARVE_RES; this.rows = clip.h / CARVE_RES;
+    this.cur = new Uint8Array(clip.frameBytes);   // the frame on screen, packed
+    this.cells = [];                              // { x,y,z, col,row (0,0 = top-left as the player sees it), orig = block it replaced }
+    this.face = 0;                                // carve face index (CARVE_FACES) that looks back at the player
+    this.state = 'waiting'; this.t = 0; this.wait = 0; this.frame = -1; this.done = false;
+  }
+  // Places the pumpkin wall and its carving entries. Returns null on success, otherwise the reason it could not.
+  build(){
+    const g = this.game, w = g.world;
+    const L = SHAPE.facingOf(g.getLookRay().dir);          // way the player faces: 0 -z, 1 +x, 2 +z, 3 -x
+    this.face = (L + 2) % 4;
+    const F = CARVE_FACES[this.face], ahead = CARVE_FACES[L].n;
+    const px = Math.floor(g.pos.x), pz = Math.floor(g.pos.z), by = Math.floor(g.pos.y), left = Math.floor(this.cols / 2);
+    if(by < MIN_Y || by + this.rows - 1 > MAX_Y) return 'No room for the screen here (world height).';
+    // The screen is the last slice; every slice between it and the player is a viewing corridor, cleared for the show if it is solid.
+    const edits = [], cells = [];   // edits: { x,y,z, orig, id } every cell that changes; cells: the pumpkins that carry the picture
+    for(let d=1; d<=BADAPPLE_DIST; d++){
+      for(let row=0; row<this.rows; row++){
+        for(let col=0; col<this.cols; col++){
+          const o = col - left, x = px + ahead[0]*d + F.r[0]*o, z = pz + ahead[2]*d + F.r[2]*o, y = by + (this.rows - 1 - row);
+          const orig = w.getBlock(x,y,z), id = d === BADAPPLE_DIST ? 39 : 0;
+          if(CARVABLE[orig] && g.carvings.get(x,y,z)) return 'A carved pumpkin is in the way of the screen at ' + x + ' ' + y + ' ' + z + '.';
+          const c = { x, y, z, orig, id, col, row };
+          if(id === 39) cells.push(c);
+          if(orig !== id) edits.push(c);
+        }
+      }
+    }
+    this._setAll(edits, c=> c.id);
+    const tile = this._skinTile();
+    for(const c of cells){
+      const e = g.carvings.ensure(c.x,c.y,c.z, CARVABLE[39]);
+      e.ephemeral = true; e.lit = this.face; e.litTile = tile;
+      g.carvings.paint(e);
+    }
+    this.cells = cells; this.edits = edits;
+    return null;
+  }
+  // The pumpkin side texture as a CARVE_RES x CARVE_RES canvas, cut from the block atlas the same way the carver editor does.
+  _skinTile(){
+    const c = document.createElement('canvas'); c.width = c.height = CARVE_RES;
+    const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+    try{
+      const r = BlockAtlas.rect(CARVABLE[39].baseKey());
+      x.drawImage(BlockAtlas.texture.image, r[0]*ATLAS_SIZE, (1-r[3])*ATLAS_SIZE, ATLAS_TILE, ATLAS_TILE, 0, 0, CARVE_RES, CARVE_RES);
+    }catch(err){ x.fillStyle = '#d3801f'; x.fillRect(0, 0, CARVE_RES, CARVE_RES); }
+    return c;
+  }
+  // Sets every listed cell to pick(cell) with falling blocks and liquids held still, then queues the chunk rebuilds and the sync.
+  _setAll(list, pick){
+    const g = this.game, w = g.world, noFall = w._noFall;
+    w._noFall = true;                       // sand above a cleared cell must not drop into the corridor
+    try{
+      for(const c of list){
+        const id = pick(c);
+        w.setBlock(c.x,c.y,c.z,id); g.markChunkRebuildsAround(c.x,c.y,c.z); g.syncBlockChange(c.x,c.y,c.z,id);
+      }
+    }finally{ w._noFall = noFall; }
+  }
+  update(delta){
+    if(this.done) return;
+    const mgr = this.game.carvings, clip = this.clip;
+    if(this.state === 'waiting'){   // hold on a blank wall until the pumpkins are meshed (the chunks were just edited) and on screen
+      this.wait += delta;
+      mgr.nudge();
+      const ready = this.wait >= 0.8 && this.cells.every(c=>{ const e = mgr.get(c.x,c.y,c.z); return e && e.mesh.visible; });
+      if(!ready && this.wait < 5) return;
+      this.state = 'playing'; this.t = 0;
+    }
+    this.t += delta;
+    if(this.t * clip.fps >= clip.count){ this.stop(); this.game._say('Bad Apple finished.'); return; }
+    const target = Math.floor(this.t * clip.fps);
+    let moved = false;
+    if(this.frame < 0){ badAppleStep(this.cur, clip.deltas, clip.frameBytes, 0); this.frame = 0; moved = true; }
+    while(this.frame < target){ this.frame++; badAppleStep(this.cur, clip.deltas, clip.frameBytes, this.frame); moved = true; }
+    if(moved) this._paint();
+  }
+  _paint(){
+    const mgr = this.game.carvings, w = this.clip.w;
+    for(const c of this.cells){
+      const e = mgr.get(c.x,c.y,c.z);
+      if(!e || !e.ephemeral) continue;                    // broken or replaced by the player
+      const bits = e.faces[this.face];                    // CARVABLE[39].faces is [0,1,2,3], so the slot index is the face index
+      let changed = false;
+      for(let ly=0; ly<CARVE_RES; ly++) for(let lx=0; lx<CARVE_RES; lx++){
+        const v = badAppleBit(this.cur, w, c.col*CARVE_RES + lx, c.row*CARVE_RES + ly), i = ly*CARVE_RES + lx;
+        if(bits[i] !== v){ bits[i] = v; changed = true; }
+      }
+      if(changed) mgr.paint(e);
+    }
+  }
+  // Ends the show: drops the carvings and puts back every block the screen and corridor replaced
+  // (a cell the player has changed since is left alone).
+  stop(){
+    if(this.done) return;
+    this.done = true;
+    const g = this.game, w = g.world;
+    for(const c of this.cells) g.carvings.forget(c.x,c.y,c.z);
+    this._setAll((this.edits || []).filter(c=> w.getBlock(c.x,c.y,c.z) === c.id), c=> c.orig);
+    if(g.badApple === this) g.badApple = null;
+  }
+}
+
 class Game{
   constructor(){
     RENDER_DISTANCE = SETTINGS.renderDistance;
@@ -8163,6 +8332,7 @@ class Game{
 
     // ---- carver: per-block carvings (pumpkin faces) + the pixel editor ----
     this.carvings = new CarveManager(this);
+    this.badApple = null;           // the running /badapple screen, if any
     this.carverEditor = new CarverEditor(this);
 
     this.spawnFound = false;
@@ -9037,11 +9207,39 @@ class Game{
       this.addChatLine('System', `You are at X ${this.pos.x.toFixed(1)}  Y ${this.pos.y.toFixed(1)}  Z ${this.pos.z.toFixed(1)}`);
       return true;
     }
+    if(low === '/badapple' || low.startsWith('/badapple ')){ this.handleBadAppleCommand(t); return true; }
     if(t.startsWith('/') && !low.startsWith('/locate') && t !== '/gR4Y_-P1LlaR5s'){
       this.addChatLine('System', 'Unknown command. Type /help for a list.');
       return true;
     }
     return false;
+  }
+
+  // "/badapple" builds the pumpkin screen in front of you and plays the clip; "/badapple stop" ends it early.
+  async handleBadAppleCommand(t){
+    const arg = (t.trim().split(/\s+/)[1] || '').toLowerCase();
+    if(arg === 'stop'){
+      if(this.badApple){ this.badApple.stop(); this._say('Bad Apple stopped.'); }
+      else this._say('Bad Apple is not playing.');
+      return;
+    }
+    if(arg){ this._say('Usage: /badapple   or   /badapple stop'); return; }
+    if(this.badApple || this._badAppleLoading){ this._say('Bad Apple is already running. /badapple stop ends it.'); return; }
+    if(this._buildLocked()){ this._buildDenied(); return; }
+    this._badAppleLoading = true;
+    this._say('Loading Bad Apple...');
+    try{
+      const clip = await badAppleLoad();
+      if(this._quitting) return;
+      const s = new BadAppleScreen(this, clip);
+      const err = s.build();
+      if(err){ this._say(err); return; }
+      this.badApple = s;
+      this._say('Bad Apple: ' + clip.count + ' frames on a ' + s.cols + ' x ' + s.rows + ' pumpkin wall, ' + BADAPPLE_DIST + ' blocks ahead.' + (ONLINE_MODE ? ' Only you see the animation.' : ''));
+    }catch(e){
+      console.warn('Bad Apple failed', e);
+      this._say('Bad Apple failed: ' + (e && e.message || e));
+    }finally{ this._badAppleLoading = false; }
   }
 
     sendChat(msg){
@@ -12450,6 +12648,7 @@ class Game{
 
   saveAndQuit(){
     if(this._quitting || this._quitSaving) return;
+    if(this.badApple) this.badApple.stop();   // put the blocks under the screen back before the world is saved
     if(ONLINE_MODE){
       try{ this.saveWorld(false); }catch(e){ console.warn('save threw', e); }
     } else if(!this._quitSaved){
@@ -13401,8 +13600,27 @@ class Game{
     for(let i=0; i<q.length;){
       if(q[i].urgent){ take(q.splice(i,1)[0]); } else i++;
     }
-    while(q.length && n < maxPerFrame){ take(q.shift()); n++; }
+    // capped by count and by time, so a burst of finished chunks never costs a long frame
+    const t0 = performance.now();
+    while(q.length && n < maxPerFrame){
+      take(q.shift()); n++;
+      if(performance.now() - t0 > 6) break;
+    }
     return n;
+  }
+  // A chunk with no blocks has no faces, so it never needs a worker round trip: give it an empty
+  // placeholder mesh (never attached to the scene) so the streamer counts it as done.
+  _chunkIsAir(chunk){
+    const b = chunk.blocks;
+    for(let i=0; i<b.length; i++) if(b[i] !== 0) return false;
+    return true;
+  }
+  _installEmptyMesh(chunk){
+    disposeChunkMesh(chunk);
+    const g = new THREE.Group();
+    g.userData.empty = true;
+    chunk.mesh = g;
+    chunk.dirty = false;
   }
 
   /* ---------------- Chunk streaming: only load/mesh what's near & visible ---------------- */
@@ -13417,6 +13635,7 @@ class Game{
   }
   _rebuildStreamCache(pcx, pcz){
     const rd = RENDER_DISTANCE;
+    const pcy = Math.floor(this.pos.y/CHUNK_SIZE);
     const columns = [];
     for(let dx=-rd; dx<=rd; dx++){
       for(let dz=-rd; dz<=rd; dz++){
@@ -13436,6 +13655,13 @@ class Game{
         needed.add(chunkKey(cx,cy,cz));
       }
     }
+    // Nearest first in 3D (not column by column): the layers around the player's own height are generated and
+    // meshed before the deep underground and high-sky layers of the same column.
+    chunks.sort((a,b)=>{
+      const da = (a.cx-pcx)*(a.cx-pcx) + (a.cz-pcz)*(a.cz-pcz) + (a.cy-pcy)*(a.cy-pcy);
+      const db = (b.cx-pcx)*(b.cx-pcx) + (b.cz-pcz)*(b.cz-pcz) + (b.cy-pcy)*(b.cy-pcy);
+      return da - db;
+    });
     // Free far chunks: beyond rd+2 the mesh is disposed (rebuilt on demand);
     // the rd..rd+2 ring just leaves the scene so walking back and forth at the
     // border does not thrash meshing.
@@ -13446,7 +13672,7 @@ class Game{
       if(dx*dx+dz*dz > keep2) disposeChunkMesh(chunk);
       else if(chunk.mesh.parent) this.chunkGroup.remove(chunk.mesh);
     }
-    this._stream = { pcx, pcz, rd, hi, chunks, needed, idle:false, seenVersion:-1, topVersion:this.world.columnTopVersion };
+    this._stream = { pcx, pcz, pcy, rd, hi, chunks, needed, idle:false, seenVersion:-1, topVersion:this.world.columnTopVersion };
     return this._stream;
   }
 
@@ -13466,11 +13692,12 @@ class Game{
         } else urgent.delete(c);
       }
     }
-    this._drainMeshResults(Math.min(3, this.meshPool.perFrame*2)); // a few GPU uploads per frame, not a burst
+    this._drainMeshResults(Math.min(8, this.meshPool.perFrame*2)); // a handful of GPU uploads per frame (also time-capped), not a burst
     const pcx = Math.floor(this.pos.x/CHUNK_SIZE);
     const pcz = Math.floor(this.pos.z/CHUNK_SIZE);
+    const pcy = Math.floor(this.pos.y/CHUNK_SIZE);
     let st = this._stream;
-    if(!st || st.pcx!==pcx || st.pcz!==pcz || st.rd!==RENDER_DISTANCE || st.hi!==this._streamHiCy() || st.topVersion!==this.world.columnTopVersion) st = this._rebuildStreamCache(pcx, pcz);
+    if(!st || st.pcx!==pcx || st.pcz!==pcz || st.pcy!==pcy || st.rd!==RENDER_DISTANCE || st.hi!==this._streamHiCy() || st.topVersion!==this.world.columnTopVersion) st = this._rebuildStreamCache(pcx, pcz);
 
     // Nothing to generate, mesh or attach and nothing edited since the last
     // full pass: skip the whole scan.
@@ -13495,11 +13722,12 @@ class Game{
       if(!chunk.generated){ pending = true; continue; }
       if(chunk._meshing){ pending = true; continue; }
       if(chunk.dirty || !chunk.mesh){
+        if(this._chunkIsAir(chunk)){ this._installEmptyMesh(chunk); continue; }   // nothing to draw: no worker job, no wait
         if(sent >= pool.perFrame || pool.inflight >= pool.maxInflight){ pending = true; continue; }
         sent++;
         pending = true;
         this._requestMesh(chunk).then(res=> this._meshReady.push({chunk, res}));
-      } else if(!chunk.mesh.parent){
+      } else if(!chunk.mesh.parent && !chunk.mesh.userData.empty){
         this.chunkGroup.add(chunk.mesh);
       }
     }
@@ -14601,6 +14829,7 @@ class Game{
         this._tickSleep(delta);
         if(!this.paused && !this.dead) this.updateMobs(delta);
         if(!this.paused) this.updateFurnaces(delta); // smelting ticks for every placed furnace, open or not
+        if(this.badApple) this.badApple.update(delta);   // before carvings.update, which it nudges while the screen waits for its chunk
         this.carvings.update(delta);
         if(!this.paused) this.updateFootsteps(delta);
 
