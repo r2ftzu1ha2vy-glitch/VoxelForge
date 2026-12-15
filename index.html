@@ -2099,10 +2099,10 @@ const TexturePainters = {
     paintNoise(ctx, '#e9edf2', seed, {variance:8, speckleChance:0.1, speckleColor:'#d3d9e0', speckleVariance:8});
     ctx.strokeStyle='rgba(0,0,0,0.3)'; ctx.lineWidth=1; ctx.strokeRect(1.5,1.5,TEX_SIZE-3,TEX_SIZE-3);
   },
-  bed_side(ctx, seed){ // red mattress edge over a wooden base
+  bed_side(ctx, seed){ // red mattress edge over a wooden base; the bed shows the TOP 9/16 of this tile (uvTop), so rows 0-8 are what you see
     paintNoise(ctx, '#9c7a44', seed, {variance:10});
-    ctx.fillStyle='#b5352f'; ctx.fillRect(0,0,TEX_SIZE,9);
-    ctx.fillStyle='rgba(0,0,0,0.3)'; ctx.fillRect(0,9,TEX_SIZE,1);
+    ctx.fillStyle='#b5352f'; ctx.fillRect(0,0,TEX_SIZE,2);
+    ctx.fillStyle='rgba(0,0,0,0.3)'; ctx.fillRect(0,2,TEX_SIZE,1);
   },
   stairs_stone(ctx, seed){ TexturePainters.stone(ctx, seed); },
   stairs_wood(ctx, seed){ TexturePainters.planks(ctx, seed); },
@@ -2178,13 +2178,14 @@ const TexturePainters = {
     // mostly transparent — a thin stick with a glowing tip, drawn on a
     // dark-alpha background so the face-culling/transparent block path
     // renders it as a slim silhouette rather than a full cube face.
+    // The torch block is a 2x8 box that shows columns 7-8, rows 8-15 of this tile (sides) and the centre 2x2 (top), so draw inside that.
     ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
     ctx.fillStyle = '#6b4a2a';
-    ctx.fillRect(TEX_SIZE/2-1, TEX_SIZE*0.35, 2, TEX_SIZE*0.6);
+    ctx.fillRect(7, 10, 2, 6);
     ctx.fillStyle = '#ffcf5c';
-    ctx.fillRect(TEX_SIZE/2-2, TEX_SIZE*0.15, 4, TEX_SIZE*0.28);
+    ctx.fillRect(7, 7, 2, 3);
     ctx.fillStyle = '#fff2c0';
-    ctx.fillRect(TEX_SIZE/2-1, TEX_SIZE*0.18, 2, TEX_SIZE*0.14);
+    ctx.fillRect(7, 7, 2, 2);
   },
   sapling(ctx, seed){
     ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
@@ -2377,7 +2378,7 @@ const BLOCKS = {
   38: {name:'melon', tex:{top:'melon', bottom:'melon', side:'melon'}, hardness:0.75},
   39: {name:'pumpkin', tex:{top:'pumpkin', bottom:'pumpkin', side:'pumpkin', front:'pumpkin_front'}, hardness:0.75},
   40: {name:'cactus', tex:{top:'cactus_top', bottom:'cactus_top', side:'cactus_side'}, hardness:0.8, tool:'axe'},
-  41: {name:'torch', tex:{all:'torch'}, transparent:true, hardness:0.1, light:14},
+  41: {name:'torch', tex:{all:'torch'}, transparent:true, boxes:[[0.4375,0,0.4375,0.5625,0.5,0.5625]], uvPos:true, hardness:0.1, light:14}, // box = 2px x 8px x 2px of a 16px cell; the faces show the tile at the same spot (columns 7-8, rows 8-15 on the sides)
   42: {name:'stone_bricks', tex:{all:'stairs_stone'}, hardness:1.75, tool:'pickaxe'},
   43: {name:'chest', tex:{top:'planks', bottom:'planks', side:'bookshelf'}, hardness:1.2, tool:'axe'},
   44: {name:'mossy_stone_bricks', tex:{all:'mossy_cobblestone'}, hardness:1.75, tool:'pickaxe'},
@@ -2403,7 +2404,7 @@ const BLOCKS = {
   61: {name:'volcanic_rock', tex:{all:'volcanic_rock'}, hardness:2.25, tool:'pickaxe'},
   62: {name:'test_block', tex:{all:'barrier'}, hardness:0, solid:false, transparent:true, renderInvisible:true, unbreakable:true, creativeOnly:true},
   // ---- bed (ids 100-159 are otherwise items) ----
-  150: {name:'bed', tex:{top:'bed_top_foot', bottom:'wood_top', side:'bed_side'}, transparent:true, hardness:0.4, tool:'axe'},
+  150: {name:'bed', tex:{top:'bed_top_foot', bottom:'wood_top', side:'bed_side'}, transparent:true, uvTop:true, hardness:0.4, tool:'axe'},
   // ---- wool 160-169, carpets 170-185 ----
   160: {name:'wool_orange', tex:{all:'wool_orange'}, hardness:0.3},
   161: {name:'wool_magenta', tex:{all:'wool_magenta'}, hardness:0.3},
@@ -2718,9 +2719,11 @@ const SHAPE = (function(){
   const bedBase = BLOCKS[150];
   const bedHeadBase = Object.assign({}, bedBase, { tex:{top:'bed_top_head', bottom:'wood_top', side:'bed_side'} });
   ids.bed = {};
+  let bedHeadId = 0; // first hidden head id: every head variant shares its art (and its 150_head_*.png)
   for(let f=0; f<4; f++){
     ids.bed['foot'+f] = f===0 ? 150 : hide(bedBase, { bedPart:'foot', facing:f, boxes:bedBoxes, texFrom:150, dropId:150 });
-    ids.bed['head'+f] = hide(bedHeadBase, { bedPart:'head', facing:f, boxes:bedBoxes, dropId:150 });
+    ids.bed['head'+f] = hide(bedHeadBase, Object.assign({ bedPart:'head', facing:f, boxes:bedBoxes, dropId:150 }, bedHeadId ? { texFrom:bedHeadId } : {}));
+    if(!bedHeadId) bedHeadId = ids.bed['head'+f];
   }
   Object.assign(bedBase, { bedPart:'foot', facing:0, boxes:bedBoxes, dropId:150 });
   // mirrored open doors (hinge on the other edge) for double doors; allocated last so existing ids never shift
@@ -2749,6 +2752,7 @@ const SHAPE = (function(){
   const FACE_OFF = [[0,-1],[1,0],[0,1],[-1,0]]; // [dx,dz] for facing 0..3 (matches facingOf)
   return {
     doorTopId,
+    bedHeadId,
     bed:(part,f)=> ids.bed[part+f],
     bedOff:(f)=> FACE_OFF[f],
     furnace:(f)=> ids.furnace[f],
@@ -2908,6 +2912,8 @@ const HARDCODED_BLOCK_TEXTURES = {};
   }
   // upper half of the door is a hidden block, so give it its own file: assets/blocks/21_top.png
   if(SHAPE.doorTopId) HARDCODED_BLOCK_TEXTURES[SHAPE.doorTopId] = { all: ASSET_DIR + '21_top.png' };
+  // pillow half of the bed: hidden ids, so give it its own files: assets/blocks/150_head_{top,bottom,side}.png
+  if(SHAPE.bedHeadId) HARDCODED_BLOCK_TEXTURES[SHAPE.bedHeadId] = { top: ASSET_DIR + '150_head_top.png', bottom: ASSET_DIR + '150_head_bottom.png', side: ASSET_DIR + '150_head_side.png' };
 })();
 function applyHardcodedBlockTextures(){
   for(const blockIdStr in HARDCODED_BLOCK_TEXTURES){
@@ -2998,7 +3004,11 @@ function paintNameForKey(key){
   const face = parts.pop();
   return faceTexName(+parts.join('_'), face);
 }
+// Painter names whose PNG alpha-0 pixels are see-through instead of black. Add a name here to opt another block in
+// (cut-out layers are double sided, so only list what needs it).
+const EXTRA_CUTOUT_PAINTS = new Set(['bed_top_foot','bed_top_head','bed_side','torch']);
 function layerForPaint(paintName){
+  if(EXTRA_CUTOUT_PAINTS.has(paintName)) return LAYER_CUTOUT;
   // cut-out: pixels with alpha 0 are see-through (leaves, and doors so PNG windows can be transparent)
   if(paintName === 'sapling' || paintName === 'leaves' || paintName.startsWith('leaves_') || paintName === 'door_wood' || paintName === 'door_wood_top') return LAYER_CUTOUT;
   if(paintName === 'glass' || paintName === 'water' || paintName.startsWith('stained_glass_')) return LAYER_TRANSPARENT;
@@ -3189,7 +3199,7 @@ function buildMesherTables(){
     lightRadius: TORCH_LIGHT_RADIUS,
     exists: new Uint8Array(N), transparent: new Uint8Array(N), liquid: new Uint8Array(N),
     family: new Uint8Array(N), isSource: new Uint8Array(N), invisible: new Uint8Array(N), leaf: new Uint8Array(N),
-    flow: new Float32Array(N), boxes: new Array(N).fill(null),
+    flow: new Float32Array(N), boxes: new Array(N).fill(null), uvTop: new Uint8Array(N),
     faceRect: new Float32Array(N*4*4), faceLayer: new Uint8Array(N*4), faceAlpha: new Float32Array(N*4),
     fnx: new Int8Array(N), fnz: new Int8Array(N), // direction of a block's 'front' face (0,0 = none)
     faces: FACE_DEFS.map(fd => ({
@@ -3202,6 +3212,7 @@ function buildMesherTables(){
     const id = +idStr, def = BLOCKS[idStr];
     T.exists[id] = 1;
     T.boxes[id] = def.boxes || null;
+    T.uvTop[id] = def.uvTop ? 1 : 0;
     T.transparent[id] = def.transparent ? 1 : 0;
     T.liquid[id] = def.liquid ? 1 : 0;
     T.family[id] = def.liquid ? familyId(def) : 0;
@@ -3236,7 +3247,7 @@ function vfMeshChunk(job, T){
   // Leaf shading: every leaf block directly above (up to LEAF_MAX) darkens this one by LEAF_STEP.
   // Stored in the vertex colour's green channel (red = baked torch light), see patchChunkShader.
   const LEAF_STEP = 0.13, LEAF_MAX = 5;
-  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz;
+  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz, uvTop = T.uvTop;
 
   const pos = [[],[],[]], nor = [[],[],[]], uvs = [[],[],[]], col = [[],[],[]], idx = [[],[],[]];
   const vc = [0,0,0];
@@ -3302,7 +3313,9 @@ function vfMeshChunk(job, T){
                 const vx = x+lx, vy = y+ly, vz = z+lz;
                 P.push(vx, vy, vz);
                 N.push(fd.nx, fd.ny, fd.nz);
-                U.push(u0 + (u1-u0)*Math.abs(lp[ua]-cn[ua]), v0 + (v1-v0)*Math.abs(lp[va]-cn[va]));
+                let vf = Math.abs(lp[va]-cn[va]);
+                if(uvTop[id] && va === 1) vf += 1 - q[4]; // side faces of uvTop blocks show the TOP slice of the tile (box top = tile top)
+                U.push(u0 + (u1-u0)*Math.abs(lp[ua]-cn[ua]), v0 + (v1-v0)*vf);
                 if(L){ const lit = torchLit(vx,vy,vz,fd.nx,fd.ny,fd.nz); C.push(1 + 4.2*lit, 1, 1); }
                 else C.push(1,1,1);
                 if(li === 2) C.push(fa[o]);
@@ -15590,7 +15603,15 @@ function buildShapeGeometry(blockId){
         pos.push((cn[0] ? q[3] : q[0]) - 0.5, (cn[1] ? q[4] : q[1]) - 0.5, (cn[2] ? q[5] : q[2]) - 0.5);
         nor.push(fd.normal[0], fd.normal[1], fd.normal[2]);
         const u = (k===2 || k===3) ? 1 : 0, v = (k===1 || k===2) ? 1 : 0;
-        uv.push(r[0] + (r[2]-r[0])*u, r[1] + (r[3]-r[1])*v);
+        const bh = q[4]-q[1];
+        let uu = u, vv = (b.uvTop && kinds[f]==='side') ? (1-bh) + v*bh : v; // uvTop: same top-slice crop as the world mesher
+        if(b.uvPos){ // uvPos: same position-in-tile mapping as the world mesher (the box shows the part of the tile at its own spot in the cell)
+          const c0 = fd.corners[0], lp = [cn[0] ? q[3] : q[0], cn[1] ? q[4] : q[1], cn[2] ? q[5] : q[2]];
+          let ua = 0, va = 0;
+          for(let a=0; a<3; a++){ if(fd.corners[3][a] !== c0[a]) ua = a; if(fd.corners[1][a] !== c0[a]) va = a; }
+          uu = Math.abs(lp[ua]-c0[ua]); vv = Math.abs(lp[va]-c0[va]);
+        }
+        uv.push(r[0] + (r[2]-r[0])*uu, r[1] + (r[3]-r[1])*vv);
       }
       idx.push(start, start+1, start+2, start, start+2, start+3);
     }
