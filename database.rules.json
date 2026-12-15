@@ -412,7 +412,7 @@
         "clock": {
           ".read": "(auth != null && root.child('worlds').child($room).child('meta/seed').exists()) && (!root.child('worlds').child($room).child('bans').child(auth.uid).exists() && (root.child('worlds').child($room).child('meta/worldType').val() !== 'skyblock' || root.child('worlds').child($room).child('meta/owner').val() === auth.uid || root.child('worlds').child($room).child('whitelist').child(root.child('uids').child(auth.uid).val()).exists()))",
           "skip": {
-            ".write": false,
+            ".write": "(auth != null && root.child('worlds').child($room).child('meta/seed').exists()) && !root.child('worlds').child($room).child('bans').child(auth.uid).exists() && (root.child('worlds').child($room).child('meta/worldType').val() !== 'skyblock' || root.child('worlds').child($room).child('meta/owner').val() === auth.uid || root.child('worlds').child($room).child('whitelist').child(root.child('uids').child(auth.uid).val()).exists()) && root.child('worlds').child($room).child('sleeping').child(auth.uid).val() === true && newData.isNumber() && newData.val() > (data.exists() ? data.val() : 0) && newData.val() <= (data.exists() ? data.val() : 0) + 600",
             ".validate": "newData.isNumber() && newData.val() >= 0"
           },
           "$other": {
