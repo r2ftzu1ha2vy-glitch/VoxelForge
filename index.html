@@ -3802,8 +3802,8 @@ const SKY_FLOOR_Y = 64;                             // island grass layer; playe
 const SKY_SURFACE_Y = SKY_FLOOR_Y + 1;
 const SKY_SEED = 8675309;
 const SAPLING_ID = 269;
-const SKY_UP = { size: 0, luck: 0, grow: 0 };             // island upgrade levels (saved with the island)
-const SKY_UP_MAX = { size: 4, luck: 3, grow: 3 };
+const SKY_UP = { size: 0, luck: 0, grow: 0, ore: 0 };             // island upgrade levels (saved with the island)
+const SKY_UP_MAX = { size: 4, luck: 3, grow: 3, ore: 4 };
 const SKY_LUCK = [1, 1.5, 2, 3];                          // sapling drop chance multiplier per Leaf Luck level
 const SKY_GROW_SECONDS = [70, 45, 25, 10];                // typical sapling growth time per Fast Growth level
 const SKY_SPAWN = { x: 0.5, y: SKY_FLOOR_Y + 1.2, z: 0.5, yaw: 0 };
@@ -3973,45 +3973,34 @@ function hubColumnAt(wx, wz) {
   return hubPlan().cols.get(wx + ',' + wz) || null;
 }
 
-// Skyblock map. The main island has grass, dirt, a rocky underside with ore, an oak and a birch tree, a pond and a workbench corner;
-// two small islets (sand, ore) sit close by for you to bridge to. Beyond them is a ring of outer islets whose distance is measured from
-// the main island's radius, so every Island Size upgrade pushes the whole ring 2 blocks further out:
-//   north  UPGRADES annex  (the pad that opens Island Upgrades)   joined to the island by a lit bridge
-//   south  SKYBLOCK HUB    (the portal to friends' islands)       joined to the island by a lit bridge
-//   NW farm, W forge (lava + obsidian), SE snow islet             left for you to bridge to
-// Shapes come from smooth value noise, so the outline and the underside are irregular rather than round or square.
-// Every function below takes the Island Size level explicitly (default: the current one) so the old layout can be compared with the new one.
+// Skyblock map: the main island (grass over dirt over plain stone, one oak tree, nothing else) and, 27 blocks east, a small stone island
+// joined to it by a plank bridge. The stone island carries the 5x5 mining area: its top layer is stone at Ore Generator level 0, and every
+// level hands the next ore its own share of the columns (stone | coal | iron | gold | diamond, west to east), so the earlier ores stay.
+// Mined blocks of the area come back after SKY_MINE_RESPAWN seconds (see P._mineTick). Shapes come from smooth value noise.
+// Every function below takes the Island Size level (and the Ore level) explicitly so an old layout can be compared with a new one.
 const SKY_TREE = { x: 2, z: -2, h: 5 };
+const SKY_MINE = { cx: 27, cz: 0, half: 2 };                 // centre of the stone island; the mining area is (2*half+1)^2 = 5x5 blocks at y = SKY_FLOOR_Y
+const SKY_MINE_ORES = [3, 13, 14, 15, 16];                   // stone, coal_ore, iron_ore, gold_ore, diamond_ore: index = Ore Generator tier
+const SKY_MINE_NAMES = ['Stone', 'Coal', 'Iron', 'Gold', 'Diamond'];
+const SKY_MINE_RESPAWN = 4;                                  // seconds until a mined block of the area is back
 const SKY_ISLANDS = [
-  { kind: 'main', cx: 0,   cz: 0,  top: SKY_FLOOR_Y,     R: 7,   depth: 10 },
-  { kind: 'sand', cx: 17,  cz: -8, top: SKY_FLOOR_Y - 2, R: 3.8, depth: 5 },
-  { kind: 'ore',  cx: -15, cz: 11, top: SKY_FLOOR_Y + 1, R: 4.2, depth: 7 },
+  { kind: 'main', cx: 0,           cz: 0,           top: SKY_FLOOR_Y, R: 7, depth: 10 },
+  { kind: 'mine', cx: SKY_MINE.cx, cz: SKY_MINE.cz, top: SKY_FLOOR_Y, R: 4, depth: 4 },
 ];
-const SKY_RING_GAP = 16;                                  // blocks from the main island's nominal radius to the centre of the north / south islets
 const skyMainR = (lvl) => 7 + 2 * lvl;
-const SKY_OUTER_CACHE = [];
-function skyOuter(lvl) {                                  // [0] upgrades annex, [1] hub, then the farm, forge and snow islets
-  lvl = Math.max(0, Math.min(SKY_UP_MAX.size, lvl | 0));
-  if (SKY_OUTER_CACHE[lvl]) return SKY_OUTER_CACHE[lvl];
-  const ring = skyMainR(lvl) + SKY_RING_GAP, T = SKY_FLOOR_Y;
-  return (SKY_OUTER_CACHE[lvl] = [
-    { kind: 'upgrade', cx: 0,                       cz: -ring,                     top: T,     R: 4.5, depth: 6 },
-    { kind: 'hub',     cx: 0,                       cz: ring,                      top: T,     R: 5.2, depth: 6 },
-    { kind: 'farm',    cx: Math.round(-ring * 0.7), cz: Math.round(-ring * 0.75),  top: T - 1, R: 4.2, depth: 6 },
-    { kind: 'forge',   cx: -ring,                   cz: 0,                         top: T - 2, R: 3.6, depth: 5 },
-    { kind: 'snow',    cx: Math.round(ring * 0.85), cz: Math.round(ring * 0.5),    top: T + 2, R: 4,   depth: 6 },
-  ]);
+// The block of the mining area at column offset dx (-half..half) from its centre, at an Ore level: the columns are split evenly between
+// the tiers 0..ore, in order, so each level adds the next ore beside the previous ones.
+function skyMineOre(dx, ore) {
+  ore = Math.max(0, Math.min(SKY_MINE_ORES.length - 1, ore | 0));
+  const cols = 2 * SKY_MINE.half + 1;
+  return SKY_MINE_ORES[Math.floor((dx + SKY_MINE.half) * (ore + 1) / cols)];
 }
-// The upgrades pad (3x3, centre of the north islet): stepping on it opens the Island Upgrades panel.
-function skyUpPad(lvl = SKY_UP.size) {
-  const u = skyOuter(lvl)[0];
-  return { cx: u.cx, cz: u.cz, minX: u.cx - 1, maxX: u.cx + 2, minZ: u.cz - 1, maxZ: u.cz + 2, topY: SKY_FLOOR_Y + 1 };
-}
-// The hub portal: an obsidian frame in the centre of the south islet. Its opening is 3 wide, 4 high, one block thick (a plane facing north/south).
-function skyHubPortal(lvl = SKY_UP.size) {
-  const h = skyOuter(lvl)[1];
-  return { cx: h.cx, cz: h.cz, minX: h.cx - 1, maxX: h.cx + 2, minZ: h.cz, maxZ: h.cz + 1, minY: SKY_FLOOR_Y + 1, maxY: SKY_FLOOR_Y + 5 };
-}
+const SKY_MINE_CELLS = (() => {
+  const out = [];
+  for (let dx = -SKY_MINE.half; dx <= SKY_MINE.half; dx++) for (let dz = -SKY_MINE.half; dz <= SKY_MINE.half; dz++)
+    out.push({ x: SKY_MINE.cx + dx, y: SKY_FLOOR_Y, z: SKY_MINE.cz + dz, dx });
+  return out;
+})();
 function skyHash(x, y, z) {
   let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177);
   h = Math.imul(h ^ (h >>> 13), 1103515245);
@@ -4023,50 +4012,28 @@ function skyNoise(x, z, seed) {   // smooth value noise, 0..1
   const a = skyHash(x0, seed, z0), b = skyHash(x0 + 1, seed, z0), c = skyHash(x0, seed, z0 + 1), d = skyHash(x0 + 1, seed, z0 + 1);
   return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
 }
-// A lantern post: two dark oak logs and a sea lantern, at the column (0,0) of the offsets it is given.
-const skyPost = (px, pz, dy) => (px !== 0 || pz !== 0) ? 0 : (dy <= 2 ? 262 : dy === 3 ? 196 : 0);
-// What stands on top of an island's surface (dy >= 1), with dx / dz measured from the island's centre.
+// The stone island: a 7x7 deck with cut corners, two blocks thick, tapering to a point. Its top layer inside 5x5 is the mining area.
+function skyMineBlock(dx, dy, dz, ore) {
+  if (dy > 0) return 0;
+  const ax = Math.abs(dx), az = Math.abs(dz), k = -dy;
+  if (k > 4 || ax > 3 || az > 3 || (k <= 1 && ax === 3 && az === 3)) return 0;
+  const lim = k <= 1 ? 3 : 4 - k;
+  if (ax > lim || az > lim) return 0;
+  if (k === 0 && ax <= SKY_MINE.half && az <= SKY_MINE.half) return skyMineOre(dx, ore);
+  return 3;
+}
+// What stands on top of an island's surface (dy >= 1), with dx / dz measured from the island's centre: only the main island's oak.
 function skyAbove(kind, dx, dy, dz) {
-  let id;
-  switch (kind) {
-    case 'main':
-      id = treeBlock(dx - SKY_TREE.x, dy, dz - SKY_TREE.z, SKY_TREE.h); if (id) return id;
-      id = treeBlock(dx + 3, dy, dz + 4, 4); if (id) return id === 6 ? 258 : 263;          // a birch beside the pond
-      if (dy === 1) {
-        if (dx === 3 && dz === 3) return 18;                                               // crafting table
-        if (dx === 4 && dz === 3) return 19;                                               // furnace
-        if (dx === -1 && dz === 4) return 39;                                              // pumpkin
-        if (dx === 0 && dz === 4) return 38;                                               // melon
-      }
-      return skyPost(dx - 1, dz - 2, dy) || skyPost(dx + 1, dz + 1, dy);
-    case 'sand':
-      return (dx === 0 && dz === 0 && dy <= 2) ? 40 : 0;                                   // a cactus
-    case 'upgrade':
-      return (Math.abs(dx) === 2 && Math.abs(dz) === 2) ? skyPost(0, 0, dy) : 0;
-    case 'hub': {
-      if (dz === 0) { const ax = Math.abs(dx); if (ax === 2 && dy <= 4) return 25; if (dy === 5 && ax <= 2) return 25; }   // obsidian frame
-      return (Math.abs(dx) === 3 && Math.abs(dz) === 2) ? skyPost(0, 0, dy) : 0;
-    }
-    case 'farm':
-      if (dy !== 1) return 0;
-      if ((dx === 2 && dz === 2) || (dx === -2 && dz === -2)) return 39;                   // pumpkins
-      if ((dx === 2 && dz === -2) || (dx === -2 && dz === 2)) return 38;                   // melons
-      if ((dx === 3 || dx === -3) && dz === 0) return 229;                                 // hay bales
-      return 0;
-    case 'forge':
-      return (dy === 1 && dx === 0 && dz === -2) ? 19 : 0;                                 // furnace beside the lava
-    case 'snow':
-      id = treeBlock(dx + 2, dy, dz - 1, 4); return id === 6 ? 259 : id === 7 ? 264 : 0;   // a spruce
-  }
-  return 0;
+  return kind === 'main' ? treeBlock(dx - SKY_TREE.x, dy, dz - SKY_TREE.z, SKY_TREE.h) : 0;
 }
 // The block of ONE island at a world position, or 0 when this island has nothing there.
-function skyOneIsland(isl, wx, wy, wz, lvl) {
+function skyOneIsland(isl, wx, wy, wz, lvl, ore) {
   const main = isl.kind === 'main';
   const grow = main ? lvl : 0, R = isl.R + 2 * grow, maxDepth = isl.depth + 2 * grow;   // Island Size upgrade
   const dx = wx - isl.cx, dz = wz - isl.cz, reach = R * 1.4 + 1;
   if (dx > reach || dx < -reach || dz > reach || dz < -reach) return 0;
   const dy = wy - isl.top;
+  if (!main) return skyMineBlock(dx, dy, dz, ore);
   if (dy > 0) return skyAbove(isl.kind, dx, dy, dz);
   const d = Math.hypot(dx, dz);
   const edge = R * (0.78 + 0.5 * skyNoise(wx * 0.22 + isl.cx, wz * 0.22 + isl.cz, 7));
@@ -4075,55 +4042,25 @@ function skyOneIsland(isl, wx, wy, wz, lvl) {
   const depth = 1 + Math.floor(maxDepth * Math.pow(t, 1.1) * (0.65 + 0.7 * skyNoise(wx * 0.35, wz * 0.35, 11)));
   const k = -dy;
   if (k > depth) return 0;
-  const r = skyHash(wx, wy, wz), ax = Math.abs(dx), az = Math.abs(dz);
-  switch (isl.kind) {
-    case 'main':
-      if (k === 0) return (dx >= -4 && dx <= -2 && dz >= 1 && dz <= 3) ? 10 : 1;           // a pond, otherwise grass
-      if (k <= 3) return 2;                                                                // dirt
-      return r < 0.05 ? 13 : r < 0.065 ? 14 : 3;                                           // stone with coal and a little iron
-    case 'sand': return (k > 2 || k === depth) ? 27 : 5;                                   // sand over sandstone; the bottom row is never loose sand
-    case 'ore':  return r < 0.12 ? 13 : r < 0.17 ? 14 : r > 0.98 ? 15 : 3;                 // stone with coal, iron, a rare gold
-    case 'upgrade':
-      if (k === 0) { if (ax <= 1 && az <= 1) return (dx === 0 && dz === 0) ? 196 : 227; return d < 3.2 ? ((dx + dz) & 1 ? 190 : 191) : 1; }   // the pad, a quartz checker, grass
-      return k <= 3 ? 2 : 3;
-    case 'hub':
-      if (k === 0) { if (dz === 0 && ax <= 2) return 25; return d < 4.2 ? ((dx + dz) & 1 ? 190 : 191) : 1; }   // frame base, a quartz checker, grass
-      return k <= 3 ? 2 : 3;
-    case 'farm':
-      if (k === 0) return (ax <= 1 && az <= 1) ? 10 : 1;                                   // a pool in the middle
-      return k <= 3 ? 2 : 3;
-    case 'forge':
-      if (k === 0) { if (ax <= 1 && dz === 0) return 52; if (ax <= 2 && az <= 1) return 25; return 3; }       // lava in an obsidian rim
-      return r < 0.12 ? 13 : r < 0.17 ? 14 : r > 0.98 ? 15 : 3;
-    case 'snow':
-      if (k === 0) return (ax <= 1 && az <= 1) ? 29 : 12;                                  // snow with an ice patch
-      return k <= 2 ? 12 : 3;
-  }
+  if (k === 0) return 1;      // grass
+  return k <= 3 ? 2 : 3;      // dirt, then plain stone (all ore lives on the stone island)
+}
+function skyIslandCore(wx, wy, wz, lvl, ore) {
+  for (const isl of SKY_ISLANDS) { const id = skyOneIsland(isl, wx, wy, wz, lvl, ore); if (id) return id; }
   return 0;
 }
-function skyIslandCore(wx, wy, wz, lvl) {
-  for (const isl of SKY_ISLANDS) { const id = skyOneIsland(isl, wx, wy, wz, lvl); if (id) return id; }
-  for (const isl of skyOuter(lvl)) { const id = skyOneIsland(isl, wx, wy, wz, lvl); if (id) return id; }
-  return 0;
-}
-// The two lit bridges (north to the upgrades annex, south to the hub): 3 walkable blocks between log curbs, a keel underneath, slab rails with a
-// lantern post every 4 blocks. They start well inside the main island, so only the part over the gap is built.
+// The plank bridge from the main island (east edge) to the stone island: 3 blocks wide, one block thick, at the grass layer. It starts well
+// inside the main island, so only the part over the gap is built, and it shortens as Island Size grows the main island.
 function skyBridgeBlock(wx, wy, wz, lvl) {
-  const T = SKY_FLOOR_Y, dy = wy - T;
-  if (dy < -1 || dy > 2 || wx < -2 || wx > 2) return 0;
-  const o = skyOuter(lvl), start = Math.ceil(skyMainR(lvl) * 0.55);
-  if (!((wz <= -start && wz >= o[0].cz) || (wz >= start && wz <= o[1].cz))) return 0;
-  if (dy >= 0 && skyIslandCore(wx, T, wz, lvl)) return 0;   // there is ground here already: the bridge only shows over the gap
-  const ax = Math.abs(wx);
-  if (dy === -1) return ax === 0 ? 189 : 0;
-  if (dy === 0) return ax === 2 ? 262 : 189;
-  if (ax !== 2) return 0;
-  const lamp = (((wz % 4) + 4) % 4) === 0;
-  return dy === 1 ? (lamp ? 262 : 193) : (lamp ? 196 : 0);
+  const T = SKY_FLOOR_Y;
+  if (wy !== T || wz < -1 || wz > 1) return 0;
+  if (wx < Math.ceil(skyMainR(lvl) * 0.55) || wx > SKY_MINE.cx) return 0;
+  if (skyIslandCore(wx, T, wz, lvl, 0)) return 0;   // there is ground here already
+  return 8;                                          // planks
 }
-function skyIslandBlock(wx, wy, wz, lvl = SKY_UP.size) {
+function skyIslandBlock(wx, wy, wz, lvl = SKY_UP.size, ore = SKY_UP.ore) {
   if (wy < SKY_FLOOR_Y - 21 || wy > SKY_FLOOR_Y + 9) return 0;
-  return skyIslandCore(wx, wy, wz, lvl) || skyBridgeBlock(wx, wy, wz, lvl);
+  return skyIslandCore(wx, wy, wz, lvl, ore) || skyBridgeBlock(wx, wy, wz, lvl);
 }
 
 // Distance (in blocks, on either axis) at which the world gives up on normal
@@ -17868,7 +17805,7 @@ function newIslandSave(id){
     worldId: id, worldName: 'Skyblock Island', seed: SKY_SEED, mode: 'survival', worldType: 'skyblock', keepInventory: false,
     name: PLAYER_NAME, palette: PLAYER_PALETTE,
     pos: { x: SKY_SPAWN.x, y: SKY_SPAWN.y, z: SKY_SPAWN.z }, yaw: 0, pitch: 0,
-    hotbar: [127, 128, 0, 0, 0, 0, 0, 0, 0], selectedBlock: 127, inventoryCounts: { 127: 1, 128: 1 },   // water bucket + lava bucket
+    hotbar: [0, 0, 0, 0, 0, 0, 0, 0, 0], selectedBlock: 0, inventoryCounts: {},   // an empty inventory: punch the tree
     blockDiffs: {}, carvings: {}, savedAt: Date.now(),
   };
 }
@@ -18031,7 +17968,9 @@ P._saplingTick = function(delta){
 // ---- Island upgrades (Skyblock): Island Size, Leaf Luck, Fast Growth. Costs are [item id, count] per level. ----
 // ids: 2 dirt, 4 cobblestone, 6 log, 113 iron ingot, 114 gold ingot, 116 coal, 124 apple
 const SKY_UPGRADES = [
-  { key: 'size', name: 'Island Size', desc: l => `Main island radius ${7 + 2 * l} (the bridge islets move out with it)`, costs: [
+  { key: 'ore', name: 'Ore Generator', desc: l => 'Mining area: ' + SKY_MINE_NAMES.slice(0, l + 1).join(' + '), costs: [
+      [[4, 64], [6, 8]], [[4, 128], [116, 32]], [[113, 24], [116, 64]], [[114, 16], [113, 48]] ] },
+  { key: 'size', name: 'Island Size', desc: l => `Main island radius ${7 + 2 * l}`, costs: [
       [[4, 48], [6, 8]], [[4, 96], [6, 16], [116, 16]], [[4, 160], [6, 24], [113, 8]], [[4, 256], [6, 32], [113, 16], [114, 4]] ] },
   { key: 'luck', name: 'Leaf Luck', desc: l => `Leaves drop saplings x${SKY_LUCK[l]} as often`, costs: [
       [[6, 16], [124, 4]], [[6, 32], [124, 8], [116, 8]], [[6, 64], [124, 16], [113, 8]] ] },
@@ -18049,15 +17988,13 @@ function takeItem(g, id, n){
     if(g.selectedBlock === id) g.selectedBlock = 0;
   }
 }
-// Applies an Island Size change to the world that is already loaded: the main island grows into new land, and the whole outer ring (the
-// upgrades annex, the hub, their bridges, the farm, the forge and the snow islet) moves out with it. For every cell whose block differs between
-// the old and the new layout: old terrain nobody touched is replaced by the new layout (so the moved islets vanish from the old spot), and
-// air is filled with the new terrain. Anything you changed yourself is left alone. Only chunks that are already generated are edited;
-// chunks that are not loaded yet are generated at the new size, and the level is saved with the island.
-// Anyone standing on an islet that moves is carried along with it, so buying the upgrade from the pad never drops you into the void.
+// Applies an Island Size change to the world that is already loaded: the main island grows into new land and the bridge shortens. For every
+// cell whose block differs between the old and the new layout, old terrain nobody touched is replaced by the new layout, and air is filled
+// with the new terrain. Anything you changed yourself is left alone. Only chunks that are already generated are edited; chunks that are
+// not loaded yet are generated at the new size, and the level is saved with the island.
 function refreshIsland(g, oldLvl, newLvl){
   if(oldLvl === newLvl) return;
-  const w = g.world, S = CHUNK_SIZE, span = skyMainR(Math.max(oldLvl, newLvl)) + SKY_RING_GAP + 10;
+  const w = g.world, S = CHUNK_SIZE, span = SKY_MINE.cx + 6;
   for(let x = -span; x <= span; x++) for(let z = -span; z <= span; z++) for(let y = SKY_FLOOR_Y - 21; y <= SKY_FLOOR_Y + 9; y++){
     const was = skyIslandBlock(x, y, z, oldLvl), now = skyIslandBlock(x, y, z, newLvl);
     if(was === now) continue;
@@ -18066,13 +18003,95 @@ function refreshIsland(g, oldLvl, newLvl){
     const cur = w.getBlock(x, y, z);
     if(cur === was || (cur === 0 && now !== 0)) w.setBlock(x, y, z, now);
   }
-  const before = skyOuter(oldLvl), after = skyOuter(newLvl), q = g.pos;
-  if(q.y > SKY_FLOOR_Y - 10 && q.y < SKY_FLOOR_Y + 14){
-    for(let i = 0; i < before.length; i++){
-      const o = before[i], n = after[i], reach = o.R * 1.4 + 2;
-      if(Math.abs(q.x - o.cx) < reach && Math.abs(q.z - o.cz) < reach){ teleport(g, q.x + n.cx - o.cx, q.y, q.z + n.cz - o.cz); break; }
-    }
+}
+// Applies an Ore Generator change: every cell of the mining area that still holds the old tier's block (or is empty, waiting to respawn)
+// becomes the new tier's block. The change is recorded like a player edit so a reload or the database does not bring the old block back.
+function refreshMine(g, oldOre, newOre){
+  if(oldOre === newOre) return;
+  const w = g.world;
+  for(const c of SKY_MINE_CELLS){
+    const was = skyMineOre(c.dx, oldOre), now = skyMineOre(c.dx, newOre), cur = w.getBlock(c.x, c.y, c.z);
+    if(was === now || !(cur === was || cur === 0)) continue;
+    w.setBlock(c.x, c.y, c.z, now);
+    g.markChunkRebuildsAround(c.x, c.y, c.z);
+    g.syncBlockChange(c.x, c.y, c.z, now);
   }
+  if(g._mineWait) g._mineWait.clear();
+}
+// The mining area refills itself: a cell found empty waits SKY_MINE_RESPAWN seconds, then gets the block its column has at the current Ore
+// level. It waits longer while a player stands in the cell, and it skips cells whose chunk is not generated yet. Any client that sees the
+// gap does this; they all write the same block, so it does no harm.
+P._mineTick = function(delta){
+  this._mineClock = (this._mineClock || 0) + delta;
+  if(this._mineClock < 0.25) return;
+  const dt = this._mineClock; this._mineClock = 0;
+  const wait = this._mineWait || (this._mineWait = new Map()), w = this.world, S = CHUNK_SIZE, q = this.pos;
+  for(const c of SKY_MINE_CELLS){
+    const key = c.x + ',' + c.z, ch = w.getChunk(Math.floor(c.x / S), Math.floor(c.y / S), Math.floor(c.z / S));
+    if(!ch || !ch.generated || w.getBlock(c.x, c.y, c.z) !== 0){ wait.delete(key); continue; }
+    const t = (wait.has(key) ? wait.get(key) : SKY_MINE_RESPAWN) - dt;
+    if(t > 0){ wait.set(key, t); continue; }
+    if(Math.abs(q.x - (c.x + 0.5)) < 0.8 && Math.abs(q.z - (c.z + 0.5)) < 0.8 && q.y < c.y + 1 && q.y + 1.8 > c.y){ wait.set(key, 0.5); continue; }
+    wait.delete(key);
+    const id = skyMineOre(c.dx, SKY_UP.ore);
+    w.setBlock(c.x, c.y, c.z, id);
+    this.markChunkRebuildsAround(c.x, c.y, c.z);
+    this.syncBlockChange(c.x, c.y, c.z, id);
+  }
+};
+// ---- Restart: the island goes back to a bare tree. All blocks you changed, all upgrades and your inventory are reset. ----
+async function restartIsland(g){
+  if(WORLD_TYPE !== 'skyblock' || g._travelling) return;
+  if(ONLINE_MODE && !IS_WORLD_OWNER){ g._say('Only the island owner can restart the island.'); return; }
+  const w = g.world, S = CHUNK_SIZE, changes = {}, old = Object.assign({}, SKY_UP), keys = new Set(Object.keys(g.blockDiffs));
+  if(ONLINE_MODE && fbDB){   // the database also holds edits made by visitors and by earlier sessions
+    try{ const sn = await fbDB.ref(`worlds/${WORLD_ID}/blocks`).get(); if(sn.exists()) for(const k of Object.keys(sn.val())) if(FILL_SYNC_KEY.test(k)) keys.add(k); }
+    catch(e){ g._say('Could not read the island from the database, restart cancelled.'); return; }
+  }
+  for(const k in SKY_UP) SKY_UP[k] = 0;
+  let changed = 0;
+  const reset = (x, y, z)=>{
+    const now = skyIslandBlock(x, y, z, 0, 0), cur = w.getBlock(x, y, z);
+    if(cur === now && g.blockDiffs[`${x}_${y}_${z}`] === undefined) return;
+    setCell(g, x, y, z, cur, now, changes, false); changed++;
+  };
+  for(const k of keys){ const [x, y, z] = k.split('_').map(Number); reset(x, y, z); }                       // everything that was ever edited
+  const span = SKY_MINE.cx + 6;
+  for(let x = -span; x <= span; x++) for(let z = -span; z <= span; z++) for(let y = SKY_FLOOR_Y - 21; y <= SKY_FLOOR_Y + 9; y++){   // terrain of the old levels
+    if(skyIslandBlock(x, y, z, old.size, old.ore) === skyIslandBlock(x, y, z, 0, 0) || keys.has(`${x}_${y}_${z}`)) continue;
+    const ch = w.getChunk(Math.floor(x / S), Math.floor(y / S), Math.floor(z / S));
+    if(ch && ch.generated) reset(x, y, z);
+  }
+  for(const k of Object.keys(g.blockDiffs)){ const [x, y, z] = k.split('_').map(Number); if(g.blockDiffs[k] === skyIslandBlock(x, y, z, 0, 0)) delete g.blockDiffs[k]; }
+  if(g._saplings) g._saplings.clear();
+  if(g._mineWait) g._mineWait.clear();
+  g.drops.length = 0;
+  g.armor = { head:0, chest:0, legs:0, feet:0 };
+  g.hotbar = [0,0,0,0,0,0,0,0,0]; g.inventoryCounts = {}; g.toolDurability = {}; g.selectedBlock = 0; g._invStash = {}; g.invOrder = [];
+  teleport(g, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z); g.yaw = SKY_SPAWN.yaw; g.pitch = 0;
+  g.updateArmorUI(); g.updateHotbarUI(); g._refreshAll();
+  if(ONLINE_MODE && fbDB){
+    fbDB.ref(`worlds/${WORLD_ID}/meta/up`).set(Object.assign({}, SKY_UP)).catch(()=> g.showCenterMsg('Reset could not be shared with visitors', 2200));
+    finishEdit(g, changes, changed, 'Island restarted.');
+  } else g._say('Island restarted.');
+  g.showCenterMsg('Island restarted: just a tree', 2600);
+  g.saveWorld(false);
+}
+const rsPanel = el('div', { id: 'restartPanel' });
+Object.assign(rsPanel.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
+rsPanel.innerHTML = '<div class="panel-box" style="max-width:460px;width:92%"><h2>Restart island?</h2>'
+  + '<div style="font-size:13px;color:#9aa4c0;margin-bottom:12px;text-align:left">The island goes back to just the tree. Everything built or changed on it, all island upgrades and your inventory are reset. This cannot be undone.</div>'
+  + '<button class="vf-btn" id="rsYes" style="background:#8a2f3d">Restart island</button><button class="vf-btn" id="rsNo">Cancel</button></div>';
+document.body.appendChild(rsPanel);
+const closeRestart = ()=>{ rsPanel.style.display = 'none'; if(gameInstance && gameInstance.canvas) gameInstance.canvas.focus(); };
+$('rsNo').addEventListener('click', closeRestart);
+rsPanel.addEventListener('click', e=>{ if(e.target === rsPanel) closeRestart(); });
+$('rsYes').addEventListener('click', ()=>{ closeRestart(); if(gameInstance) restartIsland(gameInstance).catch(e=> console.warn('restart failed', e)); });
+function openRestart(g){
+  if(WORLD_TYPE !== 'skyblock'){ g._say('Restart only exists on your Skyblock island.'); return; }
+  if(ONLINE_MODE && !IS_WORLD_OWNER){ g._say('Only the island owner can restart the island.'); return; }
+  rsPanel.style.display = 'flex';
+  if(g.locked) document.exitPointerLock();
 }
 const upPanel = el('div', { id: 'upgradePanel' });
 Object.assign(upPanel.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
@@ -18127,6 +18146,7 @@ function buyUpgrade(g, u){
   SKY_UP[u.key] = lvl + 1;
   if(ONLINE_MODE && fbDB) fbDB.ref(`worlds/${WORLD_ID}/meta/up`).set(Object.assign({}, SKY_UP)).catch(()=> g.showCenterMsg('Upgrade could not be shared with visitors', 2200));
   if(u.key === 'size') refreshIsland(g, lvl, lvl + 1);
+  if(u.key === 'ore') refreshMine(g, lvl, lvl + 1);
   g.showCenterMsg(`${u.name} upgraded to level ${lvl + 1}`, 2200);
   g.saveWorld(false);
   renderUpgrades(g);
@@ -18152,16 +18172,10 @@ P.checkArchCrossing = function(delta){
       if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35 && pad.key === 'skyblock') enterSkyblock(this);
     }
   } else if(WORLD_TYPE === 'skyblock'){
-    this._skyDecorTick();
+    this._mineTick(delta);
     if(this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
       teleport(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
       this.showCenterMsg('Back on your island', 1400);
-    } else if(!this._travelling && !this.dead && this.onGround){
-      const q = this.pos;
-      const up = skyUpPad(), onUp = q.x >= up.minX && q.x < up.maxX && q.z >= up.minZ && q.z < up.maxZ && Math.abs(q.y - up.topY) < 0.35;
-      if(onUp && !this._upLatch){ this._upLatch = true; openUpgrades(this); } else if(!onUp) this._upLatch = false;   // opens once per visit to the pad
-      const pt = skyHubPortal(), inPortal = q.x >= pt.minX - 0.2 && q.x < pt.maxX + 0.2 && q.z >= pt.minZ - 0.3 && q.z < pt.maxZ + 0.3 && q.y >= pt.minY - 0.5 && q.y < pt.maxY;
-      if(inPortal && !this._portalLatch){ this._portalLatch = true; openSkyHub(this); } else if(!inPortal) this._portalLatch = false;   // opens once per walk through the frame
     }
   }
 };
@@ -18185,6 +18199,10 @@ const upHudBtn = el('button', { className: 'vf-btn', id: 'upHudBtn', textContent
 Object.assign(upHudBtn.style, { display: 'none', position: 'absolute', top: '104px', left: '10px', width: 'auto', padding: '8px 14px', fontSize: '13px', pointerEvents: 'auto', zIndex: '30' });
 $('hud').appendChild(upHudBtn);
 upHudBtn.addEventListener('click', ()=>{ if(gameInstance) openUpgrades(gameInstance); });
+const rsHudBtn = el('button', { className: 'vf-btn', id: 'rsHudBtn', textContent: 'Restart Island' });
+Object.assign(rsHudBtn.style, { display: 'none', position: 'absolute', top: '196px', left: '10px', width: 'auto', padding: '8px 14px', fontSize: '13px', pointerEvents: 'auto', zIndex: '30' });
+$('hud').appendChild(rsHudBtn);
+rsHudBtn.addEventListener('click', ()=>{ if(gameInstance) openRestart(gameInstance); });
 // ---- Island whitelist: the owner's panel, the /whitelist and /visit commands, and the live listeners ----
 const wlPanel = el('div', { id: 'whitelistPanel' });
 Object.assign(wlPanel.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
@@ -18300,44 +18318,10 @@ function islandNetStop(g){
   if(wlPanel.style.display === 'flex') wlPanel.style.display = 'none';
   const sh = document.getElementById('skyHubPanel'); if(sh && sh.style.display === 'flex') sh.style.display = 'none';
 }
-/* ---- Skyblock Hub: the portal islet ----
-   South of the island, joined by a lit bridge, an obsidian frame holds a portal to the islands of the friends who whitelisted you.
-   The portal glows violet while at least one island has you on its whitelist and is dim grey otherwise. The list is found by asking each of
+/* ---- Skyblock Hub: friends' islands (open it with /islands) ----
+   Lists the islands of the friends who whitelisted you. The list is found by asking each of
    your friends' islands for worlds/<their ID>/whitelist/<your ID>, which the database rules let you read for your own ID only. Islands of
-   players who are not on your friends list cannot be discovered that way: use "Visit by friend ID". The signs and the portal sheet follow the
-   outer ring when Island Size moves it. */
-P._skyDecorTick = function(){
-  const lvl = SKY_UP.size;
-  if(!this._hubSigns){
-    this._hubSigns = [
-      makeHubSign({ text:'UPGRADES', sub:'STEP ON THE PAD', x:0, y:0, z:0, w:7, color:'#6dffb0' }),
-      makeHubSign({ text:'SKYBLOCK HUB', sub:'FRIENDS PORTAL', x:0, y:0, z:0, w:9, color:'#c99bff' }),
-    ].map(t => { this.scene.add(t.sp); return t; });
-  }
-  if(!this._skyPortal){
-    const mat = new THREE.MeshBasicMaterial({ color: 0x59607a, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3, 4), mat);
-    mesh.renderOrder = 4;
-    this.scene.add(mesh);
-    this._skyPortal = { mesh, mat };
-    this._skyDecorLvl = undefined;
-  }
-  if(this._skyDecorLvl !== lvl){
-    this._skyDecorLvl = lvl;
-    const pad = skyUpPad(lvl), pt = skyHubPortal(lvl);
-    this._hubSigns[0].sp.position.set(pad.cx + 0.5, SKY_FLOOR_Y + 5, pad.cz + 0.5);
-    this._hubSigns[1].sp.position.set(pt.cx + 0.5, SKY_FLOOR_Y + 8, pt.cz + 0.5);
-    this._skyPortal.mesh.position.set(pt.cx + 0.5, SKY_FLOOR_Y + 3, pt.cz + 0.5);
-  }
-  const now = performance.now();
-  if(ONLINE_MODE && !this._invBusy && (!this._invAt || now - this._invAt > 60000)){   // who has whitelisted me? ask again every minute
-    this._invAt = now; this._invBusy = true;
-    refreshHubInvites(this).catch(()=>{}).then(()=>{ this._invBusy = false; });
-  }
-  const live = !!(this._hubInvites && this._hubInvites.length), m = this._skyPortal.mat;
-  m.color.setHex(live ? 0xa66bff : 0x59607a);
-  m.opacity = live ? 0.42 + 0.16 * Math.sin(now / 1000 * 2.4) : 0.22;
-};
+   players who are not on your friends list cannot be discovered that way: use "Visit by friend ID". */
 async function refreshHubInvites(g){
   if(!ONLINE_MODE || !fbDB){ g._hubInvites = []; return g._hubInvites; }
   const friends = (FriendsNet.view().friends || []).filter(f => f.id !== WORLD_ID);
@@ -18405,6 +18389,7 @@ P.start = function(){
   hubReturnBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
   hubHudBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
   upHudBtn.style.display = WORLD_TYPE === 'skyblock' && !visiting ? '' : 'none';
+  rsHudBtn.style.display = WORLD_TYPE === 'skyblock' && !visiting ? '' : 'none';
   wlHudBtn.style.display = isIslandOwner() ? '' : 'none';
   this._saplings = new Map();
   for(const k in this.blockDiffs){ if(this.blockDiffs[k] === SAPLING_ID){ const [x, y, z] = k.split('_').map(Number); trackSapling(this, x, y, z, SAPLING_ID); } }   // saplings from a saved world keep growing
@@ -18412,8 +18397,8 @@ P.start = function(){
   if(WORLD_TYPE === 'hub') this._say('Welcome to Mineplex! Step on the gold pad to open your own Skyblock island.');
   else if(visiting) islandOwnerName(WORLD_ID).then(n => this._say(`You are visiting ${n ? n + "'s" : 'an'} island. You can build here, but only the owner can buy upgrades. Use the Mineplex Hub button or /hub to leave.`));
   else if(WORLD_TYPE === 'skyblock') this._say(ONLINE_MODE
-    ? `This is your island. Only players on your whitelist can visit (Whitelist button or /whitelist). Your friend ID is ${PLAYER_ID}. The green pad on the bridge islet to the north opens upgrades; the portal on the south islet visits friends' islands. Use the Mineplex Hub button or /hub to go back.`
-    : 'This is your offline island copy: nobody can visit it. The green pad on the bridge islet to the north opens upgrades (also the Upgrades button and /upgrades). Use the Mineplex Hub button or /hub to go back.');
+    ? `This is your island. Only players on your whitelist can visit (Whitelist button or /whitelist). Your friend ID is ${PLAYER_ID}. Mine the stone island to the east (cross the plank bridge); the Upgrades button upgrades its ores. Use the Mineplex Hub button or /hub to go back.`
+    : 'This is your offline island copy: nobody can visit it. Mine the stone island to the east (cross the plank bridge); the Upgrades button (or /upgrades) upgrades its ores. Use the Mineplex Hub button or /hub to go back.');
   return r;
 };
 const base = P._adminCommand;
@@ -18433,6 +18418,8 @@ P._adminCommand = function(t){
   }
   if(c==='/hub' || c==='/lobby'){ goHub(this); return true; }
   if(c==='/upgrades'){ openUpgrades(this); return true; }
+  if(c==='/restart'){ openRestart(this); return true; }
+  if(c==='/islands'){ openSkyHub(this); return true; }
   if(c==='/whitelist'){
     if(!isIslandOwner()){ this._say('/whitelist only works on your own online Skyblock island.'); return true; }
     const sub = (a[0] || '').toLowerCase(), who = a.slice(1).join(' ');
