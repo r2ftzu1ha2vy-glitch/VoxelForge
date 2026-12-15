@@ -11334,6 +11334,14 @@ class Game{
     if(d.bedPart === 'head'){ const [dx,dz] = SHAPE.bedOff(d.facing); fx = x - dx; fz = z - dz; }
     return `${fx}_${y}_${fz}`;
   }
+  // Where a sleeper lies: the middle of the two bed cells, on top of the mattress (9/16 high).
+  _bedAnchor(key){
+    const [fx,y,fz] = key.split('_').map(Number);
+    const d = BLOCKS[this.world.getBlock(fx,y,fz)];
+    let ox = 0, oz = 0;
+    if(d && d.bedPart === 'foot'){ const [dx,dz] = SHAPE.bedOff(d.facing); ox = dx*0.5; oz = dz*0.5; }
+    return { x: fx + 0.5 + ox, y: y + 9/16 + 0.001, z: fz + 0.5 + oz };
+  }
   _nameOfPlayer(uid){
     const p = this.otherPlayers && this.otherPlayers.get(uid);
     return (p && p.name) || 'Another player';
@@ -11375,10 +11383,14 @@ class Game{
     this.sleeping = true;
     this._sleepBedKey = key;
     this._sleepBed = {x,y,z};
-    this._sleepPos = {x:this.pos.x, y:this.pos.y, z:this.pos.z};
+    this._sleepReturn = {x:this.pos.x, y:this.pos.y, z:this.pos.z};   // where I get out again
+    const a = this._bedAnchor(key);
+    this._sleepPos = a;
+    this.pos.set(a.x, a.y, a.z); this.vel.set(0,0,0); this._fallPeakY = null;   // lie down ON the bed
+    this._sleepStart = performance.now();
     this._sleepT = 0;
     this._skipWarned = false;
-    this.addChatLine('System', 'Spawn point set. You are sleeping. Move away or click the bed again to get up.', false);
+    this.addChatLine('System', 'Spawn point set. You are sleeping. Press a move key or click the bed to get up.', false);
     this._announceSleep();
     this._checkAllAsleep();
   }
@@ -11435,8 +11447,11 @@ class Game{
     if(!this.sleeping) return;
     this.sleeping = false;
     this._setSleepFlag(false);
-    if(this._skipWatch){ clearTimeout(this._skipWatch); this._skipWatch = null; }
+    this._cancelMorning(true);
+    const r = this._sleepReturn; this._sleepReturn = null;
+    if(r && !this.dead){ this.pos.set(r.x, r.y, r.z); this.vel.set(0,0,0); this._fallPeakY = null; }   // stand up beside the bed
     const why = {
+      getup:'You got out of bed.',
       morning:'Good morning!',
       manual:'You got out of bed.',
       bed:'You got out of bed: the bed is gone.',
@@ -11474,22 +11489,43 @@ class Game{
     ctx.strokeText(txt, 128, 40); ctx.fillText(txt, 128, 40);
     p.tagTex.needsUpdate = true;
   }
+  /* Everybody in bed -> a 3 second countdown -> the night is skipped. No server code is involved: every sleeping client runs the
+     countdown on its own and then raises worlds/<room>/clock/skip in a transaction. The first one to commit wins, the others see
+     it is already day and change nothing. The database rules only let a player who is asleep raise the value, and by at most one day. */
   _checkAllAsleep(){
-    // The skip itself is done by the Cloud Function (functions/index.js), which checks that every
-    // player in the room is asleep and then advances worlds/<room>/clock/skip. The client only
-    // watches: if everybody is in bed and the night is still there after 10s, say why.
-    if(!ONLINE_MODE || !WORLD_CLOCK || !this.sleeping || this._skipWatch || this._skipWarned) return;
+    if(!ONLINE_MODE || !WORLD_CLOCK || !this.sleeping){ this._cancelMorning(true); return; }
     const c = this._sleepCounts();
-    if(c.sleeping < c.total) return;
-    this._skipWatch = setTimeout(()=>{
-      this._skipWatch = null;
-      if(!this.sleeping || !(this.dayTime < 0.25 || this.dayTime > 0.75)) return;
-      const c2 = this._sleepCounts();
-      if(c2.sleeping >= c2.total){
-        this._skipWarned = true;
-        this.addChatLine('System', 'Everyone is in bed but the server did not skip the night. Is the Cloud Function deployed?', false);
-      }
-    }, 10000);
+    const night = this.dayTime < 0.25 || this.dayTime > 0.75;
+    if(c.sleeping < c.total || !night){ this._cancelMorning(false); return; }
+    if(this._morningTimer || this._skipWarned) return;
+    this.addChatLine('System', 'Everyone is in bed. Morning in 3 seconds...', false);
+    this.showCenterMsg('Everyone is asleep... morning in 3s', 3000);
+    this._morningTimer = setTimeout(()=>{ this._morningTimer = null; this._skipNight(); }, 3000);
+  }
+  _cancelMorning(quiet){
+    if(!this._morningTimer) return;
+    clearTimeout(this._morningTimer); this._morningTimer = null;
+    if(!quiet) this.addChatLine('System', 'Somebody is not in bed any more: the night continues.', false);
+  }
+  async _skipNight(){
+    if(!this.sleeping || !ONLINE_MODE || !WORLD_CLOCK || !fbDB) return;
+    const c = this._sleepCounts();
+    if(c.sleeping < c.total) return;   // somebody joined or got up during the countdown
+    const DAY = this.DAY_LENGTH, clock = WORLD_CLOCK;
+    try{
+      await fbDB.ref(`worlds/${WORLD_ID}/clock/skip`).transaction(cur=>{
+        const skip = (typeof cur === 'number' && Number.isFinite(cur) && cur >= 0) ? cur : 0;
+        const shift = Number.isFinite(this._timeShift) ? this._timeShift : 0;
+        const elapsed = (Date.now() + clock.offset - clock.created) / 1000 + skip;
+        const t = (((0.28 + elapsed / DAY + shift) % 1) + 1) % 1;   // same formula as updateDayNight
+        if(t >= 0.25 && t <= 0.75) return undefined;                // already day: nothing to skip
+        return skip + (t > 0.75 ? 1 - t + 0.27 : 0.27 - t) * DAY;   // up to the morning (0.27)
+      }, undefined, false);
+    }catch(err){
+      this._skipWarned = true;
+      console.warn('clock/skip write rejected by the database rules', err);
+      this.addChatLine('System', 'Could not skip the night: deploy the updated database rules ("clock/skip").', false);
+    }
   }
   _tickSleep(delta){
     if(!this.sleeping) return;
@@ -12950,6 +12986,13 @@ class Game{
   }
 
   updateMovement(delta){
+    if(this.sleeping){
+      // lying in bed: no walking, no falling. A move key (after a short grace so the click that got you in does not count) gets you up.
+      const grace = performance.now() - (this._sleepStart || 0) < 700;
+      const wake = !grace && (KEY['KeyW'] || KEY['KeyA'] || KEY['KeyS'] || KEY['KeyD'] || KEY['Space'] || (this.mobileMove && (this.mobileMove.x || this.mobileMove.y)));
+      if(wake) this._wakeUp('getup');
+      else { const a = this._sleepPos; if(a) this.pos.set(a.x, a.y, a.z); this.vel.set(0,0,0); return; }
+    }
     const px = this.pos.x, py = this.pos.y, pz = this.pos.z;
     // ---- water state ----
     this.inWater = !this.flying && (this._isWaterAt(px, py+0.4, pz) || this._isWaterAt(px, py+1.1, pz));
@@ -13964,7 +14007,7 @@ class Game{
     sleepRef.on('child_removed', snap=>{
       this._sleepers.delete(snap.key);
       const sp = this.otherPlayers.get(snap.key); if(sp) this._setSleepVisual(sp, false);
-      this._announceSleep();
+      this._announceSleep(); this._checkAllAsleep();
     });
     fbDB.ref(`worlds/${WORLD_ID}/clock/skip`).on('value', snap=>{
       if(!WORLD_CLOCK) return;
@@ -13973,7 +14016,6 @@ class Game{
       const old = WORLD_CLOCK.skip || 0;
       WORLD_CLOCK.skip = nv;
       if(nv > old && this.sleeping) this.addChatLine('System', 'Everyone is asleep: the night passes.', false);
-      if(nv > old && this._skipWatch){ clearTimeout(this._skipWatch); this._skipWatch = null; }
     }, err=>console.warn('clock listener denied', err));
 
     // PvP hits aimed at me, and what other players are currently breaking
@@ -14178,6 +14220,7 @@ class Game{
       fbDB.ref(`${base}/meta/seed`).off();
       fbDB.ref(`${base}/modes`).off();
       fbDB.ref(`${base}/defaultMode`).off();
+      this._cancelMorning(true); this._sleepReturn = null;
       this._setSleepFlag(false);   // withdraws my sleeping flag and my bed claim
       this.sleeping = false; this._sleepPending = false; this._sleepers = new Set();
       fbDB.ref(`${base}/hits/${fbUID}`).off();
