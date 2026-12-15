@@ -2178,14 +2178,14 @@ const TexturePainters = {
     // mostly transparent — a thin stick with a glowing tip, drawn on a
     // dark-alpha background so the face-culling/transparent block path
     // renders it as a slim silhouette rather than a full cube face.
-    // The torch block is a 2x8 box that shows columns 7-8, rows 8-15 of this tile (sides) and the centre 2x2 (top), so draw inside that.
+    // The torch block is a 2x10 box that shows columns 7-8, rows 6-15 of this tile (sides) and the centre 2x2, rows 7-8 (top), so draw inside that.
     ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
     ctx.fillStyle = '#6b4a2a';
-    ctx.fillRect(7, 10, 2, 6);
+    ctx.fillRect(7, 9, 2, 7);
     ctx.fillStyle = '#ffcf5c';
-    ctx.fillRect(7, 7, 2, 3);
+    ctx.fillRect(7, 6, 2, 3);
     ctx.fillStyle = '#fff2c0';
-    ctx.fillRect(7, 7, 2, 2);
+    ctx.fillRect(7, 6, 2, 2);
   },
   sapling(ctx, seed){
     ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
@@ -2378,7 +2378,7 @@ const BLOCKS = {
   38: {name:'melon', tex:{top:'melon', bottom:'melon', side:'melon'}, hardness:0.75},
   39: {name:'pumpkin', tex:{top:'pumpkin', bottom:'pumpkin', side:'pumpkin', front:'pumpkin_front'}, hardness:0.75},
   40: {name:'cactus', tex:{top:'cactus_top', bottom:'cactus_top', side:'cactus_side'}, hardness:0.8, tool:'axe'},
-  41: {name:'torch', tex:{all:'torch'}, transparent:true, boxes:[[0.4375,0,0.4375,0.5625,0.5,0.5625]], uvPos:true, hardness:0.1, light:14}, // box = 2px x 8px x 2px of a 16px cell; the faces show the tile at the same spot (columns 7-8, rows 8-15 on the sides)
+  41: {name:'torch', tex:{all:'torch'}, transparent:true, boxes:[[0.4375,0,0.4375,0.5625,0.625,0.5625]], uvPos:true, hardness:0.1, light:14}, // box = 2px x 10px x 2px of a 16px cell; the faces show the tile at the same spot (columns 7-8, rows 6-15 on the sides)
   42: {name:'stone_bricks', tex:{all:'stairs_stone'}, hardness:1.75, tool:'pickaxe'},
   43: {name:'chest', tex:{top:'planks', bottom:'planks', side:'bookshelf'}, hardness:1.2, tool:'axe'},
   44: {name:'mossy_stone_bricks', tex:{all:'mossy_cobblestone'}, hardness:1.75, tool:'pickaxe'},
