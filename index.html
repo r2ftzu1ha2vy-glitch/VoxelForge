@@ -9013,7 +9013,7 @@ class Game{
     GAME_MODE = mode;
     if(next && Array.isArray(next.hotbar) && next.hotbar.length === this.hotbar.length){
       this.hotbar = next.hotbar.slice();
-      this.inventoryCounts = Object.assign({}, next.counts || {});
+      this.inventoryCounts = mode==='survival' ? this._cleanSurvivalCounts(next.counts) : Object.assign({}, next.counts || {});
       this.selectedSlot = Math.max(0, Math.min(this.hotbar.length-1, next.slot|0));
     } else if(mode==='survival'){
       this.hotbar = this.hotbar.map(()=>0);          // survival always starts empty
@@ -9909,6 +9909,19 @@ class Game{
     return took;
   }
   _invRoom(id){ return GAME_MODE==='creative' ? 1e9 : Math.max(0, itemCap() - (this.inventoryCounts[id]||0)); }
+  // Survival counts must be finite and below the creative INF marker. Anything at/above INF_COUNT is a creative leftover:
+  // it is DROPPED (not clamped to itemCap, which turned every leaked item into 36 full stacks).
+  _cleanSurvivalCounts(src){
+    const out = {};
+    if(!src || typeof src !== 'object') return out;
+    for(const k in src){
+      const id = Number(k), n = src[k];
+      if(!Number.isInteger(id) || !ALL_DEFS[id]) continue;
+      if(!Number.isFinite(n) || n <= 0 || n >= INF_COUNT) continue;
+      out[id] = Math.min(Math.floor(n), itemCap());
+    }
+    return out;
+  }
   // Like _giveItem, but whatever does not fit is thrown on the ground instead of being lost.
   _giveOrDrop(id, n){
     const took = this._giveItem(id, n);
@@ -9919,6 +9932,7 @@ class Game{
   _depositCursor(right){
     const c = this.cursor;
     if(!c.id) return;
+    if(GAME_MODE!=='creative' && c.count >= INF_COUNT){ c.id = 0; c.count = 0; return; } // creative leftover on the cursor
     const n = right ? 1 : c.count;
     const took = this._giveItem(c.id, n);
     c.count -= took;
@@ -9929,7 +9943,7 @@ class Game{
   returnCursor(){
     const c = this.cursor;
     if(!c) return;
-    if(c.id && c.count>0 && GAME_MODE!=='creative') this._giveOrDrop(c.id, c.count); // creative: a held stack just goes back to the inventory
+    if(c.id && c.count>0 && GAME_MODE!=='creative' && c.count < INF_COUNT) this._giveOrDrop(c.id, c.count); // an infinite creative stack is simply discarded in survival // creative: a held stack just goes back to the inventory
     c.id = 0; c.count = 0;
     this._cancelSpread();
     this._updateCursorUI();
@@ -10933,7 +10947,11 @@ class Game{
     // survival: a stack that hit 0 leaves the hotbar (and your hand) instead of showing "0"
     if(GAME_MODE!=='creative'){
       // survival can never hold more than itemCap() of anything (INF_COUNT is creative-only), whatever path added it
-      for(const k in this.inventoryCounts){ if(this.inventoryCounts[k] > itemCap()) this.inventoryCounts[k] = itemCap(); }
+      for(const k in this.inventoryCounts){
+        const n = this.inventoryCounts[k];
+        if(!Number.isFinite(n) || n >= INF_COUNT) delete this.inventoryCounts[k]; // creative leftover: remove, never convert into a full pile
+        else if(n > itemCap()) this.inventoryCounts[k] = itemCap();
+      }
       this.hotbar.forEach((hid,i)=>{
         if(hid!==0 && (this.inventoryCounts[hid]||0)<=0){
           this.hotbar[i] = 0;
@@ -12063,15 +12081,20 @@ class Game{
     this._mobPubT = 0;
     const map = {}; let n = 0;
     const r2 = (v)=> Math.round(v*100)/100;
-    const add = (m,k)=>{
-      if(n >= 26 || !m.netId || m.health <= 0) return;
-      if(Math.hypot(m.pos.x-this.pos.x, m.pos.z-this.pos.z) > 40) return;
+    // Zombies first, nearest first, so the 26-mob cap can never push a nearby zombie out of the list (it would
+    // vanish and re-appear on other screens, which looks like teleporting). Range 64 so mobs don't blink out at 40.
+    const cand = [];
+    for(const m of this.hostiles) cand.push([m,'zombie']);
+    for(const m of this.animals) cand.push([m, m.kind]);
+    const dist = (m)=> Math.hypot(m.pos.x-this.pos.x, m.pos.z-this.pos.z);
+    const near = cand.filter(([m])=> m.netId && m.health > 0 && dist(m) <= 64)
+                     .sort((a,b)=> (a[1]==='zombie' ? 0 : 1) - (b[1]==='zombie' ? 0 : 1) || dist(a[0]) - dist(b[0]));
+    for(const [m,k] of near){
+      if(n >= 26) break;
       map[m.netId] = { k, x:r2(m.pos.x), y:r2(m.pos.y), z:r2(m.pos.z),
         yaw:r2(Math.atan2(Math.sin(m.yaw), Math.cos(m.yaw))), hp:Math.round(m.health*10)/10 };
       n++;
-    };
-    for(const m of this.hostiles) add(m,'zombie');
-    for(const m of this.animals) add(m, m.kind);
+    }
     const ref = fbDB.ref(`worlds/${WORLD_ID}/mobs/${fbUID}`);
     const now = Date.now();
     if(n === 0){
@@ -12500,14 +12523,42 @@ class Game{
     return !!(ch && ch.generated);
   }
   // Is a mob's body (default: zombie, 0.6 wide x 1.8 tall) overlapping solid blocks when standing at (x,y,z)?
+  // Same as isSolidAt but skips noCollide blocks (carpets), matching what the player collides with.
+  _mobSolidAt(x,y,z){
+    const bx = Math.floor(x), by = Math.floor(y), bz = Math.floor(z);
+    const id = this.world.getBlock(bx,by,bz);
+    if(id===0) return false;
+    const b = BLOCKS[id];
+    if(!b || !b.solid || b.noCollide) return false;
+    if(!b.boxes) return true;
+    const fx = x-bx, fy = y-by, fz = z-bz;
+    return b.boxes.some(q=> fx>=q[0] && fx<=q[3] && fy>=q[1] && fy<=q[4] && fz>=q[2] && fz<=q[5]);
+  }
   _mobBodyBlocked(x,y,z,r=0.3,h=1.8){
     for(const yy of [y+0.05, y+h*0.52, y+h-0.05])
       for(const ox of [-r,r]) for(const oz of [-r,r])
-        if(this.isSolidAt(x+ox, yy, z+oz)) return true;
+        if(this._mobSolidAt(x+ox, yy, z+oz)) return true;
     return false;
   }
   _mobFootSolid(x,y,z,r=0.3){
-    return this.isSolidAt(x-r,y,z-r) || this.isSolidAt(x+r,y,z-r) || this.isSolidAt(x-r,y,z+r) || this.isSolidAt(x+r,y,z+r);
+    return this._mobSolidAt(x-r,y,z-r) || this._mobSolidAt(x+r,y,z-r) || this._mobSolidAt(x-r,y,z+r) || this._mobSolidAt(x+r,y,z+r);
+  }
+  // Y of the highest walkable surface under the mob's feet at (x,y,z): block top, or slab/stair box top.
+  // Replaces the old floor(y)+1 snap that popped mobs up a whole block when their feet were inside a partial block.
+  _mobLandY(x,y,z,r=0.3){
+    const by = Math.floor(y);
+    let best = -Infinity;
+    for(const ox of [-r,r]) for(const oz of [-r,r]){
+      const px = x+ox, pz = z+oz, bx = Math.floor(px), bz = Math.floor(pz);
+      const id = this.world.getBlock(bx,by,bz);
+      const b = id ? BLOCKS[id] : null;
+      if(!b || !b.solid || b.noCollide) continue;
+      if(!b.boxes){ best = Math.max(best, by+1); continue; }
+      const fx = px-bx, fz = pz-bz, fy = y-by;
+      for(const q of b.boxes)
+        if(fx>=q[0] && fx<=q[3] && fz>=q[2] && fz<=q[5] && fy>=q[1] && fy<=q[4]) best = Math.max(best, by+q[4]);
+    }
+    return best === -Infinity ? y : best;
   }
   // Pick a walkable direction close to (wx,wz): straight ahead, a 1-block step-up, else steer around.
   _mobSteer(m, wx, wz, r=0.3, h=1.8){
@@ -12542,7 +12593,7 @@ class Game{
     else m.vy = Math.max(-30, m.vy - 22*dt);
     let ny = m.pos.y + m.vy*dt;
     if(m.vy <= 0){
-      if(this._mobFootSolid(m.pos.x, ny, m.pos.z, r)){ ny = Math.floor(ny) + 1; m.vy = 0; m.onGround = true; }
+      if(this._mobFootSolid(m.pos.x, ny, m.pos.z, r)){ ny = this._mobLandY(m.pos.x, ny, m.pos.z, r); m.vy = 0; m.onGround = true; }
       else m.onGround = false;
     } else {
       m.onGround = false;
@@ -12635,7 +12686,7 @@ class Game{
       else m.vy = Math.max(-30, m.vy - 22*dt);
       let ny = m.pos.y + m.vy*dt;
       if(m.vy <= 0){
-        if(this._mobFootSolid(m.pos.x, ny, m.pos.z)){ ny = Math.floor(ny) + 1; m.vy = 0; m.onGround = true; }
+        if(this._mobFootSolid(m.pos.x, ny, m.pos.z)){ ny = this._mobLandY(m.pos.x, ny, m.pos.z); m.vy = 0; m.onGround = true; }
         else m.onGround = false;
       } else {
         m.onGround = false;
@@ -13499,7 +13550,8 @@ class Game{
     return m;
   }
   _spawnDrop(id, count, dur, opts){
-    if(!id || count <= 0) return;
+    if(!id || !Number.isFinite(count) || count <= 0) return;
+    count = Math.min(Math.floor(count), itemCap()); // a drop can never hold more than a survival player can carry
     if(this.drops.length >= 150) this._removeDrop(0);
     const sp = new THREE.Sprite(this._dropSpriteMat(id));
     sp.scale.set(0.45, 0.45, 1);
@@ -13624,6 +13676,7 @@ class Game{
       d.sprite.position.set(d.pos.x, d.pos.y + 0.22 + (d.grounded ? Math.sin(d.age*3)*0.05 : 0), d.pos.z);
       if(!this.dead && d.age >= d.delay && dist2 < 2.25){
         if(this._invRoom(d.id) <= 0){ d.magnet = false; continue; } // stack is full: it stays on the ground
+        if(d.key && GAME_MODE==='creative') continue; // creative has infinite items: it must not eat shared drops (death piles) meant for others
         if(d.key){ if(!d.claiming){ d.claiming = true; this._claimNetDrop(d); } continue; }
         const took = this._giveItem(d.id, d.count);
         const def = ALL_DEFS[d.id];
@@ -14855,7 +14908,8 @@ class Game{
     const at = this.pos;
     Object.keys(this.inventoryCounts).map(Number).forEach(id=>{
       const n = this.inventoryCounts[id] || 0, def = ALL_DEFS[id];
-      if(n<=0 || !def) return;
+      if(!Number.isFinite(n) || n<=0 || n>=INF_COUNT || !def) return; // never spill creative-infinite leftovers
+      if(n > itemCap()) return;
       const dur = def.durability !== undefined
         ? (this.toolDurability[id] === undefined ? def.durability : this.toolDurability[id]) : undefined;
       const a = Math.random()*Math.PI*2, sp = 1.5 + Math.random()*2.5;
@@ -16986,6 +17040,15 @@ async function launchGame(){
     gameInstance.selectedSlot = restoredSlotIdx !== -1 ? restoredSlotIdx : 0; }
     gameInstance.inventoryCounts = PENDING_LOAD.inventoryCounts || gameInstance.inventoryCounts;
     if(PENDING_LOAD.stash && typeof PENDING_LOAD.stash === 'object') gameInstance._invStash = PENDING_LOAD.stash;
+    // a save made in the other gamemode must not carry its inventory over (creative items in survival)
+    if(PENDING_LOAD.mode && PENDING_LOAD.mode !== GAME_MODE && PENDING_LOAD.inventoryCounts){
+      const stash = gameInstance._invStash || (gameInstance._invStash = {});
+      if(!stash[PENDING_LOAD.mode]) stash[PENDING_LOAD.mode] = { hotbar:(PENDING_LOAD.hotbar||[]).slice(), counts:PENDING_LOAD.inventoryCounts, slot:0 };
+      gameInstance.hotbar = gameInstance.hotbar.map(()=>0);
+      gameInstance.inventoryCounts = {};
+      gameInstance.selectedBlock = 0; gameInstance.selectedSlot = 0;
+    }
+    if(GAME_MODE !== 'creative') gameInstance.inventoryCounts = gameInstance._cleanSurvivalCounts(gameInstance.inventoryCounts);
     gameInstance.toolDurability = PENDING_LOAD.toolDurability || gameInstance.toolDurability;
     gameInstance.armor = gameInstance._sanitizeArmor(PENDING_LOAD.armor);
     if(Number.isFinite(PENDING_LOAD.food)){
@@ -17062,6 +17125,7 @@ async function launchGame(){
             const other = gameInstance._invStash || (gameInstance._invStash = {});
             if(!other[st.mode]) other[st.mode] = { hotbar:st.hotbar, counts:st.inventoryCounts, slot:0 };
           }
+          if(GAME_MODE !== 'creative') gameInstance.inventoryCounts = gameInstance._cleanSurvivalCounts(gameInstance.inventoryCounts);
           if(st.toolDurability) gameInstance.toolDurability = st.toolDurability;
           if(Array.isArray(st.invOrder)) gameInstance.invOrder = st.invOrder.filter(Number.isInteger);
           gameInstance.armor = gameInstance._sanitizeArmor(st.armor);
