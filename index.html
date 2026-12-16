@@ -4054,9 +4054,12 @@ const SKY_MINE = { cx: 27, cz: 0, half: 2 };                 // centre of the st
 const SKY_MINE_ORES = [3, 13, 14, 15, 16];                   // stone, coal_ore, iron_ore, gold_ore, diamond_ore: index = Ore Generator tier
 const SKY_MINE_NAMES = ['Stone', 'Coal', 'Iron', 'Gold', 'Diamond'];
 const SKY_MINE_RESPAWN = 4;                                  // seconds until a mined block of the area is back
+const SKY_SAND = { cx: -27, cz: 0, half: 2 };                // the sand island, west of the main island (mirror of the stone island): a 5x5 area of sand, two layers deep, that refills
+const SKY_SAND_ID = 5, SKY_SANDSTONE_ID = 27;
 const SKY_ISLANDS = [
   { kind: 'main', cx: 0,           cz: 0,           top: SKY_FLOOR_Y, R: 7, depth: 10 },
   { kind: 'mine', cx: SKY_MINE.cx, cz: SKY_MINE.cz, top: SKY_FLOOR_Y, R: 4, depth: 4 },
+  { kind: 'sand', cx: SKY_SAND.cx, cz: SKY_SAND.cz, top: SKY_FLOOR_Y, R: 4, depth: 4 },
 ];
 const skyMainR = (lvl) => 7 + 2 * lvl;
 const SKY_RING_GAP = 16;                                  // blocks from the main island's nominal radius to the centre of the north / south islets
@@ -4093,6 +4096,13 @@ const SKY_MINE_CELLS = (() => {
     out.push({ x: SKY_MINE.cx + dx, y: SKY_FLOOR_Y, z: SKY_MINE.cz + dz, dx });
   return out;
 })();
+// The sand cells: the two top layers of the 5x5 deck. The bottom layer rests on sandstone, so a cell is only refilled while the block below it is solid.
+const SKY_SAND_CELLS = (() => {
+  const out = [];
+  for (let dx = -SKY_SAND.half; dx <= SKY_SAND.half; dx++) for (let dz = -SKY_SAND.half; dz <= SKY_SAND.half; dz++)
+    for (let k = 0; k <= 1; k++) out.push({ x: SKY_SAND.cx + dx, y: SKY_FLOOR_Y - k, z: SKY_SAND.cz + dz });
+  return out;
+})();
 function skyHash(x, y, z) {
   let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177);
   h = Math.imul(h ^ (h >>> 13), 1103515245);
@@ -4113,6 +4123,15 @@ function skyMineBlock(dx, dy, dz, ore) {
   if (ax > lim || az > lim) return 0;
   if (k === 0 && ax <= SKY_MINE.half && az <= SKY_MINE.half) return skyMineOre(dx, ore);
   return 3;
+}
+// The sand island: same 7x7 cut-corner deck as the stone island. The two top layers are sand (so there is glass to smelt), the taper below is sandstone.
+function skySandBlock(dx, dy, dz) {
+  if (dy > 0) return 0;
+  const ax = Math.abs(dx), az = Math.abs(dz), k = -dy;
+  if (k > 4 || ax > 3 || az > 3 || (k <= 1 && ax === 3 && az === 3)) return 0;
+  const lim = k <= 1 ? 3 : 4 - k;
+  if (ax > lim || az > lim) return 0;
+  return k <= 1 ? SKY_SAND_ID : SKY_SANDSTONE_ID;
 }
 // What stands on top of an island's surface (dy >= 1), with dx / dz measured from the island's centre: only the main island's oak.
 // A lantern post: two dark oak logs and a sea lantern, at the column (0,0) of the offsets it is given (service islets only).
@@ -4136,6 +4155,7 @@ function skyOneIsland(isl, wx, wy, wz, lvl, ore) {
   if (dx > reach || dx < -reach || dz > reach || dz < -reach) return 0;
   const dy = wy - isl.top;
   if (isl.kind === 'mine') return skyMineBlock(dx, dy, dz, ore);
+  if (isl.kind === 'sand') return skySandBlock(dx, dy, dz);
   if (dy > 0) return skyAbove(isl.kind, dx, dy, dz);
   const d = Math.hypot(dx, dz);
   const edge = R * (0.78 + 0.5 * skyNoise(wx * 0.22 + isl.cx, wz * 0.22 + isl.cz, 7));
@@ -4179,6 +4199,10 @@ function skyBridgeBlock(wx, wy, wz, lvl) {
     }
   }
   if (wy !== T || wz < -1 || wz > 1) return 0;
+  if (wx <= -Math.ceil(skyMainR(lvl) * 0.55) && wx >= SKY_SAND.cx) {   // west bridge to the sand island
+    if (skyIslandCore(wx, T, wz, lvl, 0)) return 0;
+    return 8;
+  }
   if (wx < Math.ceil(skyMainR(lvl) * 0.55) || wx > SKY_MINE.cx) return 0;
   if (skyIslandCore(wx, T, wz, lvl, 0)) return 0;   // there is ground here already
   return 8;                                          // planks
@@ -12543,14 +12567,15 @@ class Game{
       if(this.animals.length < maxAnimals && !this.isNight && Math.random() < 0.85){
         let cows = 0, nearCows = 0;
         for(const a of this.animals) if(a.kind==='cow'){ cows++; if(Math.hypot(a.pos.x-this.pos.x, a.pos.z-this.pos.z) < 48) nearCows++; }
-        const ang = Math.random()*Math.PI*2, rad = 14 + Math.random()*24;
+        const sky = WORLD_TYPE==='skyblock';   // islands are small: spawn close to the player, and only on grass
+        const ang = Math.random()*Math.PI*2, rad = sky ? 3 + Math.random()*9 : 14 + Math.random()*24;
         const ax = px + Math.floor(Math.cos(ang)*rad), az = pz + Math.floor(Math.sin(ang)*rad);
         const biome = this.world.biomeAt(ax,az);
         if(BIOME_TREES[biome]){
-          const ay = this.world.heightAt(ax,az)+1;
-          if(this.isSolidAt(ax,ay-1,az) && !this.isSolidAt(ax,ay,az)){
+          const spot = this._mobSpawnSpot(ax,az);   // real ground (never leaves / logs / liquid), 2 blocks of headroom
+          if(spot && (!sky || spot.id===1) && this._mobGroundBelow(ax+0.5, spot.y, az+0.5, 1)){
             const wantCow = cows < 24 && (nearCows < 8 || Math.random() < 0.6);
-            this.spawnAnimal(ax+0.5, ay, az+0.5, wantCow ? 'cow' : 'pig');
+            this.spawnAnimal(ax+0.5, spot.y, az+0.5, wantCow ? 'cow' : 'pig');
           }
         }
       }
@@ -12558,18 +12583,56 @@ class Game{
     // Hostiles: only after nightfall, only in genuinely dark spots (light
     // level low), never right on top of the player.
     if(this.isNight && this.hostiles.length < maxHostiles && Math.random()<0.15){
-      const hx = px + Math.floor((Math.random()-0.5)*48);
-      const hz = pz + Math.floor((Math.random()-0.5)*48);
+      const span = WORLD_TYPE==='skyblock' ? 14 : 48;
+      const hx = px + Math.floor((Math.random()-0.5)*span);
+      const hz = pz + Math.floor((Math.random()-0.5)*span);
       const dist = Math.hypot(hx-this.pos.x, hz-this.pos.z);
-      if(dist>10){
-        const hy = this.world.heightAt(hx,hz)+1;
-        if(this.isSolidAt(hx,hy-1,hz) && !this.isSolidAt(hx,hy,hz) && this.lightLevelAt(hx,hy,hz)<=5){
-          this.spawnHostile(hx+0.5, hy, hz+0.5);
+      if(dist > (WORLD_TYPE==='skyblock' ? 5 : 10)){
+        const spot = this._mobSpawnSpot(hx,hz);
+        if(spot && this._mobGroundBelow(hx+0.5, spot.y, hz+0.5, 1) && this.lightLevelAt(hx,spot.y,hz)<=5){
+          this.spawnHostile(hx+0.5, spot.y, hz+0.5);
         }
       }
     }
   }
 
+  // Y (in blocks) below which a mob is lost for good: far under the lowest island in Skyblock, below the world floor elsewhere.
+  _voidY(){ return WORLD_TYPE==='skyblock' ? SKY_FLOOR_Y - 24 : MIN_Y - 8; }
+  // Is there something to stand on (or water) within maxDrop blocks under (x,y,z)? Lava, void and not-yet-generated chunks count as "no".
+  _mobGroundBelow(x,y,z,maxDrop=3){
+    const base = Math.floor(y - 0.05);
+    for(let i=0;i<=maxDrop;i++){
+      const by = base - i;
+      if(!this._mobReady(x,by,z)) return false;
+      const id = this.world.getBlock(Math.floor(x),by,Math.floor(z));
+      if(!id) continue;
+      const b = BLOCKS[id];
+      if(!b) continue;
+      if(b.liquid) return b.liquidFamily !== 'lava';
+      if(b.solid && !b.noCollide) return true;
+    }
+    return false;
+  }
+  // A grounded mob may not step to a column that has nothing under it (ledges, island edges, the void). Airborne mobs are left alone.
+  _mobEdgeSafe(m,x,z){ return !m.onGround || this._mobGroundBelow(x, m.pos.y, z, 3); }
+  // Feet position for a natural spawn in column (x,z): scan down from a bit above the terrain height to the first solid block.
+  // Rejects liquid, leaves, logs and cactus, and needs 2 free blocks above. Returns {y, id} or null.
+  _mobSpawnSpot(x,z){
+    const top = this.world.heightAt(x,z) + 6;
+    for(let by=top; by>top-24; by--){
+      if(!this._mobReady(x+0.5,by,z+0.5)) return null;
+      const id = this.world.getBlock(x,by,z);
+      if(!id) continue;
+      const b = BLOCKS[id];
+      if(!b) continue;
+      if(b.liquid) return null;
+      if(!b.solid || b.noCollide) continue;                       // plants, carpets: keep looking down
+      if(LEAF_IDS.has(id) || /log|wood|leaves|cactus/.test(b.name||'')) return null;
+      if(this._mobSolidAt(x+0.5,by+1.2,z+0.5) || this._mobSolidAt(x+0.5,by+2.2,z+0.5)) return null;
+      return { y: by+1, id };
+    }
+    return null;
+  }
   spawnMobOfKind(kind,x,y,z){
     if(kind==='zombie') this.spawnHostile(x,y,z,true); else this.spawnAnimal(x,y,z,kind);
   }
@@ -12637,8 +12700,8 @@ class Game{
 
       const dt = Math.min(delta, 0.05);
       if(m.hitFlashT>0){ m.hitFlashT -= delta; this.setMobFlash(m, m.hitFlashT>0); }
+      if(m.pos.y < this._voidY()){ this.scene.remove(m.group); this.animals.splice(i,1); continue; } // fell into the void: gone
       if(!this._mobReady(m.pos.x, m.pos.y, m.pos.z)){ m.group.position.copy(m.pos); continue; } // chunk not loaded: wait
-      if(m.pos.y < -80){ this.scene.remove(m.group); this.animals.splice(i,1); continue; }
 
       let face = m.yaw, speed = 0;
       if(m.fleeT>0){
@@ -12722,7 +12785,10 @@ class Game{
     for(const off of [0, 0.8, -0.8, 1.6, -1.6]){
       const a = base + off, dx = Math.cos(a), dz = Math.sin(a);
       const nx = m.pos.x + dx*probe, nz = m.pos.z + dz*probe;
-      if(!this._mobBodyBlocked(nx, m.pos.y, nz, r, h)) return { dx, dz, jump:false };
+      if(!this._mobBodyBlocked(nx, m.pos.y, nz, r, h)){
+        if(this._mobEdgeSafe(m, m.pos.x + dx*(r+0.4), m.pos.z + dz*(r+0.4))) return { dx, dz, jump:false };   // never steer toward a drop
+        continue;
+      }
       if(off===0 && m.onGround && !this._mobBodyBlocked(nx, m.pos.y+1.05, nz, r, h) && !this._mobBodyBlocked(m.pos.x, m.pos.y+1.05, m.pos.z, r, h))
         return { dx, dz, jump:true };
     }
@@ -12742,9 +12808,9 @@ class Game{
       else m.wanderT = 0; // boxed in: pick a new direction next tick
     }
     const nx = m.pos.x + walkX*dt;
-    if(!this._mobBodyBlocked(nx, m.pos.y, m.pos.z, r, h)) m.pos.x = nx;
+    if(!this._mobBodyBlocked(nx, m.pos.y, m.pos.z, r, h) && this._mobEdgeSafe(m, nx, m.pos.z)) m.pos.x = nx;
     const nz = m.pos.z + walkZ*dt;
-    if(!this._mobBodyBlocked(m.pos.x, m.pos.y, nz, r, h)) m.pos.z = nz;
+    if(!this._mobBodyBlocked(m.pos.x, m.pos.y, nz, r, h) && this._mobEdgeSafe(m, m.pos.x, nz)) m.pos.z = nz;
     if(inWater) m.vy = Math.min(2.2, m.vy + 30*dt);
     else m.vy = Math.max(-30, m.vy - 22*dt);
     let ny = m.pos.y + m.vy*dt;
@@ -12770,7 +12836,7 @@ class Game{
       const m = this.hostiles[i];
       const dx = this.pos.x-m.pos.x, dz = this.pos.z-m.pos.z, dy = this.pos.y-m.pos.y;
       const hdist = Math.hypot(dx,dz);
-      if(Math.hypot(hdist,dy) > despawnDist || m.pos.y < -80){ this.scene.remove(m.group); this.hostiles.splice(i,1); continue; }
+      if(Math.hypot(hdist,dy) > despawnDist || m.pos.y < this._voidY()){ this.scene.remove(m.group); this.hostiles.splice(i,1); continue; }
       if(m.hitFlashT>0){ m.hitFlashT -= delta; this.setMobFlash(m, m.hitFlashT>0); }
       if(!this._mobReady(m.pos.x,m.pos.y,m.pos.z)){ m.group.position.copy(m.pos); continue; } // chunk not loaded: wait
 
@@ -12832,9 +12898,9 @@ class Game{
       const vx = walkX + m.kx, vz = walkZ + m.kz;
       const ox0 = m.pos.x, oz0 = m.pos.z;
       let nx = m.pos.x + vx*dt;
-      if(!this._mobBodyBlocked(nx, m.pos.y, m.pos.z)) m.pos.x = nx; else m.kx = 0;
+      if(!this._mobBodyBlocked(nx, m.pos.y, m.pos.z) && this._mobEdgeSafe(m, nx, m.pos.z)) m.pos.x = nx; else m.kx = 0;
       let nz = m.pos.z + vz*dt;
-      if(!this._mobBodyBlocked(m.pos.x, m.pos.y, nz)) m.pos.z = nz; else m.kz = 0;
+      if(!this._mobBodyBlocked(m.pos.x, m.pos.y, nz) && this._mobEdgeSafe(m, m.pos.x, nz)) m.pos.z = nz; else m.kz = 0;
       const damp = Math.exp(-6*dt); m.kx *= damp; m.kz *= damp;
 
       // ---- vertical: gravity, landing, bonking your head ----
@@ -18889,6 +18955,18 @@ P._mineTick = function(delta){
     this.markChunkRebuildsAround(c.x, c.y, c.z);
     this.syncBlockChange(c.x, c.y, c.z, id);
   }
+  // the sand island refills the same way (sand only comes back while the block under it is solid, so a hole in the deck stays a hole)
+  for(const c of SKY_SAND_CELLS){
+    const key = 's' + c.x + ',' + c.y + ',' + c.z, ch = w.getChunk(Math.floor(c.x / S), Math.floor(c.y / S), Math.floor(c.z / S));
+    if(!ch || !ch.generated || w.getBlock(c.x, c.y, c.z) !== 0 || w.getBlock(c.x, c.y - 1, c.z) === 0){ wait.delete(key); continue; }
+    const t = (wait.has(key) ? wait.get(key) : SKY_MINE_RESPAWN) - dt;
+    if(t > 0){ wait.set(key, t); continue; }
+    if(this._mineCellOccupied(c)){ wait.set(key, 0.5); continue; }
+    wait.delete(key);
+    w.setBlock(c.x, c.y, c.z, SKY_SAND_ID);
+    this.markChunkRebuildsAround(c.x, c.y, c.z);
+    this.syncBlockChange(c.x, c.y, c.z, SKY_SAND_ID);
+  }
 };
 // ---- Restart: the island goes back to a bare tree. All blocks you changed, all upgrades and your inventory are reset. ----
 async function restartIsland(g){
@@ -19263,6 +19341,7 @@ P._skyDecorTick = function(){
     this._hubSigns = [
       makeHubSign({ text:'UPGRADES', sub:'STEP ON THE PAD', x:0, y:0, z:0, w:7, color:'#6dffb0' }),
       makeHubSign({ text:'SKYBLOCK HUB', sub:'FRIENDS PORTAL', x:0, y:0, z:0, w:9, color:'#c99bff' }),
+      makeHubSign({ text:'SAND ISLAND', sub:'SMELT SAND INTO GLASS', x:0, y:0, z:0, w:9, color:'#ffe08a' }),
     ].map(t => { this.scene.add(t.sp); return t; });
   }
   if(!this._skyPortal){
@@ -19278,6 +19357,7 @@ P._skyDecorTick = function(){
     const pad = skyUpPad(lvl), pt = skyHubPortal(lvl);
     this._hubSigns[0].sp.position.set(pad.cx + 0.5, SKY_FLOOR_Y + 5, pad.cz + 0.5);
     this._hubSigns[1].sp.position.set(pt.cx + 0.5, SKY_FLOOR_Y + 8, pt.cz + 0.5);
+    this._hubSigns[2].sp.position.set(SKY_SAND.cx + 0.5, SKY_FLOOR_Y + 5, SKY_SAND.cz + 0.5);
     this._skyPortal.mesh.position.set(pt.cx + 0.5, SKY_FLOOR_Y + 3, pt.cz + 0.5);
   }
   const now = performance.now();
@@ -19385,8 +19465,8 @@ P.start = function(){
   if(WORLD_TYPE === 'hub') this._say('Welcome to Mineplex! Step on the gold pad to open your own Skyblock island.');
   else if(visiting) islandOwnerName(WORLD_ID).then(n => this._say(`You are visiting ${n ? n + "'s" : 'an'} island. You can build here, but only the owner can buy upgrades. Use the Island menu or /hub to leave.`));
   else if(WORLD_TYPE === 'skyblock') this._say(ONLINE_MODE
-    ? `This is your island. Only players on your whitelist can visit (use /whitelist). Your friend ID is ${PLAYER_ID}. The stone island to the east is your mining area (plank bridge). The green pad on the bridge islet to the north opens upgrades; the portal on the south islet visits friends' islands. Use the Island menu or /hub to go back.`
-    : 'This is your offline island copy: nobody can visit it. The stone island to the east is your mining area (plank bridge). The green pad on the bridge islet to the north opens upgrades (also the Island menu and /upgrades). Use the Island menu or /hub to go back.');
+    ? `This is your island. Only players on your whitelist can visit (use /whitelist). Your friend ID is ${PLAYER_ID}. The stone island to the east is your mining area and the sand island to the west gives sand for glass (plank bridges). The green pad on the bridge islet to the north opens upgrades; the portal on the south islet visits friends' islands. Use the Island menu or /hub to go back.`
+    : 'This is your offline island copy: nobody can visit it. The stone island to the east is your mining area and the sand island to the west gives sand for glass (plank bridges). The green pad on the bridge islet to the north opens upgrades (also the Island menu and /upgrades). Use the Island menu or /hub to go back.');
   return r;
 };
 const base = P._adminCommand;
