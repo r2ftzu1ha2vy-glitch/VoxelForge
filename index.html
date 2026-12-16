@@ -9915,6 +9915,18 @@ class Game{
   _invRoom(id){ return GAME_MODE==='creative' ? 1e9 : Math.max(0, itemCap() - (this.inventoryCounts[id]||0)); }
   // Survival counts must be finite and below the creative INF marker. Anything at/above INF_COUNT is a creative leftover:
   // it is DROPPED (not clamped to itemCap, which turned every leaked item into 36 full stacks).
+  // One-time cleanup for saves made while the runaway-stack bug existed: the bug left items clamped to a FULL pile
+  // (itemCap() = 36 stacks). Saves written by this version carry invFix:1 and are never purged again.
+  _purgeFullStacks(counts){
+    const out = {};
+    for(const k in (counts||{})){ if(counts[k] < itemCap()) out[k] = counts[k]; }
+    return out;
+  }
+  _migrateInvFix(){
+    if(GAME_MODE !== 'creative') this.inventoryCounts = this._purgeFullStacks(this.inventoryCounts);
+    const sv = this._invStash && this._invStash.survival;
+    if(sv && sv.counts) sv.counts = this._purgeFullStacks(sv.counts);
+  }
   _cleanSurvivalCounts(src){
     const out = {};
     if(!src || typeof src !== 'object') return out;
@@ -12843,7 +12855,7 @@ class Game{
         pos:{ x:this.pos.x, y:this.pos.y, z:this.pos.z }, yaw:this.yaw, pitch:this.pitch,
         hotbar:this.hotbar, selectedBlock:this.selectedBlock, inventoryCounts:this.inventoryCounts,
         toolDurability:this.toolDurability, armor:this.armor, health:this.health, maxHealth:this.maxHealth,
-        invOrder:this.invOrder||[], food:this.food, saturation:this.saturation, mode:GAME_MODE, stash:this._invStash || {}, savedAt:Date.now()
+        invOrder:this.invOrder||[], food:this.food, saturation:this.saturation, mode:GAME_MODE, stash:this._invStash || {}, invFix:1, savedAt:Date.now()
       }));
       return true;
     }catch(e){ console.warn('room save failed', e); return false; }
@@ -12864,6 +12876,7 @@ class Game{
       worldName: this.worldName || (PLAYER_NAME + "'s World"),
       seed: WORLD_SEED,
       mode: GAME_MODE,
+      invFix: 1,
       worldType: WORLD_TYPE,
       islandUp: WORLD_TYPE === 'skyblock' ? Object.assign({}, SKY_UP) : undefined,
       name: PLAYER_NAME,
@@ -13608,6 +13621,7 @@ class Game{
     if(!v || (this._netDrops && this._netDrops[key])) return; // my own, already spawned
     const ok = (n)=> Number.isFinite(n);
     if(!ok(v.id) || !ok(v.count) || !ok(v.x) || !ok(v.y) || !ok(v.z) || !ALL_DEFS[v.id]) return;
+    if(v.count >= itemCap()){ fbDB.ref(`worlds/${WORLD_ID}/drops/${key}`).remove().catch(()=>{}); return; } // runaway pile from the old bug: delete it for everyone
     const age = Date.now() - (v.t || 0);
     if(age > 300000){ fbDB.ref(`worlds/${WORLD_ID}/drops/${key}`).remove().catch(()=>{}); return; } // stale
     const fresh = age < 3000;
@@ -17054,6 +17068,7 @@ async function launchGame(){
       gameInstance.selectedBlock = 0; gameInstance.selectedSlot = 0;
     }
     if(GAME_MODE !== 'creative') gameInstance.inventoryCounts = gameInstance._cleanSurvivalCounts(gameInstance.inventoryCounts);
+    if(!PENDING_LOAD.invFix){ gameInstance._migrateInvFix(); }
     gameInstance.toolDurability = PENDING_LOAD.toolDurability || gameInstance.toolDurability;
     gameInstance.armor = gameInstance._sanitizeArmor(PENDING_LOAD.armor);
     if(Number.isFinite(PENDING_LOAD.food)){
@@ -17131,6 +17146,7 @@ async function launchGame(){
             if(!other[st.mode]) other[st.mode] = { hotbar:st.hotbar, counts:st.inventoryCounts, slot:0 };
           }
           if(GAME_MODE !== 'creative') gameInstance.inventoryCounts = gameInstance._cleanSurvivalCounts(gameInstance.inventoryCounts);
+          if(!st.invFix){ gameInstance._migrateInvFix(); }
           if(st.toolDurability) gameInstance.toolDurability = st.toolDurability;
           if(Array.isArray(st.invOrder)) gameInstance.invOrder = st.invOrder.filter(Number.isInteger);
           gameInstance.armor = gameInstance._sanitizeArmor(st.armor);
