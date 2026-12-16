@@ -2379,7 +2379,7 @@ const BLOCKS = {
   38: {name:'melon', tex:{top:'melon', bottom:'melon', side:'melon'}, hardness:0.75},
   39: {name:'pumpkin', tex:{top:'pumpkin', bottom:'pumpkin', side:'pumpkin', front:'pumpkin_front'}, hardness:0.75},
   40: {name:'cactus', tex:{top:'cactus_top', bottom:'cactus_top', side:'cactus_side'}, hardness:0.8, tool:'axe'},
-  41: {name:'torch', tex:{all:'torch'}, transparent:true, boxes:[[0.375,0,0.375,0.625,1,0.625]], uvPos:true, topV:0.375, hardness:0.1, light:14}, // box = 4px x 16px x 4px of a 16px cell = 2 of the 8 art pixels of assets/blocks/41_all.png (8x8: stick columns 3-4, flame rows 0-1), so one art pixel stays square; topV shifts the top face from tile rows 3-4 (of 8) up to rows 0-1 (the flame)
+  41: {name:'torch', tex:{all:'torch'}, transparent:true, boxes:[[0.4375,0,0.4375,0.5625,1,0.5625]], uvPos:true, uvK:2, topV:0.375, hardness:0.1, light:14}, // box = 2px x 16px x 2px of a 16px cell; uvK:2 squeezes the 8x8 art of assets/blocks/41_all.png (stick = columns 3-4, i.e. 0.25 of the width) onto the 0.125-wide box; topV shifts the top face to the flame rows (0-1)
   42: {name:'stone_bricks', tex:{all:'stairs_stone'}, hardness:1.75, tool:'pickaxe'},
   43: {name:'chest', tex:{top:'planks', bottom:'planks', side:'bookshelf'}, hardness:1.2, tool:'axe'},
   44: {name:'mossy_stone_bricks', tex:{all:'mossy_cobblestone'}, hardness:1.75, tool:'pickaxe'},
@@ -2684,6 +2684,7 @@ for(const id in BLOCKS){
    Orientation lives in hidden block ids 63..83 (non-enumerable, so every
    existing BLOCKS loop ignores them). Facing 0=-z 1=+x 2=+z 3=-x = the way the
    player looked when placing. Boxes are cell-local [x0,y0,z0,x1,y1,z1]. */
+const isTorchBlock = (id)=> id===41 || !!(BLOCKS[id] && BLOCKS[id].torchWall); // floor torch or any wall-torch variant
 const SHAPE = (function(){
   const rot = (b,f)=>{ let [x0,y0,z0,x1,y1,z1] = b;
     for(let i=0;i<f;i++){ const a=1-z1, c=1-z0, d=x0, e=x1; x0=a; x1=c; z0=d; z1=e; }
@@ -2751,8 +2752,21 @@ const SHAPE = (function(){
   [22,23].forEach(baseId=>{
     for(let f=0; f<4; f++) ids.stairs[baseId+'_'+f+'u'] = hide(BLOCKS[baseId], { facing:f, flip:true, boxes:sbU(f), texFrom:baseId, dropId:baseId });
   });
+  // wall torches: 4 hidden ids, allocated LAST so no saved id shifts. Key = the clicked face's normal (the way the torch leans out).
+  // meshBoxes = the thin stick at its base against the wall (drawn, then sheared by `lean`); boxes = the bigger click box covering the whole lean.
+  const WALL_N = [[0,-1],[1,0],[0,1],[-1,0]];
+  ids.torchWall = {};
+  for(const [nx,nz] of WALL_N){
+    const wx = -nx, wz = -nz; // direction from the torch cell towards the wall
+    const rng = (w,base,tip)=> w>0 ? [base ? 0.875 : tip, 1] : w<0 ? [0, base ? 0.125 : 1-tip] : [0.4375, 0.5625];
+    const [bx0,bx1] = rng(wx,true,0.45), [bz0,bz1] = rng(wz,true,0.45), [hx0,hx1] = rng(wx,false,0.45), [hz0,hz1] = rng(wz,false,0.45);
+    const id = hide(BLOCKS[41], { torchWall:true, texFrom:41, dropId:41, meshBoxes:[[bx0,0.15,bz0,bx1,1,bz1]], boxes:[[hx0,0.15,hz0,hx1,1,hz1]], lean:[-wx*0.5, -wz*0.5, 0.15] });
+    BLOCKS[id].solid = false; // like the floor torch: you walk through it
+    ids.torchWall[nx+','+nz] = id;
+  }
   const FACE_OFF = [[0,-1],[1,0],[0,1],[-1,0]]; // [dx,dz] for facing 0..3 (matches facingOf)
   return {
+    torchWall:(nx,nz)=> ids.torchWall[nx+','+nz],
     doorTopId,
     bedHeadId,
     bed:(part,f)=> ids.bed[part+f],
@@ -3178,7 +3192,7 @@ const ChunkMaterials = (function(){
     m.onBeforeCompile = patchChunkShader;
     return m;
   };
-  const solid  = make({});
+  const solid  = make({ alphaTest: 0.1 }); // fully transparent texture pixels are discarded instead of drawing black
   const cutout = make({ alphaTest: 0.1, side: THREE.DoubleSide });
   const glass  = make({ transparent: true, side: THREE.DoubleSide });
   return [solid, cutout, glass];
@@ -3201,7 +3215,7 @@ function buildMesherTables(){
     lightRadius: TORCH_LIGHT_RADIUS,
     exists: new Uint8Array(N), transparent: new Uint8Array(N), liquid: new Uint8Array(N),
     family: new Uint8Array(N), isSource: new Uint8Array(N), invisible: new Uint8Array(N), leaf: new Uint8Array(N),
-    flow: new Float32Array(N), boxes: new Array(N).fill(null), uvTop: new Uint8Array(N), topV: new Float32Array(N), topUpX: new Int8Array(N), topUpZ: new Int8Array(N),
+    flow: new Float32Array(N), boxes: new Array(N).fill(null), uvTop: new Uint8Array(N), topV: new Float32Array(N), topUpX: new Int8Array(N), topUpZ: new Int8Array(N), uvK: new Float32Array(N), leanX: new Float32Array(N), leanZ: new Float32Array(N), leanY0: new Float32Array(N),
     faceRect: new Float32Array(N*4*4), faceLayer: new Uint8Array(N*4), faceAlpha: new Float32Array(N*4),
     fnx: new Int8Array(N), fnz: new Int8Array(N), // direction of a block's 'front' face (0,0 = none)
     faces: FACE_DEFS.map(fd => ({
@@ -3213,7 +3227,9 @@ function buildMesherTables(){
   for(const idStr of allIds){
     const id = +idStr, def = BLOCKS[idStr];
     T.exists[id] = 1;
-    T.boxes[id] = def.boxes || null;
+    T.boxes[id] = def.meshBoxes || def.boxes || null; // meshBoxes: what is drawn (the click/hit box in def.boxes can be bigger)
+    T.uvK[id] = def.uvK || 0;
+    if(def.lean){ T.leanX[id] = def.lean[0]; T.leanZ[id] = def.lean[1]; T.leanY0[id] = def.lean[2]; }
     T.uvTop[id] = def.uvTop ? 1 : 0;
     T.topV[id] = def.topV || 0;
     if(def.topUp){ T.topUpX[id] = def.topUp[0]; T.topUpZ[id] = def.topUp[1]; }
@@ -3251,7 +3267,7 @@ function vfMeshChunk(job, T){
   // Leaf shading: every leaf block directly above (up to LEAF_MAX) darkens this one by LEAF_STEP.
   // Stored in the vertex colour's green channel (red = baked torch light), see patchChunkShader.
   const LEAF_STEP = 0.13, LEAF_MAX = 5;
-  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz, uvTop = T.uvTop, topV = T.topV, topUpX = T.topUpX, topUpZ = T.topUpZ;
+  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz, uvTop = T.uvTop, topV = T.topV, topUpX = T.topUpX, topUpZ = T.topUpZ, uvK = T.uvK, leanX = T.leanX, leanZ = T.leanZ, leanY0 = T.leanY0;
 
   const pos = [[],[],[]], nor = [[],[],[]], uvs = [[],[],[]], col = [[],[],[]], idx = [[],[],[]];
   const vc = [0,0,0];
@@ -3314,13 +3330,20 @@ function vfMeshChunk(job, T){
               for(let c=0;c<4;c++){
                 const lx = cn[c*3] ? q[3] : q[0], ly = cn[c*3+1] ? q[4] : q[1], lz = cn[c*3+2] ? q[5] : q[2];
                 const lp = [lx, ly, lz];
-                const vx = x+lx, vy = y+ly, vz = z+lz;
+                let vx = x+lx, vy = y+ly, vz = z+lz;
+                if(leanX[id] || leanZ[id]){ const sh = ly - leanY0[id]; vx += leanX[id]*sh; vz += leanZ[id]*sh; } // wall torch: the top leans away from the wall
                 P.push(vx, vy, vz);
                 N.push(fd.nx, fd.ny, fd.nz);
                 let vf = Math.abs(lp[va]-cn[va]);
                 if(uvTop[id] && va === 1) vf += 1 - q[4]; // side faces of uvTop blocks show the TOP slice of the tile (box top = tile top)
-                if(topV[id] && fd.ny === 1) vf -= topV[id];   // topV: the top face shows a different strip of the tile (torch flame)
                 let uf = Math.abs(lp[ua]-cn[ua]);
+                if(uvK[id]){ // art wider than the box: measure from the box centre, then stretch by uvK (torch)
+                  const ca = (q[ua]+q[ua+3])/2;
+                  uf = (cn[ua] === 0 ? lp[ua]-ca : ca-lp[ua]) + 0.5;
+                  uf = (uf-0.5)*uvK[id] + 0.5;
+                  if(va !== 1){ const cb = (q[va]+q[va+3])/2; vf = (cn[va] === 0 ? lp[va]-cb : cb-lp[va]) + 0.5; vf = (vf-0.5)*uvK[id] + 0.5; }
+                }
+                if(topV[id] && fd.ny === 1) vf -= topV[id];   // topV: the top face shows a different strip of the tile (torch flame)
                 if(fd.ny === 1 && (topUpX[id] || topUpZ[id])){ // beds: turn the top texture so its "up" points along the bed's facing
                   const px = lx-0.5, pz = lz-0.5, dx = topUpX[id], dz = topUpZ[id];
                   vf = px*dx + pz*dz + 0.5; uf = px*dz - pz*dx + 0.5;
@@ -5768,7 +5791,7 @@ function buildHeldObject(id){
         }
         uv.needsUpdate = true;
       }
-      const mat = new THREE.MeshLambertMaterial({ map: BlockAtlas.texture, transparent: !!def.transparent, alphaTest: def.transparent ? 0.3 : 0 });
+      const mat = new THREE.MeshLambertMaterial({ map: BlockAtlas.texture, transparent: !!def.transparent, alphaTest: def.transparent ? 0.3 : 0.1 });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.scale.setScalar(0.3);
       mesh.position.set(0, 0.03, -0.06);
@@ -5840,6 +5863,94 @@ function _armorMat(tier, shade){
   }
   return _armorMats[k];
 }
+/* ---- armor revamp: pixel-art plates (procedural canvas textures, nearest filtered) wrapped on each limb, plus a helmet crest,
+   shoulder pauldrons, a belt with a buckle and boot cuffs. Faces follow BoxGeometry order: +x (right side), -x, +y, -y, +z (back), -z (FRONT). ---- */
+const ARMOR_PAL = {
+  1:{ base:'#b9bdc6', light:'#eef0f4', dark:'#767b86', trim:'#3c4049' },   // iron
+  2:{ base:'#e9b92c', light:'#fff0a0', dark:'#a87a12', trim:'#6a3f08' },   // gold
+  3:{ base:'#3fd3c3', light:'#bdfaf3', dark:'#1b8b85', trim:'#10484b' },   // diamond
+};
+// model-pixel size of each box [w,h,d] per armor piece
+const ARMOR_DIMS = { head:[8,8,8], chest:[8,12,4], arm:[4,5,4], belt:[8,3,4], leg:[4,8,4], boot:[4,4,4], pauldron:[4,2,4] };
+const _armorTexCache = {}, _armorSetCache = {};
+function _armorFaceTex(tier, kind, face){ // face: 'front' | 'back' | 'side' | 'cap'
+  const key = tier+':'+kind+':'+face;
+  if(_armorTexCache[key]) return _armorTexCache[key];
+  const [W,H,D] = ARMOR_DIMS[kind], pal = ARMOR_PAL[tier], S = 3;
+  const w = (face==='front'||face==='back') ? W : face==='side' ? D : W;
+  const h = (face==='cap') ? D : H;
+  const c = document.createElement('canvas'); c.width = w*S; c.height = h*S;
+  const x = c.getContext('2d');
+  const R = (rx,ry,rw,rh,col)=>{ x.fillStyle = col; x.fillRect(Math.round(rx*S), Math.round(ry*S), Math.max(1,Math.round(rw*S)), Math.max(1,Math.round(rh*S))); };
+  // base plate: speckled metal, bevelled edge (light top/left, dark bottom/right)
+  let seed = 7; for(const ch of key) seed = (seed*31 + ch.charCodeAt(0)) >>> 0;
+  const rnd = ()=>{ seed = (seed*1664525 + 1013904223) >>> 0; return seed/4294967296; };
+  x.fillStyle = pal.base; x.fillRect(0,0,c.width,c.height);
+  for(let py=0; py<c.height; py++) for(let px=0; px<c.width; px++){
+    const r = rnd(); if(r < 0.14){ x.fillStyle = pal.light; x.globalAlpha = 0.28; x.fillRect(px,py,1,1); }
+    else if(r > 0.88){ x.fillStyle = pal.dark; x.globalAlpha = 0.3; x.fillRect(px,py,1,1); }
+  }
+  x.globalAlpha = 1;
+  R(0,0,w,0.34,pal.light); R(0,0,0.34,h,pal.light);
+  R(0,h-0.34,w,0.34,pal.dark); R(w-0.34,0,0.34,h,pal.dark);
+  const rivet = (rx,ry)=>{ R(rx,ry,0.67,0.67,pal.dark); R(rx,ry,0.34,0.34,pal.light); };
+  const front = face==='front', back = face==='back', side = face==='side', cap = face==='cap';
+  if(kind==='head'){
+    if(front){
+      R(0.7,2,w-1.4,4.4,pal.trim);                    // dark frame round the face opening
+      x.clearRect(2*S, 3*S, 4*S, 3*S);                // opening (alpha-tested, the face shows through)
+      R(3,3,2,2.4,pal.base); R(3,3,0.34,2.4,pal.light); R(4.66,3,0.34,2.4,pal.dark); // nose guard
+      R(0,0,w,1,pal.dark); R(0,1,w,0.34,pal.light);   // brow band
+      rivet(0.9,0.9); rivet(6.4,0.9);
+    } else if(side){ R(0,5.5,w,1,pal.dark); R(0,6.5,w,0.34,pal.light); rivet(3.6,2); R(1,1.2,w-2,0.34,pal.dark); }
+    else if(back){ R(0,5.5,w,1,pal.dark); R(0,6.5,w,0.34,pal.light); R(3.5,0.5,1,5,pal.dark); }
+    else if(cap){ R(3.3,0,1.4,h,pal.dark); R(3.3,0,0.34,h,pal.light); }
+  } else if(kind==='chest'){
+    if(front){
+      R(0,0,w,0.9,pal.trim); R(2.6,0.9,2.8,0.7,pal.trim);       // collar / neckline
+      R(3.6,1.6,0.8,7.6,pal.dark); R(3.6,1.6,0.34,7.6,pal.light); // centre ridge
+      R(0.7,2.2,2.6,0.34,pal.dark); R(4.7,2.2,2.6,0.34,pal.dark); R(0.7,5.2,2.6,0.34,pal.dark); R(4.7,5.2,2.6,0.34,pal.dark); // plate lines
+      R(0,9.4,w,2,pal.trim); R(0,9.4,w,0.34,pal.dark); R(2.9,9.4,2.2,2,pal.light); R(3.4,9.9,1.2,1,pal.trim); // belt + buckle
+      rivet(0.8,1.2); rivet(6.5,1.2);
+    } else if(back){
+      R(0,0,w,0.9,pal.trim); R(3.6,0.9,0.8,8.5,pal.dark); R(3.6,0.9,0.34,8.5,pal.light);
+      R(0.7,3,2.6,0.34,pal.dark); R(4.7,3,2.6,0.34,pal.dark); R(0.7,6,2.6,0.34,pal.dark); R(4.7,6,2.6,0.34,pal.dark);
+      R(0,9.4,w,2,pal.trim); R(0,9.4,w,0.34,pal.dark);
+    } else if(side){ R(0,0,w,0.9,pal.trim); R(0,9.4,w,2,pal.trim); R(0,9.4,w,0.34,pal.dark); R(1.5,3,1,0.34,pal.dark); R(1.5,6,1,0.34,pal.dark); }
+    else if(cap){ R(0,0,w,h,pal.trim); R(0.4,0.4,w-0.8,h-0.8,pal.base); }
+  } else if(kind==='arm' || kind==='pauldron'){
+    if(kind==='pauldron'){ R(0,h-0.5,w,0.5,pal.dark); R(0,0,w,0.34,pal.light); if(!cap) rivet(w/2-0.3,0.7); else { R(w/2-0.5,h/2-0.5,1,1,pal.dark); } }
+    else { R(0,0,w,0.8,pal.trim); R(0,h-0.9,w,0.9,pal.dark); R(0,h-0.9,w,0.34,pal.light); if(front||back) R(w/2-0.3,1.4,0.67,2,pal.dark); }
+  } else if(kind==='belt'){
+    R(0,0,w,h,pal.trim); R(0,0,w,0.34,pal.dark);
+    R(0,0.34,w,0.34,pal.base);
+    if(front){ R(2.7,0.2,2.6,h-0.4,pal.light); R(3.3,0.7,1.4,h-1.4,pal.trim); R(0.6,1.2,1,0.67,pal.dark); R(6.4,1.2,1,0.67,pal.dark); }
+  } else if(kind==='leg'){
+    R(0,0,w,0.8,pal.trim);                                  // top band
+    if(front){ R(1.7,1,0.67,5.6,pal.light); R(0.5,5.6,3,0.34,pal.dark); R(0.7,6.2,2.6,1.2,pal.dark); R(0.7,6.2,2.6,0.34,pal.light); } // shin line + knee plate
+    else if(side||back){ R(0,h-1,w,1,pal.dark); R(0,h-1,w,0.34,pal.light); }
+  } else if(kind==='boot'){
+    R(0,0,w,0.9,pal.trim); R(0,0.9,w,0.5,pal.light);        // cuff
+    R(0,h-1,w,1,pal.trim);                                  // sole
+    if(front){ R(0.4,2.2,w-0.8,0.9,pal.dark); R(0.4,2.2,w-0.8,0.34,pal.light); } // toe cap
+    if(side){ R(0.6,2,w-1.2,0.34,pal.dark); }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+  return (_armorTexCache[key] = tex);
+}
+// six materials in BoxGeometry face order for one piece
+function _armorMatSet(tier, kind, shade){
+  const key = tier+':'+kind+':'+shade;
+  if(_armorSetCache[key]) return _armorSetCache[key];
+  const mk = (face)=>{
+    const m = new THREE.MeshLambertMaterial({ map:_armorFaceTex(tier, kind, face), alphaTest:0.5 });
+    if(shade !== 1) m.color.setScalar(shade);
+    return m;
+  };
+  const side = mk('side'), cap = mk('cap');
+  return (_armorSetCache[key] = [ side, side, cap, cap, mk('back'), mk('front') ]);
+}
 function setModelArmor(model, code){
   if(!model || !model.parts) return;
   code = (code|0) & 255;
@@ -5853,24 +5964,39 @@ function setModelArmor(model, code){
       if(c.userData && c.userData.armor){ m.remove(c); if(c.geometry) c.geometry.dispose(); }
     }
   }
-  const add = (part, w,h,d, oy, tier, e, shade)=>{
+  // box of (w,h,d) model pixels, grown by e on every side, centred at (ox,oy,oz) in the part's own space
+  const add = (part, kind, tier, e, ox, oy, oz, shade, size)=>{
     const m = parts[part]; if(!m || !tier) return;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry((w+e*2)*P, (h+e*2)*P, (d+e*2)*P), _armorMat(tier, shade));
-    mesh.position.set(0, oy*P, 0);
+    const [w,h,d] = size || ARMOR_DIMS[kind];
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry((w+e*2)*P, (h+e*2)*P, (d+e*2)*P), _armorMatSet(tier, kind, shade||1));
+    mesh.position.set(ox*P, oy*P, oz*P);
     mesh.userData.armor = true;
     m.add(mesh);
   };
+  const flat = (part, tier, w,h,d, ox,oy,oz, col)=>{ // plain coloured trim piece (crest)
+    const m = parts[part]; if(!m || !tier) return;
+    const mat = new THREE.MeshLambertMaterial({ color:new THREE.Color(ARMOR_PAL[tier][col]) });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w*P, h*P, d*P), mat);
+    mesh.position.set(ox*P, oy*P, oz*P); mesh.userData.armor = true; m.add(mesh);
+  };
   const head=code&3, chest=(code>>2)&3, legs=(code>>4)&3, feet=(code>>6)&3;
   if(model.bust) model.bust.setArmor(chest, chest ? _armorMat(chest, 1) : null);
-  add('head',8,8,8, 4, head, 1.3, 1);
-  add('body',8,12,4, 0, chest, 1.2, 1);
-  add('armR',4,5,4, -2.5, chest, 1.2, 1);
-  add('armL',4,5,4, -2.5, chest, 1.2, 1);
-  add('body',8,3,4, -4.5, legs, 1.0, 0.9);
-  add('legR',4,8,4, -4, legs, 1.0, 0.9);
-  add('legL',4,8,4, -4, legs, 1.0, 0.9);
-  add('legR',4,4,4, -10, feet, 1.4, 0.78);
-  add('legL',4,4,4, -10, feet, 1.4, 0.78);
+  // helmet: plated dome with a face opening and a raised crest
+  add('head','head',head,1.0, 0,4,0);
+  flat('head',head, 1.4,1.6,7, 0,9.5,0.2, 'dark');
+  // chest: breastplate, shoulder pauldrons, bracers on the upper arms
+  add('body','chest',chest,1.1, 0,0,0);
+  add('armR','arm',chest,1.1, 0,-2.5,0);
+  add('armL','arm',chest,1.1, 0,-2.5,0);
+  add('armR','pauldron',chest,1.5, 0,0,0, 1);
+  add('armL','pauldron',chest,1.5, 0,0,0, 1);
+  // legs: belt over the hips + plated thighs
+  add('body','belt',legs,0.9, 0,-4.5,0, 1);
+  add('legR','leg',legs,0.9, 0,-4,0);
+  add('legL','leg',legs,0.9, 0,-4,0);
+  // boots with cuffs and toe caps
+  add('legR','boot',feet,1.25, 0,-10,0);
+  add('legL','boot',feet,1.25, 0,-10,0);
 }
 const _armorPipCache = {};
 function armorPipDataUrl(kind){ // 'full' | 'half' | 'empty'
@@ -11237,7 +11363,7 @@ class Game{
         this.syncBlockChange(ox,m.y,oz,0);
       }
     }
-    if(m.id===41) this.removeTorchLight(m.x,m.y,m.z);
+    if(isTorchBlock(m.id)) this.removeTorchLight(m.x,m.y,m.z);
     this._refreshStairNeighbors(m.x,m.y,m.z); // neighbouring stairs re-shape themselves into/out of corners
 
     // determine if the held tool actually qualifies to harvest a drop
@@ -11314,6 +11440,14 @@ class Game{
   }
   // 0 = not a shaped item, 1 = placed, -1 = refused (no room)
   _placeShaped(x,y,z,heldId){
+    if(heldId===41){ // torch on the side of a block: the wall variant, leaning out from the wall (top/bottom faces keep the upright torch)
+      const n = this._placeNormal;
+      if(!n || n[1]!==0) return 0;
+      const wid = SHAPE.torchWall(n[0], n[2]);
+      if(!wid) return 0;
+      this._setShaped(x,y,z, wid);
+      return 1;
+    }
     if(heldId!==21 && heldId!==22 && heldId!==23 && heldId!==150 && heldId!==19 && !SHAPE2.isStair(heldId) && !SHAPE2.isSlab(heldId) && !SHAPE2.isTrap(heldId)) return 0;
     const f = SHAPE.facingOf(this.getLookRay().dir);
     if(heldId===150){
@@ -13231,7 +13365,7 @@ class Game{
         }
         uv.needsUpdate = true;
       }
-      const mat = new THREE.MeshLambertMaterial({ map: BlockAtlas.texture, transparent: !!def.transparent, alphaTest: def.transparent ? 0.3 : 0 });
+      const mat = new THREE.MeshLambertMaterial({ map: BlockAtlas.texture, transparent: !!def.transparent, alphaTest: def.transparent ? 0.3 : 0.1 });
       root.add(new THREE.Mesh(geo, mat));
       this._handPreset = HP.block;
       return;
@@ -15346,7 +15480,7 @@ class Game{
       const dist = Math.hypot(dx,dy,dz);
       if(dist>6) continue;
       const b = this.world.getBlock(Math.floor(x)+dx, Math.floor(y)+dy, Math.floor(z)+dz);
-      if(b===41){
+      if(isTorchBlock(b)){
         base = Math.max(base, Math.round(14 - dist*1.8));
       } else if(b>=52 && b<=58){ // lava (source + flowing) glows dimmer than a torch
         base = Math.max(base, Math.round(9 - dist*1.6));
@@ -17092,7 +17226,7 @@ async function launchGame(){
       const [x,y,z] = key.split('_').map(Number);
       const id = diffs[key]===null?0:diffs[key];
       gameInstance.world.setBlock(x,y,z, id);
-      if(id===41) gameInstance.addTorchLight(x,y,z);
+      if(isTorchBlock(id)) gameInstance.addTorchLight(x,y,z);
     }
     gameInstance.blockDiffs = diffs;
     gameInstance.carvings.load(PENDING_LOAD.carvings);
@@ -18388,8 +18522,8 @@ function setCell(g, x, y, z, cur, id, changes, urgent){
   if(urgent) g.markChunkRebuildsAround(x,y,z); // big edits ride the normal rebuild queue that setBlock already feeds
   const key = `${x}_${y}_${z}`;
   g.blockDiffs[key] = id; changes[key] = id;
-  if(cur === 41) g.removeTorchLight(x,y,z);
-  if(id === 41) g.addTorchLight(x,y,z);
+  if(isTorchBlock(cur)) g.removeTorchLight(x,y,z);
+  if(isTorchBlock(id)) g.addTorchLight(x,y,z);
   if(CARVABLE[cur] || CARVABLE[id]) g.carvings.clearAt(x,y,z,true);
   if(LEAF_IDS.has(id)) g._scheduleLeafCheck(x,y,z);
 }
