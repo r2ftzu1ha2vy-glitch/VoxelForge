@@ -2179,15 +2179,14 @@ const TexturePainters = {
     // dark-alpha background so the face-culling/transparent block path
     // renders it as a slim silhouette rather than a full cube face.
     // The torch block is a 2x10 box that shows columns 7-8, rows 6-15 of this tile (sides) and the centre 2x2, rows 7-8 (top), so draw inside that.
-    // Full-height torch: the block is a 2x16x2 box showing columns 7-8, rows 0-15 (sides); the top face is remapped (topV) to rows 0-1, so the flame is on top from every angle.
-    const u = TEX_SIZE/16;
+    // Fallback art (assets/blocks/41_all.png replaces it): same layout as the 8x8 image, stick = columns 6-9 of 16, flame = rows 0-3.
     ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
-    ctx.fillStyle = '#6b4a2a';
-    ctx.fillRect(7*u, 4*u, 2*u, 12*u);
-    ctx.fillStyle = '#ffcf5c';
-    ctx.fillRect(7*u, 0, 2*u, 4*u);
-    ctx.fillStyle = '#fff2c0';
-    ctx.fillRect(7*u, 0, 2*u, 2*u);
+    ctx.fillStyle = '#7d5924';
+    ctx.fillRect(6, 4, 4, 12);
+    ctx.fillStyle = '#ff9f2f';
+    ctx.fillRect(6, 0, 4, 4);
+    ctx.fillStyle = '#ffff87';
+    ctx.fillRect(6, 0, 4, 2);
   },
   sapling(ctx, seed){
     ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
@@ -2380,7 +2379,7 @@ const BLOCKS = {
   38: {name:'melon', tex:{top:'melon', bottom:'melon', side:'melon'}, hardness:0.75},
   39: {name:'pumpkin', tex:{top:'pumpkin', bottom:'pumpkin', side:'pumpkin', front:'pumpkin_front'}, hardness:0.75},
   40: {name:'cactus', tex:{top:'cactus_top', bottom:'cactus_top', side:'cactus_side'}, hardness:0.8, tool:'axe'},
-  41: {name:'torch', tex:{all:'torch'}, transparent:true, boxes:[[0.4375,0,0.4375,0.5625,1,0.5625]], uvPos:true, topV:0.4375, hardness:0.1, light:14}, // box = 2px x 16px x 2px of a 16px cell; the sides show the tile at the same spot (columns 7-8, rows 0-15); topV shifts the top face from tile rows 7-8 up to rows 0-1 (the flame)
+  41: {name:'torch', tex:{all:'torch'}, transparent:true, boxes:[[0.375,0,0.375,0.625,1,0.625]], uvPos:true, topV:0.375, hardness:0.1, light:14}, // box = 4px x 16px x 4px of a 16px cell = 2 of the 8 art pixels of assets/blocks/41_all.png (8x8: stick columns 3-4, flame rows 0-1), so one art pixel stays square; topV shifts the top face from tile rows 3-4 (of 8) up to rows 0-1 (the flame)
   42: {name:'stone_bricks', tex:{all:'stairs_stone'}, hardness:1.75, tool:'pickaxe'},
   43: {name:'chest', tex:{top:'planks', bottom:'planks', side:'bookshelf'}, hardness:1.2, tool:'axe'},
   44: {name:'mossy_stone_bricks', tex:{all:'mossy_cobblestone'}, hardness:1.75, tool:'pickaxe'},
