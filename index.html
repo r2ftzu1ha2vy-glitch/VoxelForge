@@ -4365,6 +4365,7 @@ function skyIslandBlock(wx, wy, wz, lvl = SKY_UP.size, ore = SKY_UP.ore) {
 // build limit, checkerboarded with 1-block gaps, starting once |x| or |z|
 // crosses this threshold.
 const FARLANDS_DISTANCE = 5000000;
+const NEURON_CELL = 48; // blocks between neighbouring neurons on x and z
 
 // ---------------------------------------------------------------------
 // VOID PORTAL ARCHES — two matching stone-brick archways, each sitting in
@@ -4955,24 +4956,108 @@ class World{
   isFarlands(wx,wz){
     return Math.abs(wx) >= FARLANDS_DISTANCE || Math.abs(wz) >= FARLANDS_DISTANCE;
   }
-  // Checkerboard grid: a pillar occupies every column whose world x AND z are
-  // both even, leaving a 1-block gap (odd x or odd z) on every side of it —
-  // "1x1 pillar ... one block gap between them".
-  _isPillarColumn(wx,wz){
-    const mx = ((wx%2)+2)%2, mz = ((wz%2)+2)%2;
-    return mx===0 && mz===0;
+  // Neuron field: two layers of giant somas on a jittered grid, wired by sagging
+  // axons, with branching dendrites. A pure function of (seed, cell), so it is
+  // identical whatever order chunks generate in. Everything stays below y=128
+  // (CY_BASE_HI), so no extra chunk layers need streaming.
+  _neuronSoma(i,k,layer){
+    const r = n => ihash3(i, layer*16+n, k, this.seed+474747);
+    return { x:(i+0.5)*NEURON_CELL + (r(0)-0.5)*18, z:(k+0.5)*NEURON_CELL + (r(1)-0.5)*18,
+             y:(layer ? 90 : 34) + (r(2)-0.5)*20, r:7 + r(3)*4 };
   }
-  // Deterministic per-pillar material: mostly plain stone (the "gray" in Gray
-  // Pillars), with rarer ore pillars as a reward for the long walk out.
-  // hash2's raw output only ever fills ~0-0.5 of [0,1) (see the tree-placement
-  // note above this class) so thresholds are scaled to that real range.
-  _pillarMaterial(wx,wz){
-    const roll = hash2(wx,wz,this.seed+474747);
-    if(roll > 0.4925) return 16; // diamond — rarest
-    if(roll > 0.475)  return 15; // gold
-    if(roll > 0.45)   return 14; // iron
-    if(roll > 0.40)   return 13; // coal
-    return 3; // stone — the common case
+  // Primitives owned by one grid cell: somas plus tapered capsules.
+  _neuronCell(i,k){
+    const cache = this._neurons || (this._neurons = new Map());
+    const key = i+','+k;
+    let cell = cache.get(key);
+    if(cell) return cell;
+    if(cache.size > 1500) cache.clear();
+    cell = { somas:[], links:[] };
+    const link = (a,b,r0,r1,id,pulse) => cell.links.push({a,b,r0,r1,id,pulse});
+    // quadratic curve from a to b, bowed by (bx,by,bz), thick at both ends
+    const axon = (a,b,bx,by,bz,id) => {
+      const c = {x:(a.x+b.x)/2+bx, y:(a.y+b.y)/2+by, z:(a.z+b.z)/2+bz};
+      const N = 10;
+      const at = t => { const u=1-t; return {x:u*u*a.x+2*u*t*c.x+t*t*b.x, y:u*u*a.y+2*u*t*c.y+t*t*b.y, z:u*u*a.z+2*u*t*c.z+t*t*b.z}; };
+      const rad = t => 1.3 + 2.2*Math.pow(Math.abs(2*t-1), 3);
+      for(let n=0; n<N; n++) link(at(n/N), at((n+1)/N), rad(n/N), rad((n+1)/N), id, n===3 || n===7);
+    };
+    for(let layer=0; layer<2; layer++){
+      const a = this._neuronSoma(i,k,layer);
+      const r = n => ihash3(i, layer*16+n, k, this.seed+909090);
+      const roll = r(0);
+      a.core = roll>0.95 ? 16 : roll>0.88 ? 15 : roll>0.74 ? 14 : roll>0.55 ? 13 : 3; // ore nucleus: diamond, gold, iron, coal, stone
+      a.shell = [218,221,225][Math.floor(r(1)*3)]; // magenta, pink, purple concrete
+      cell.somas.push(a);
+      axon(a, this._neuronSoma(i+1,k,layer), 0, -10*r(2), (r(3)-0.5)*16, 225);
+      axon(a, this._neuronSoma(i,k+1,layer), (r(4)-0.5)*16, -10*r(5), 0, 225);
+      if(r(6) < 0.45) axon(a, this._neuronSoma(i+1,k+1,layer), (r(7)-0.5)*14, 8, (r(8)-0.5)*14, 224);
+      // dendrites: six crooked branches, each forking once
+      for(let d=0; d<6; d++){
+        const h = n => ihash3(i*8+d, layer*16+n, k, this.seed+313131);
+        const ang = (d + h(0)*0.7) * Math.PI/3, up = (h(1)-0.5)*1.4;
+        const dir = {x:Math.cos(ang), y:up, z:Math.sin(ang)};
+        const step = (p,len,bend) => ({x:p.x+(dir.x-dir.z*bend)*len, y:p.y+dir.y*len, z:p.z+(dir.z+dir.x*bend)*len});
+        const mid = step(a, a.r+6, (h(2)-0.5)*0.6);
+        link(a, mid, 2.8, 1.5, a.shell, false);
+        for(const side of [-0.8,0.8]){
+          const tip = step(mid, 6+h(3)*5, side);
+          tip.y += side*3;
+          link(mid, tip, 1.4, 0.6, a.shell, false);
+        }
+      }
+    }
+    if(ihash3(i,99,k,this.seed+909090) < 0.6) axon(cell.somas[0], cell.somas[1], 12, 0, -12, 224); // layer to layer
+    cache.set(key, cell);
+    return cell;
+  }
+  // Stamp every neuron part that touches this chunk. Only neuron-field columns
+  // outside the arch clearings are written.
+  _stampNeurons(chunk){
+    const S = CHUNK_SIZE, ox = chunk.cx*S, oy = chunk.cy*S, oz = chunk.cz*S;
+    const open = new Uint8Array(S*S);
+    let any = false;
+    for(let lx=0; lx<S; lx++) for(let lz=0; lz<S; lz++){
+      if(this.isFarlands(ox+lx,oz+lz) && !this.isArchClearing(ox+lx,oz+lz)){ open[lz*S+lx] = 1; any = true; }
+    }
+    if(!any) return;
+    // visit each voxel of a world-space box that lies inside this chunk (above bedrock)
+    const box = (x0,x1,y0,y1,z0,z1,fn) => {
+      const ax = Math.max(0, Math.floor(x0)-ox), bx = Math.min(S-1, Math.ceil(x1)-ox);
+      const ay = Math.max(0, MIN_Y+1-oy, Math.floor(y0)-oy), by = Math.min(S-1, Math.ceil(y1)-oy);
+      const az = Math.max(0, Math.floor(z0)-oz), bz = Math.min(S-1, Math.ceil(z1)-oz);
+      for(let lx=ax; lx<=bx; lx++) for(let lz=az; lz<=bz; lz++){
+        if(!open[lz*S+lx]) continue;
+        for(let ly=ay; ly<=by; ly++) fn(lx,ly,lz, ox+lx, oy+ly, oz+lz);
+      }
+    };
+    const cells = [];
+    for(let i=Math.floor(ox/NEURON_CELL)-2; i<=Math.floor((ox+S-1)/NEURON_CELL)+1; i++)
+      for(let k=Math.floor(oz/NEURON_CELL)-2; k<=Math.floor((oz+S-1)/NEURON_CELL)+1; k++)
+        cells.push(this._neuronCell(i,k));
+    for(const cell of cells) for(const {a,b,r0,r1,id,pulse} of cell.links){
+      const m = Math.max(r0,r1);
+      const dx = b.x-a.x, dy = b.y-a.y, dz = b.z-a.z, len2 = dx*dx+dy*dy+dz*dz || 1;
+      box(Math.min(a.x,b.x)-m, Math.max(a.x,b.x)+m, Math.min(a.y,b.y)-m, Math.max(a.y,b.y)+m, Math.min(a.z,b.z)-m, Math.max(a.z,b.z)+m,
+        (lx,ly,lz,wx,wy,wz) => {
+          const t = Math.max(0, Math.min(1, ((wx-a.x)*dx+(wy-a.y)*dy+(wz-a.z)*dz)/len2));
+          const d = Math.hypot(wx-a.x-dx*t, wy-a.y-dy*t, wz-a.z-dz*t);
+          if(d <= r0+(r1-r0)*t) chunk.set(lx,ly,lz, pulse && t<0.35 ? 196 : id); // sea lantern = travelling signal
+        });
+    }
+    // somas last so they swallow the roots of their own axons
+    for(const cell of cells) for(const n of cell.somas){
+      box(n.x-n.r, n.x+n.r, n.y-n.r, n.y+n.r, n.z-n.r, n.z+n.r, (lx,ly,lz,wx,wy,wz) => {
+        const d = Math.hypot(wx-n.x, wy-n.y, wz-n.z);
+        if(d > n.r) return;
+        let id = n.shell;
+        if(d < n.r*0.3) id = n.core;
+        else if(d < n.r*0.5) id = 195;                       // glowing nucleus
+        else if(d < n.r-1.4) id = 0;                         // hollow cytoplasm
+        else if(ihash3(wx,wy,wz,this.seed+555) < 0.07) id = 196; // membrane sparks
+        chunk.set(lx,ly,lz,id);
+      });
+    }
   }
 
   // Is this column inside either arch's circular clearing footprint?
@@ -5184,18 +5269,10 @@ class World{
           continue;
         }
 
-        // Gray Pillars easter egg — bypass all normal terrain (height, biome,
-        // caves, ores, water) once this column is far enough out.
+        // Neuron field easter egg: bypass all normal terrain once this column is
+        // far enough out. Bedrock and air here; _stampNeurons fills in after.
         if(this.isFarlands(wx,wz)){
-          const isPillar = this._isPillarColumn(wx,wz);
-          const material = isPillar ? this._pillarMaterial(wx,wz) : 0;
-          for(let ly=0; ly<CHUNK_SIZE; ly++){
-            const wy = cy*CHUNK_SIZE+ly;
-            let id = 0;
-            if(wy===MIN_Y) id = 17; // bedrock floor, same as everywhere else
-            else if(isPillar && wy > MIN_Y && wy < WORLD_HEIGHT-1) id = material; // pillar runs to the build limit
-            chunk.set(lx,ly,lz,id);
-          }
+          for(let ly=0; ly<CHUNK_SIZE; ly++) chunk.set(lx,ly,lz, cy*CHUNK_SIZE+ly===MIN_Y ? 17 : 0);
           continue; // skip the normal biome/height/cave/ore column below
         }
 
@@ -5279,6 +5356,7 @@ class World{
         }
       }
     }
+    this._stampNeurons(chunk);
     chunk.generated = true;
 
     // Vegetation pass: trees in plains/forest, cacti in desert. Decided per-
@@ -9917,7 +9995,7 @@ class Game{
     const tz = axis==='z' ? coordAlongAxis : otherCoord;
 
     const spot = this.teleportSafely(tx, tz);
-    this.addChatLine('System', `Teleported near the Gray Pillars (${spot.x}, ${spot.z}).`, false);
+    this.addChatLine('System', `Teleported near the Neuron Field (${spot.x}, ${spot.z}).`, false);
     return true;
   }
 
