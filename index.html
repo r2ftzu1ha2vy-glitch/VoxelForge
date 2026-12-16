@@ -2721,13 +2721,14 @@ const SHAPE = (function(){
   const bedBase = BLOCKS[150];
   const bedHeadBase = Object.assign({}, bedBase, { tex:{top:'bed_top_head', bottom:'wood_top', side:'bed_side'} });
   ids.bed = {};
+  const BED_TOP_UP = [[0,1],[-1,0],[0,-1],[1,0]]; // per facing: the world direction the top texture's "up" (row 0) points to; facing 0 is the art as drawn
   let bedHeadId = 0; // first hidden head id: every head variant shares its art (and its 150_head_*.png)
   for(let f=0; f<4; f++){
-    ids.bed['foot'+f] = f===0 ? 150 : hide(bedBase, { bedPart:'foot', facing:f, boxes:bedBoxes, texFrom:150, dropId:150 });
-    ids.bed['head'+f] = hide(bedHeadBase, Object.assign({ bedPart:'head', facing:f, boxes:bedBoxes, dropId:150 }, bedHeadId ? { texFrom:bedHeadId } : {}));
+    ids.bed['foot'+f] = f===0 ? 150 : hide(bedBase, { bedPart:'foot', facing:f, boxes:bedBoxes, texFrom:150, dropId:150, topUp:BED_TOP_UP[f] });
+    ids.bed['head'+f] = hide(bedHeadBase, Object.assign({ bedPart:'head', facing:f, boxes:bedBoxes, dropId:150, topUp:BED_TOP_UP[f] }, bedHeadId ? { texFrom:bedHeadId } : {}));
     if(!bedHeadId) bedHeadId = ids.bed['head'+f];
   }
-  Object.assign(bedBase, { bedPart:'foot', facing:0, boxes:bedBoxes, dropId:150 });
+  Object.assign(bedBase, { bedPart:'foot', facing:0, boxes:bedBoxes, dropId:150, topUp:BED_TOP_UP[0] });
   // mirrored open doors (hinge on the other edge) for double doors; allocated last so existing ids never shift
   for(let f=0; f<4; f++){
     const mb = [ rot([1-TH,0,0,1,1,1], f) ];
@@ -3201,7 +3202,7 @@ function buildMesherTables(){
     lightRadius: TORCH_LIGHT_RADIUS,
     exists: new Uint8Array(N), transparent: new Uint8Array(N), liquid: new Uint8Array(N),
     family: new Uint8Array(N), isSource: new Uint8Array(N), invisible: new Uint8Array(N), leaf: new Uint8Array(N),
-    flow: new Float32Array(N), boxes: new Array(N).fill(null), uvTop: new Uint8Array(N), topV: new Float32Array(N),
+    flow: new Float32Array(N), boxes: new Array(N).fill(null), uvTop: new Uint8Array(N), topV: new Float32Array(N), topUpX: new Int8Array(N), topUpZ: new Int8Array(N),
     faceRect: new Float32Array(N*4*4), faceLayer: new Uint8Array(N*4), faceAlpha: new Float32Array(N*4),
     fnx: new Int8Array(N), fnz: new Int8Array(N), // direction of a block's 'front' face (0,0 = none)
     faces: FACE_DEFS.map(fd => ({
@@ -3216,6 +3217,7 @@ function buildMesherTables(){
     T.boxes[id] = def.boxes || null;
     T.uvTop[id] = def.uvTop ? 1 : 0;
     T.topV[id] = def.topV || 0;
+    if(def.topUp){ T.topUpX[id] = def.topUp[0]; T.topUpZ[id] = def.topUp[1]; }
     T.transparent[id] = def.transparent ? 1 : 0;
     T.liquid[id] = def.liquid ? 1 : 0;
     T.family[id] = def.liquid ? familyId(def) : 0;
@@ -3250,7 +3252,7 @@ function vfMeshChunk(job, T){
   // Leaf shading: every leaf block directly above (up to LEAF_MAX) darkens this one by LEAF_STEP.
   // Stored in the vertex colour's green channel (red = baked torch light), see patchChunkShader.
   const LEAF_STEP = 0.13, LEAF_MAX = 5;
-  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz, uvTop = T.uvTop, topV = T.topV;
+  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz, uvTop = T.uvTop, topV = T.topV, topUpX = T.topUpX, topUpZ = T.topUpZ;
 
   const pos = [[],[],[]], nor = [[],[],[]], uvs = [[],[],[]], col = [[],[],[]], idx = [[],[],[]];
   const vc = [0,0,0];
@@ -3319,7 +3321,12 @@ function vfMeshChunk(job, T){
                 let vf = Math.abs(lp[va]-cn[va]);
                 if(uvTop[id] && va === 1) vf += 1 - q[4]; // side faces of uvTop blocks show the TOP slice of the tile (box top = tile top)
                 if(topV[id] && fd.ny === 1) vf -= topV[id];   // topV: the top face shows a different strip of the tile (torch flame)
-                U.push(u0 + (u1-u0)*Math.abs(lp[ua]-cn[ua]), v0 + (v1-v0)*vf);
+                let uf = Math.abs(lp[ua]-cn[ua]);
+                if(fd.ny === 1 && (topUpX[id] || topUpZ[id])){ // beds: turn the top texture so its "up" points along the bed's facing
+                  const px = lx-0.5, pz = lz-0.5, dx = topUpX[id], dz = topUpZ[id];
+                  vf = px*dx + pz*dz + 0.5; uf = px*dz - pz*dx + 0.5;
+                }
+                U.push(u0 + (u1-u0)*uf, v0 + (v1-v0)*vf);
                 if(L){ const lit = torchLit(vx,vy,vz,fd.nx,fd.ny,fd.nz); C.push(1 + 4.2*lit, 1, 1); }
                 else C.push(1,1,1);
                 if(li === 2) C.push(fa[o]);
