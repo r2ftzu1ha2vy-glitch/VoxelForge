@@ -2729,6 +2729,25 @@ for(const id in BLOCKS){
    existing BLOCKS loop ignores them). Facing 0=-z 1=+x 2=+z 3=-x = the way the
    player looked when placing. Boxes are cell-local [x0,y0,z0,x1,y1,z1]. */
 const isTorchBlock = (id)=> id===41 || !!(BLOCKS[id] && BLOCKS[id].torchWall); // floor torch or any wall-torch variant
+// Slab test (pure): does the ray origin + t*dir, 0 <= t <= maxT, pass through any cell-local box [x0,y0,z0,x1,y1,z1] of the block cell (cx,cy,cz)?
+function rayHitsBoxes(origin, dir, cx, cy, cz, boxes, maxT){
+  if(!boxes) return false;
+  const o = [origin.x - cx, origin.y - cy, origin.z - cz], d = [dir.x, dir.y, dir.z];
+  for(const q of boxes){
+    let t0 = 0, t1 = maxT, ok = true;
+    for(let a = 0; a < 3 && ok; a++){
+      const lo = q[a], hi = q[a + 3];
+      if(Math.abs(d[a]) < 1e-9){ if(o[a] < lo || o[a] > hi) ok = false; continue; }
+      let ta = (lo - o[a]) / d[a], tb = (hi - o[a]) / d[a];
+      if(ta > tb){ const sw = ta; ta = tb; tb = sw; }
+      if(ta > t0) t0 = ta;
+      if(tb < t1) t1 = tb;
+      if(t0 > t1) ok = false;
+    }
+    if(ok) return true;
+  }
+  return false;
+}
 const SHAPE = (function(){
   const rot = (b,f)=>{ let [x0,y0,z0,x1,y1,z1] = b;
     for(let i=0;i<f;i++){ const a=1-z1, c=1-z0, d=x0, e=x1; x0=a; x1=c; z0=d; z1=e; }
@@ -11640,6 +11659,10 @@ class Game{
       if(id!==0 && (BLOCKS[id].solid || (liquids && BLOCKS[id].liquid && BLOCKS[id].isSource))){
         return { x,y,z, normal:lastNormal, id };
       }
+      // wall torches are not solid (you walk through them), so they are targeted by their own click box: the ray has to cross it
+      if(id!==0 && BLOCKS[id].torchWall && rayHitsBoxes(origin, dir, x, y, z, BLOCKS[id].boxes, maxDist)){
+        return { x,y,z, normal:lastNormal, id };
+      }
       if(tMaxX < tMaxY){
         if(tMaxX < tMaxZ){ x+=stepX; dist=tMaxX; tMaxX+=tDeltaX; lastNormal=[-stepX,0,0]; }
         else { z+=stepZ; dist=tMaxZ; tMaxZ+=tDeltaZ; lastNormal=[0,0,-stepZ]; }
@@ -12252,6 +12275,7 @@ class Game{
       return;
     }
     if(this._buildLocked()){ this._buildDenied(); return; } // Mineplex, not the owner: no placing (doors, tables and beds above still work)
+    if(heldId===41 && isTorchBlock(hit.id)){ this.showCenterMsg('Torches cannot be placed on torches', 1200); return; }
     if(!BLOCKS[heldId] || BLOCKS[heldId].name==='air') return; // tools/items can't be placed
     if(BLOCKS[heldId].creativeOnly && GAME_MODE!=='creative') return; // barrier etc: level-design tool, not a survival block
     if(heldId===40 && !this.canPlaceCactusAt(px,py,pz)){ // cactus only grows on sand (or on more cactus that is itself on sand)
@@ -19080,9 +19104,31 @@ function vfTravel(g, next){
 }
 // The island is an offline, per-device world keyed by your friend ID: nobody else can join it because it is not on the server.
 const skyblockWorldId = ()=> 'skyblock_' + PLAYER_ID;
-function newIslandSave(id){
+/* ---- Island slots: five separate Skyblock islands per player ----
+   Slot 1 is the island you already have, untouched: the online island worlds/<friend ID> (whitelist, visitors) with its offline copy
+   skyblock_<friend ID>. Slots 2-5 are extra offline islands on this device, saved as skyblock_<friend ID>_s2 .. _s5 (no database
+   paths, so database.rules.json is not involved). The chosen slot is remembered in localStorage. */
+const SKY_SLOT_COUNT = 5, SKY_SLOT_KEY = 'vf_sky_slot';
+const clampSkySlot = n => { n = Math.floor(+n); return n >= 1 && n <= SKY_SLOT_COUNT ? n : 1; };
+let SKY_SLOT = 1;
+try{ SKY_SLOT = clampSkySlot(localStorage.getItem(SKY_SLOT_KEY)); }catch(e){}
+const setSkySlot = n => { SKY_SLOT = clampSkySlot(n); try{ localStorage.setItem(SKY_SLOT_KEY, String(SKY_SLOT)); }catch(e){} };
+const skySlotId = n => n === 1 ? skyblockWorldId() : `${skyblockWorldId()}_s${n}`;
+const skySlotName = n => n === 1 ? 'Skyblock Island' : `Skyblock Island ${n}`;
+// which of your slots this running game is (0 = none: the hub, or a visit to somebody else's island)
+function playingSkySlot(g){
+  if(!g || WORLD_TYPE !== 'skyblock') return 0;
+  if(ONLINE_MODE) return WORLD_ID === PLAYER_ID && IS_WORLD_OWNER ? 1 : 0;
+  for(let n = 1; n <= SKY_SLOT_COUNT; n++) if(g.worldId === skySlotId(n)) return n;
+  return 0;
+}
+function skySlotInfo(n){
+  const sv = loadWorldSlot(skySlotId(n)), have = !!(sv && sv.worldType === 'skyblock');
+  return { have, savedAt: have ? (sv.savedAt || 0) : 0, edits: have ? Object.keys(sv.blockDiffs || {}).length : 0 };
+}
+function newIslandSave(id, name){
   return {
-    worldId: id, worldName: 'Skyblock Island', seed: SKY_SEED, mode: 'survival', worldType: 'skyblock', keepInventory: false,
+    worldId: id, worldName: name || 'Skyblock Island', seed: SKY_SEED, mode: 'survival', worldType: 'skyblock', keepInventory: false,
     name: PLAYER_NAME, palette: PLAYER_PALETTE,
     pos: { x: SKY_SPAWN.x, y: SKY_SPAWN.y, z: SKY_SPAWN.z }, yaw: 0, pitch: 0,
     hotbar: [0, 0, 0, 0, 0, 0, 0, 0, 0], selectedBlock: 0, inventoryCounts: {},   // an empty inventory: punch the tree
@@ -19183,15 +19229,19 @@ async function joinIsland(fid){
   }
 }
 window.joinIsland = joinIsland;   // joinRoom and the Friends panel live outside this script and call it by name
-async function startSkyblock(){
-  const r = await joinIsland(PLAYER_ID);
-  if(r === true || r === false) return;
-  islandSay('Could not reach the island server. Opening your offline copy instead.', '#e0a24a');
+async function startSkyblock(slot){
+  slot = clampSkySlot(slot === undefined ? SKY_SLOT : slot);
+  setSkySlot(slot);
+  if(slot === 1){   // the main island lives online; the offline copy is only the fallback
+    const r = await joinIsland(PLAYER_ID);
+    if(r === true || r === false) return;
+    islandSay('Could not reach the island server. Opening your offline copy instead.', '#e0a24a');
+  }
   try{
     await WorldStore.ready;
-    const id = skyblockWorldId();
+    const id = skySlotId(slot);
     let save = loadWorldSlot(id);
-    if(!save || save.worldType !== 'skyblock') save = newIslandSave(id);
+    if(!save || save.worldType !== 'skyblock') save = newIslandSave(id, skySlotName(slot));
     startLoadedWorld(save);
   }catch(e){
     console.warn('could not open the island', e);
@@ -19199,10 +19249,73 @@ async function startSkyblock(){
     if(st){ st.textContent = 'Could not open your Skyblock island.'; st.style.color = '#d1495b'; }
   }
 }
+// The hub pad checks every frame: open the slot picker once per visit to the pad (g._slotLatch is cleared when you step off).
 function enterSkyblock(g){
+  if(g._travelling || g._slotLatch) return;
+  g._slotLatch = true;
+  openSkySlots(g);
+}
+function playSkySlot(g, slot){
   if(g._travelling) return;
-  g.showCenterMsg('Creating your island...', 4000);
-  vfTravel(g, startSkyblock);
+  if(playingSkySlot(g) === slot){ g._say('You are already on that island.'); return; }
+  const had = skySlotInfo(slot).have || slot === 1;
+  closeSkySlots();
+  setSkySlot(slot);
+  g.showCenterMsg(had ? `Opening island ${slot}...` : `Creating island ${slot}...`, 4000);
+  vfTravel(g, ()=> startSkyblock(slot));
+}
+const slPanel = el('div', { id: 'slotPanel' });
+Object.assign(slPanel.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
+slPanel.innerHTML = '<div class="panel-box" style="max-width:540px;width:92%;max-height:86vh;overflow:auto"><h2>Skyblock islands</h2>'
+  + '<div style="font-size:12px;color:#9aa4c0;margin-bottom:12px;text-align:left">Five separate islands. Start a fresh one in an empty slot and your other islands stay exactly as they are. '
+  + 'Slot 1 is your main island (online, friends on your whitelist can visit). Slots 2 to 5 are offline islands saved on this device.</div>'
+  + '<div id="slList"></div><button class="vf-btn" id="slClose">Close</button></div>';
+document.body.appendChild(slPanel);
+let slErase = 0;   // the slot whose Erase button is armed (needs a second click)
+const closeSkySlots = ()=>{ slErase = 0; slPanel.style.display = 'none'; if(gameInstance && gameInstance.canvas) gameInstance.canvas.focus(); };
+$('slClose').addEventListener('click', closeSkySlots);
+slPanel.addEventListener('click', e=>{ if(e.target === slPanel) closeSkySlots(); });
+function renderSkySlots(g){
+  const box = $('slList');
+  box.innerHTML = '';
+  const playing = playingSkySlot(g);
+  for(let n = 1; n <= SKY_SLOT_COUNT; n++){
+    const info = skySlotInfo(n), here = playing === n, row = el('div');
+    row.style.cssText = `display:flex;gap:10px;align-items:center;border:1px solid ${here ? '#e0742a' : '#2c3550'};border-radius:8px;padding:10px;margin-bottom:10px;background:rgba(20,26,44,.85)`;
+    const left = el('div'); left.style.cssText = 'flex:1;min-width:0;text-align:left';
+    const title = el('div', { textContent: n === 1 ? 'Slot 1: Main island' : `Slot ${n}: ${info.have ? 'Island ' + n : 'Empty'}` });
+    title.style.cssText = 'font-weight:bold;font-size:15px;margin-bottom:3px';
+    let sub;
+    if(n === 1) sub = 'Online island' + (info.have ? `, offline copy saved ${formatSavedAt(info.savedAt)}` : '');
+    else sub = info.have ? `Last played ${formatSavedAt(info.savedAt)}, ${info.edits} blocks changed` : 'A fresh island: just the tree';
+    if(here) sub += ' (you are here)';
+    const subEl = el('div', { textContent: sub }); subEl.style.cssText = 'font-size:12px;color:#9aa4c0';
+    left.append(title, subEl);
+    const play = el('button', { className: 'vf-btn' + (here ? '' : ' green'), type: 'button', textContent: here ? 'Here' : (n === 1 || info.have ? 'Play' : 'New island') });
+    play.style.cssText = 'width:auto;margin:0;padding:6px 14px;font-size:13px'; play.disabled = here;
+    play.addEventListener('click', ()=> playSkySlot(g, n));
+    row.append(left, play);
+    if(n > 1 && info.have && !here){   // the main island is never erased from here (use Restart Island inside it); the island you are standing on is not erasable either
+      const armed = slErase === n, del = el('button', { className: 'vf-btn', type: 'button', textContent: armed ? 'Really erase?' : 'Erase' });
+      del.style.cssText = 'width:auto;margin:0;padding:6px 12px;font-size:13px;background:#8a2f3d';
+      del.addEventListener('click', ()=>{
+        if(slErase !== n){
+          slErase = n; renderSkySlots(g);
+          setTimeout(()=>{ if(slErase === n && slPanel.style.display === 'flex'){ slErase = 0; renderSkySlots(g); } }, 4000);
+          return;
+        }
+        slErase = 0; deleteWorldSlot(skySlotId(n)); renderSkySlots(g);
+      });
+      row.append(del);
+    }
+    box.append(row);
+  }
+}
+function openSkySlots(g){
+  if(g._travelling) return;
+  renderSkySlots(g);
+  slPanel.style.display = 'flex';
+  if(g.locked) document.exitPointerLock();
 }
 function goHub(g){
   if(WORLD_TYPE === 'hub'){ const sp = hubPlan().spawn; teleport(g, sp.x, sp.y, sp.z); g.yaw = sp.yaw; g.pitch = 0; g._say('Back at the hub spawn.'); }
@@ -19472,9 +19585,11 @@ P.checkArchCrossing = function(delta){
     if(!this._hubSigns) this._hubSigns = plan.labels.map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
     if(this._travelling || this.dead || !this.onGround) return;
     const q = this.pos;
+    let onSkyPad = false;
     for(const pad of plan.pads){
-      if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35 && pad.key === 'skyblock') enterSkyblock(this);
+      if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35 && pad.key === 'skyblock') onSkyPad = true;
     }
+    if(onSkyPad) enterSkyblock(this); else this._slotLatch = false;   // the picker opens once per visit to the pad
   } else if(WORLD_TYPE === 'skyblock'){
     this._skyDecorTick();
     this._mineTick(delta);
@@ -19579,7 +19694,9 @@ const islandMenu = el('div', { id: 'islandMenu' });
 const setIslandMenu = (open)=>{ islandMenu.classList.toggle('open', open); islandMenuBtn.setAttribute('aria-expanded', String(open)); };
 const closeIslandMenu = ()=> setIslandMenu(false);
 // the three actions keep their own handlers and their per-world show/hide; they just live in the menu now
-for(const b of [hubHudBtn, upHudBtn, rsHudBtn]){
+const slotHudBtn = el('button', { className: 'vf-btn', id: 'slotHudBtn', textContent: 'Island Slots' });
+slotHudBtn.addEventListener('click', ()=>{ if(gameInstance) openSkySlots(gameInstance); });
+for(const b of [hubHudBtn, upHudBtn, rsHudBtn, slotHudBtn]){
   b.style.cssText = 'display:none;position:static;width:100%;margin:0;padding:10px 14px;font-size:13px;text-align:left';
   islandMenu.appendChild(b);
   b.addEventListener('click', closeIslandMenu);
@@ -19830,6 +19947,7 @@ P.start = function(){
   hubHudBtn.style.display = WORLD_TYPE === 'skyblock' ? '' : 'none';
   upHudBtn.style.display = WORLD_TYPE === 'skyblock' && !visiting ? '' : 'none';
   rsHudBtn.style.display = WORLD_TYPE === 'skyblock' && !visiting ? '' : 'none';
+  slotHudBtn.style.display = WORLD_TYPE === 'skyblock' && !visiting ? '' : 'none';
   islandMenuBtn.style.display = WORLD_TYPE === 'skyblock' ? 'inline-flex' : 'none';
   closeIslandMenu();
   this._saplings = new Map();
