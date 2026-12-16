@@ -2566,6 +2566,14 @@ const stackSizes = (total)=>{ const out = []; for(let left = total; left > 0; le
 // Non-block hand items (tools, sticks) — id space 100+ so they never collide
 // with placeable block ids. These live in the same inventory/hotbar system
 // but can't be placed in the world (isItem:true).
+// ---- cushions 600-615: listed as blocks for inventory/icons, but placed as free objects (CushionManager), never as voxels ----
+const CUSHION_BASE = 600;
+CONCRETE_COLORS.forEach(([c],i)=>{
+  const wool = i<6 ? 31+i : 154+i;
+  BLOCKS[CUSHION_BASE+i] = {name:'cushion_'+c, tex:{all:'wool_'+c}, texFrom:wool, cushion:i, transparent:true, noCollide:true,
+    boxes:[[1/16,0,1/16,15/16,6/16,15/16]], hardness:0.1};
+});
+
 const ITEMS = {
   100: { name:'stick', isItem:true, icon:'stick' },
   101: { name:'wood_pickaxe', isItem:true, tool:'pickaxe', tier:0, durability:60, icon:'pick_wood' },
@@ -2684,7 +2692,7 @@ function invCategoryOf(id){
   if(INV_NATURE_PLANTS.has(id)) return { tab:'nature', group:'Wood & Plants' };
   if(INV_NATURE_TERRAIN.has(id)) return { tab:'nature', group:'Terrain' };
   const n = def.name || '';
-  if(/^(wool_|carpet_)/.test(n)) return { tab:'blocks', group:'Wool & Carpet' };
+  if(/^(wool_|carpet_|cushion_)/.test(n)) return { tab:'blocks', group:'Wool & Carpet' };
   if(/^concrete_/.test(n)) return { tab:'blocks', group:'Concrete' };
   if(/glass/.test(n)) return { tab:'blocks', group:'Glass' };
   if(/(stairs|slab)/.test(n)) return { tab:'blocks', group:'Stairs & Slabs' };
@@ -7705,6 +7713,8 @@ const RECIPES = [
   { pattern:[[31,31,31],[8,8,8],[0,0,0]], out:{id:150,count:1} },
   // wool (no sheep yet): 4 sticks make 2 white wool
   { pattern:[[100,100,0],[100,100,0],[0,0,0]], out:{id:31,count:2} },
+  // cushions: 2 wool of one colour, stacked -> 2 cushions
+  ...CONCRETE_COLORS.map((c,i)=>{ const w = i<6 ? 31+i : 154+i; return { pattern:[[w,0,0],[w,0,0],[0,0,0]], out:{id:CUSHION_BASE+i,count:2} }; }),
   // carpets: 2 wool of one colour -> 3 carpets
   { pattern:[[31,31,0],[0,0,0],[0,0,0]], out:{id:170,count:3} },
   { pattern:[[32,32,0],[0,0,0],[0,0,0]], out:{id:171,count:3} },
@@ -8902,6 +8912,145 @@ class BadAppleScreen{
   }
 }
 
+// Pure slab test: distance along the ray and the face normal, or null.
+function cushionRayBox(o, d, min, max){
+  let near = -Infinity, far = Infinity, normal = null;
+  for(let a=0; a<3; a++){
+    if(d[a]===0){ if(o[a]<min[a] || o[a]>max[a]) return null; continue; }
+    let t0 = (min[a]-o[a])/d[a], t1 = (max[a]-o[a])/d[a];
+    if(t0>t1){ const t=t0; t0=t1; t1=t; }
+    if(t0>near){ near=t0; normal=[0,0,0]; normal[a] = d[a]>0 ? -1 : 1; }
+    far = Math.min(far, t1);
+  }
+  return (near<=far && near>=0) ? {t:near, n:normal} : null;
+}
+
+const CUSHION_HALF = 7/16, CUSHION_HEIGHT = 6/16, CUSHION_REACH = 6;
+
+class CushionManager{
+  constructor(game){ this.game = game; this.entries = new Map(); this.seat = null; }
+  _add(x,y,z,id){
+    const def = BLOCKS[id];
+    if(![x,y,z].every(Number.isFinite) || !def || def.cushion===undefined) return false;
+    const key = x+','+y+','+z;
+    if(this.entries.has(key)) return false;
+    const mat = new THREE.MeshLambertMaterial({ color: CONCRETE_COLORS[def.cushion][1] });
+    const group = new THREE.Group();
+    const part = (w,h,d,py,m=mat) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), m); mesh.position.y = py; group.add(mesh); };
+    part(14/16, 3/16, 14/16, 1.5/16);   // body
+    part(12/16, 2/16, 12/16, 4/16);     // puffy top
+    part(8/16, 1/16, 8/16, 5.5/16);
+    group.position.set(x,y,z);
+    this.game.scene.add(group);
+    this.entries.set(key, {x,y,z,id,group,mat});
+    return true;
+  }
+  _remove(key){
+    const e = this.entries.get(key);
+    if(!e) return;
+    this.game.scene.remove(e.group);
+    e.group.children.forEach(m=>m.geometry.dispose());
+    e.mat.dispose();
+    this.entries.delete(key);
+    if(this.seat && this.seat.key===key) this.stand();
+  }
+  // Nearest thing under the crosshair: {cushion key or null, t, normal, point}
+  aim(){
+    const {origin, dir} = this.game.getLookRay();
+    const o = [origin.x, origin.y, origin.z], d = [dir.x, dir.y, dir.z];
+    let best = null;
+    const test = (min,max,key) => {
+      const h = cushionRayBox(o,d,min,max);
+      if(h && h.t<=CUSHION_REACH && (!best || h.t<best.t)) best = {t:h.t, n:h.n, key};
+    };
+    const seen = new Set();
+    for(let t=0; t<=CUSHION_REACH; t+=0.05){
+      const x = Math.floor(o[0]+d[0]*t), y = Math.floor(o[1]+d[1]*t), z = Math.floor(o[2]+d[2]*t);
+      const cell = x+','+y+','+z;
+      if(seen.has(cell)) continue;
+      seen.add(cell);
+      const def = BLOCKS[this.game.world.getBlock(x,y,z)];
+      if(!def || !def.solid) continue;
+      for(const b of def.boxes || [[0,0,0,1,1,1]]) test([x+b[0],y+b[1],z+b[2]], [x+b[3],y+b[4],z+b[5]], null);
+    }
+    for(const [key,e] of this.entries)
+      test([e.x-CUSHION_HALF, e.y, e.z-CUSHION_HALF], [e.x+CUSHION_HALF, e.y+CUSHION_HEIGHT, e.z+CUSHION_HALF], key);
+    if(best) best.p = [o[0]+d[0]*best.t, o[1]+d[1]*best.t, o[2]+d[2]*best.t];
+    return best;
+  }
+  // Right click. Returns true when the click was used up.
+  use(){
+    const g = this.game, held = g.selectedBlock, holding = !!(BLOCKS[held] && BLOCKS[held].cushion!==undefined);
+    const hit = this.aim();
+    if(!hit) return holding;
+    if(!holding){
+      if(!hit.key || ITEMS[held]) return false;
+      this.sit(hit.key); return true;
+    }
+    const snap = v => Math.round(v*32)/32;   // half-pixel grid
+    const p = hit.p.slice(), n = hit.n;
+    if(n[0]) p[0] += n[0]*CUSHION_HALF;      // flush against a side face
+    if(n[2]) p[2] += n[2]*CUSHION_HALF;
+    if(n[1]<0) p[1] -= CUSHION_HEIGHT;       // hanging under a block
+    const [x,y,z] = p.map(snap);
+    if(y<MIN_Y || y>MAX_Y || !this._add(x,y,z,held)) return true;
+    if(GAME_MODE!=='creative' && g.inventoryCounts[held] < INF_COUNT && --g.inventoryCounts[held] <= 0){
+      delete g.inventoryCounts[held];
+      const slot = g.hotbar.indexOf(held);
+      if(slot!==-1) g.hotbar[slot] = 0;
+      g.selectedBlock = 0;
+    }
+    g.updateHotbarUI(); g._swingOnce(); playBlockSound(BLOCKS[held].name);
+    return true;
+  }
+  // Left click: pop the aimed cushion back into the inventory.
+  breakAimed(){
+    const hit = this.aim();
+    if(!hit || !hit.key) return false;
+    const e = this.entries.get(hit.key);
+    this._remove(hit.key);
+    if(GAME_MODE!=='creative') this.game._giveItem(e.id, 1);
+    this.game.updateHotbarUI(); this.game._swingOnce(); playBlockSound(BLOCKS[e.id].name);
+    return true;
+  }
+  sit(key){
+    const g = this.game, e = this.entries.get(key);
+    if(!e || g.sleeping || g.dead) return;
+    const back = this.seat ? this.seat.back : g.pos.clone();   // where to stand up again
+    this.seat = { key, back, since: performance.now() };
+    g.flying = false;
+    g.pos.set(e.x, e.y+CUSHION_HEIGHT, e.z);
+    g.vel.set(0,0,0);
+  }
+  stand(){
+    if(!this.seat) return;
+    this.game.pos.copy(this.seat.back);
+    this.game.vel.set(0,0,0);
+    this.game.eyeHeight = 1.62;
+    this.seat = null;
+  }
+  // Called from updateMovement; true while seated.
+  tickSeat(){
+    if(!this.seat) return false;
+    const g = this.game, mm = g.mobileMove;
+    const up = performance.now()-this.seat.since > 400 &&
+      (KEY['KeyW']||KEY['KeyA']||KEY['KeyS']||KEY['KeyD']||KEY['Space']||KEY['KeyZ']||g.crouchHeld||(mm&&(mm.x||mm.y)));
+    if(up || g.dead){ this.stand(); return false; }
+    const e = this.entries.get(this.seat.key);
+    // teleport, portal or respawn moved the player: let go without yanking them back
+    if(Math.hypot(g.pos.x-e.x, g.pos.y-e.y-CUSHION_HEIGHT, g.pos.z-e.z) > 1){ this.seat = null; g.eyeHeight = 1.62; return false; }
+    g.pos.set(e.x, e.y+CUSHION_HEIGHT, e.z);
+    g.vel.set(0,0,0);
+    g.eyeHeight = 0.75;
+    return true;
+  }
+  serialize(){ return [...this.entries.values()].map(e=>[e.x,e.y,e.z,e.id]); }
+  load(list){
+    for(const key of [...this.entries.keys()]) this._remove(key);
+    if(Array.isArray(list)) for(const c of list.slice(0,5000)) if(Array.isArray(c)) this._add(c[0],c[1],c[2],c[3]);
+  }
+}
+
 class Game{
   constructor(){
     RENDER_DISTANCE = SETTINGS.renderDistance;
@@ -9043,6 +9192,7 @@ class Game{
 
     // ---- carver: per-block carvings (pumpkin faces) + the pixel editor ----
     this.carvings = new CarveManager(this);
+    this.cushions = new CushionManager(this);
     this.chests = new ChestManager(this);                          // chest contents + animated lids
     this.world.blockHook = (x,y,z,o,n)=> this.chests.onBlock(x,y,z,o,n);
     this.badApple = null;           // the running /badapple screen, if any
@@ -11813,6 +11963,7 @@ class Game{
     if(mobHit){ this.attackMob(mobHit); return; }
     const plHit = this.raycastPlayer(5);
     if(plHit){ this.mining = null; this.attackPlayer(plHit); return; }
+    if(this.cushions.breakAimed()){ this.mineHeld = false; return; }
     const hit = this.raycastBlock(6);
     if(!hit || BLOCKS[hit.id].unbreakable) return;
     this.mining = { x:hit.x, y:hit.y, z:hit.z, id:hit.id, t:0 };
@@ -12355,6 +12506,7 @@ class Game{
   }
 
   placeBlock(){
+    if(this.cushions.use()) return;
     const hit = this.raycastBlock(6);
     // Food in hand: right-click eats it (unless you are using a table / furnace / bed / door instead)
     if(GAME_MODE==='survival' && ITEMS[this.selectedBlock] && ITEMS[this.selectedBlock].food){
@@ -13630,6 +13782,7 @@ class Game{
       food: this.food, saturation: this.saturation,
       blockDiffs: this.blockDiffs,
       carvings: this.carvings.serialize(),
+      cushions: this.cushions.serialize(),
       chests: this.chests.serialize(),
       dayTime: this.dayTime,
       savedAt: Date.now(),
@@ -13803,6 +13956,7 @@ class Game{
   }
 
   updateMovement(delta){
+    if(this.cushions.tickSeat()) return;
     if(this.sleeping){
       // lying in bed: no walking, no falling. A move key (after a short grace so the click that got you in does not count) gets you up.
       const grace = performance.now() - (this._sleepStart || 0) < 700;
@@ -17834,6 +17988,7 @@ async function launchGame(){
     }
     gameInstance.blockDiffs = diffs;
     gameInstance.carvings.load(PENDING_LOAD.carvings);
+    gameInstance.cushions.load(PENDING_LOAD.cushions);
     gameInstance.chests.load(PENDING_LOAD.chests);
     gameInstance.dayTime = PENDING_LOAD.dayTime ?? gameInstance.dayTime;
     gameInstance.invOrder = Array.isArray(PENDING_LOAD.invOrder) ? PENDING_LOAD.invOrder.filter(Number.isInteger) : [];
