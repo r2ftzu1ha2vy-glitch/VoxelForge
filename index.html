@@ -3181,6 +3181,18 @@ const BlockAtlas = (function(){
   const slots = new Map();   // material key -> slot index
   const keyList = [];        // slot index -> material key
   const sources = new Map(); // material key -> the image last painted over its procedural tile (kept so the sheet can be rebuilt)
+  // Stained glass has no art of its own: each colour's tile is the plain glass tile (your 9_all.png, else the built-in glass painter)
+  // tinted with that colour. Images set for a stained glass key itself are ignored, the glass tile is always the source.
+  const GLASS_BASE_KEY = faceSlotKey(9, 'all');
+  const TINTED = new Map();   // material key -> [r, g, b]
+  for(const [colorName, rgbText] of GLASS_COLORS){
+    for(const idStr of Object.getOwnPropertyNames(BLOCKS)){
+      if(BLOCKS[idStr].name === 'stained_glass_' + colorName) TINTED.set(faceSlotKey(+idStr, 'all'), rgbText.split(',').map(Number));
+    }
+  }
+  const tintWork = document.createElement('canvas');
+  tintWork.width = tintWork.height = ATLAS_TILE;
+  const wctx = tintWork.getContext('2d');
   // A 2x2 opaque marker in the unused margin right of the last column. Browsers may discard a 2D canvas's pixels under memory
   // pressure (tab in the background, mobile Safari); the marker is the cheap way to notice that and repaint.
   const SENT_X = ATLAS_COLS*ATLAS_CELL + 4, SENT_Y = 0;
@@ -3222,7 +3234,33 @@ const BlockAtlas = (function(){
     texture.needsUpdate = true; // uploads once, at the next render, however many tiles changed
   }
 
+  // The glass tile as it is right now (the loaded image, else the procedural painter), tinted: the art keeps its own alpha,
+  // its pixels are pulled towards the colour (source-atop), and the empty part of the pane gets a translucent wash of it.
+  function paintTinted(key, slot){
+    const rgb = TINTED.get(key).join(',');
+    let base = sources.get(GLASS_BASE_KEY);
+    if(!base){
+      const name = paintNameForKey(GLASS_BASE_KEY);
+      base = makeCanvas(TEX_SIZE);
+      (TexturePainters[name] || TexturePainters.stone)(base.getContext('2d'), hashStr(name));
+    }
+    const sw = base.naturalWidth || base.width, sh = base.naturalHeight || base.height, smooth = (sw > ATLAS_TILE || sh > ATLAS_TILE);
+    wctx.globalCompositeOperation = 'source-over';
+    wctx.clearRect(0, 0, ATLAS_TILE, ATLAS_TILE);
+    wctx.imageSmoothingEnabled = smooth;
+    if(smooth) wctx.imageSmoothingQuality = 'high';
+    wctx.drawImage(base, 0, 0, sw, sh, 0, 0, ATLAS_TILE, ATLAS_TILE);
+    wctx.globalCompositeOperation = 'source-atop';
+    wctx.fillStyle = 'rgba(' + rgb + ',0.7)'; wctx.fillRect(0, 0, ATLAS_TILE, ATLAS_TILE);
+    wctx.globalCompositeOperation = 'destination-over';
+    wctx.fillStyle = 'rgba(' + rgb + ',0.5)'; wctx.fillRect(0, 0, ATLAS_TILE, ATLAS_TILE);
+    wctx.globalCompositeOperation = 'source-over';
+    paintCell(slot, tintWork);
+  }
+  const retintAll = ()=>{ for(const k of TINTED.keys()) paintTinted(k, slotFor(k)); };
+
   function paintProcedural(key, slot){
+    if(TINTED.has(key)){ paintTinted(key, slot); return; }
     const name = paintNameForKey(key);
     const c = makeCanvas(TEX_SIZE);
     (TexturePainters[name] || TexturePainters.stone)(c.getContext('2d'), hashStr(name));
@@ -3269,8 +3307,16 @@ const BlockAtlas = (function(){
     texture,
     rect,
     applyFilterPolicy,
-    setImage(key, img){ sources.set(key, img); paintCell(slotFor(key), img); },
-    reset(key){ sources.delete(key); paintProcedural(key, slotFor(key)); },
+    setImage(key, img){
+      if(TINTED.has(key)) return;   // stained glass follows the plain glass tile
+      sources.set(key, img); paintCell(slotFor(key), img);
+      if(key === GLASS_BASE_KEY) retintAll();
+    },
+    reset(key){
+      if(TINTED.has(key)) return;
+      sources.delete(key); paintProcedural(key, slotFor(key));
+      if(key === GLASS_BASE_KEY) retintAll();
+    },
     repaintAll,
     // Called whenever the page comes back (tab shown, GPU context restored, a game starts): repaint only if the pixels are gone.
     ensureIntact(){ if(!intact()){ console.warn('Block atlas was wiped by the browser: repainting'); repaintAll(); return true; } texture.needsUpdate = true; return false; },
@@ -4169,6 +4215,7 @@ function hubColumnAt(wx, wz) {
 // Mined blocks of the area come back after SKY_MINE_RESPAWN seconds (see P._mineTick). Shapes come from smooth value noise.
 // Every function below takes the Island Size level (and the Ore level) explicitly so an old layout can be compared with a new one.
 const SKY_TREE = { x: 2, z: -2, h: 5 };
+const SKY_SAND = { cx: -27, cz: 0 };                         // centre of the sand island (the mirror of the stone island, 27 blocks west)
 const SKY_MINE = { cx: 27, cz: 0, half: 2 };                 // centre of the stone island; the mining area is (2*half+1)^2 = 5x5 blocks at y = SKY_FLOOR_Y
 const SKY_MINE_ORES = [3, 13, 14, 15, 16];                   // stone, coal_ore, iron_ore, gold_ore, diamond_ore: index = Ore Generator tier
 const SKY_MINE_NAMES = ['Stone', 'Coal', 'Iron', 'Gold', 'Diamond'];
@@ -4176,6 +4223,7 @@ const SKY_MINE_RESPAWN = 4;                                  // seconds until a 
 const SKY_ISLANDS = [
   { kind: 'main', cx: 0,           cz: 0,           top: SKY_FLOOR_Y, R: 7, depth: 10 },
   { kind: 'mine', cx: SKY_MINE.cx, cz: SKY_MINE.cz, top: SKY_FLOOR_Y, R: 4, depth: 4 },
+  { kind: 'sand', cx: SKY_SAND.cx, cz: SKY_SAND.cz, top: SKY_FLOOR_Y, R: 5, depth: 5 },   // sand on top, sandstone under every sand block
 ];
 const skyMainR = (lvl) => 7 + 2 * lvl;
 const SKY_RING_GAP = 16;                                  // blocks from the main island's nominal radius to the centre of the north / south islets
@@ -4271,6 +4319,8 @@ function skyOneIsland(isl, wx, wy, wz, lvl, ore) {
     case 'hub':
       if (k === 0) { if (dz === 0 && ax <= 2) return 25; return d < 4.2 ? ((dx + dz) & 1 ? 190 : 191) : 1; }   // frame base, a quartz checker, grass
       return k <= 3 ? 2 : 3;
+    case 'sand':   // the top one or two layers are sand; the last block of every column (k === depth) is sandstone, so no sand block is ever left without support
+      return (k < depth && k <= 1) ? 5 : 27;
   }
   if (k === 0) return 1;      // grass
   return k <= 3 ? 2 : 3;      // dirt, then plain stone (all ore lives on the stone island)
@@ -4298,7 +4348,8 @@ function skyBridgeBlock(wx, wy, wz, lvl) {
     }
   }
   if (wy !== T || wz < -1 || wz > 1) return 0;
-  if (wx < Math.ceil(skyMainR(lvl) * 0.55) || wx > SKY_MINE.cx) return 0;
+  const bs = Math.ceil(skyMainR(lvl) * 0.55);
+  if (!((wx >= bs && wx <= SKY_MINE.cx) || (wx <= -bs && wx >= SKY_SAND.cx))) return 0;   // east to the stone island, west to the sand island
   if (skyIslandCore(wx, T, wz, lvl, 0)) return 0;   // there is ground here already
   return 8;                                          // planks
 }
@@ -18908,7 +18959,7 @@ const P = Game.prototype, $ = id => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
 // paper (3 planks in a column) and map (3 paper in a row)
-const PAPER = 142, MAP = 143;
+const PAPER = 143, MAP = 144;   // 142 is shears
 ITEMS[PAPER] = ALL_DEFS[PAPER] = { name:'paper', isItem:true, icon:'paper' };
 ITEMS[MAP]   = ALL_DEFS[MAP]   = { name:'map', isItem:true, icon:'map' };
 for(const [id, bg, ink] of [[PAPER,'#f4efdc','#c9c2a6'], [MAP,'#d8c590','#4f7d46']]){
