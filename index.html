@@ -2179,13 +2179,15 @@ const TexturePainters = {
     // dark-alpha background so the face-culling/transparent block path
     // renders it as a slim silhouette rather than a full cube face.
     // The torch block is a 2x10 box that shows columns 7-8, rows 6-15 of this tile (sides) and the centre 2x2, rows 7-8 (top), so draw inside that.
+    // Full-height torch: the block is a 2x16x2 box showing columns 7-8, rows 0-15 (sides); the top face is remapped (topV) to rows 0-1, so the flame is on top from every angle.
+    const u = TEX_SIZE/16;
     ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
     ctx.fillStyle = '#6b4a2a';
-    ctx.fillRect(7, 9, 2, 7);
+    ctx.fillRect(7*u, 4*u, 2*u, 12*u);
     ctx.fillStyle = '#ffcf5c';
-    ctx.fillRect(7, 6, 2, 3);
+    ctx.fillRect(7*u, 0, 2*u, 4*u);
     ctx.fillStyle = '#fff2c0';
-    ctx.fillRect(7, 6, 2, 2);
+    ctx.fillRect(7*u, 0, 2*u, 2*u);
   },
   sapling(ctx, seed){
     ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
@@ -2378,7 +2380,7 @@ const BLOCKS = {
   38: {name:'melon', tex:{top:'melon', bottom:'melon', side:'melon'}, hardness:0.75},
   39: {name:'pumpkin', tex:{top:'pumpkin', bottom:'pumpkin', side:'pumpkin', front:'pumpkin_front'}, hardness:0.75},
   40: {name:'cactus', tex:{top:'cactus_top', bottom:'cactus_top', side:'cactus_side'}, hardness:0.8, tool:'axe'},
-  41: {name:'torch', tex:{all:'torch'}, transparent:true, boxes:[[0.4375,0,0.4375,0.5625,0.625,0.5625]], uvPos:true, hardness:0.1, light:14}, // box = 2px x 10px x 2px of a 16px cell; the faces show the tile at the same spot (columns 7-8, rows 6-15 on the sides)
+  41: {name:'torch', tex:{all:'torch'}, transparent:true, boxes:[[0.4375,0,0.4375,0.5625,1,0.5625]], uvPos:true, topV:0.4375, hardness:0.1, light:14}, // box = 2px x 16px x 2px of a 16px cell; the sides show the tile at the same spot (columns 7-8, rows 0-15); topV shifts the top face from tile rows 7-8 up to rows 0-1 (the flame)
   42: {name:'stone_bricks', tex:{all:'stairs_stone'}, hardness:1.75, tool:'pickaxe'},
   43: {name:'chest', tex:{top:'planks', bottom:'planks', side:'bookshelf'}, hardness:1.2, tool:'axe'},
   44: {name:'mossy_stone_bricks', tex:{all:'mossy_cobblestone'}, hardness:1.75, tool:'pickaxe'},
@@ -3199,7 +3201,7 @@ function buildMesherTables(){
     lightRadius: TORCH_LIGHT_RADIUS,
     exists: new Uint8Array(N), transparent: new Uint8Array(N), liquid: new Uint8Array(N),
     family: new Uint8Array(N), isSource: new Uint8Array(N), invisible: new Uint8Array(N), leaf: new Uint8Array(N),
-    flow: new Float32Array(N), boxes: new Array(N).fill(null), uvTop: new Uint8Array(N),
+    flow: new Float32Array(N), boxes: new Array(N).fill(null), uvTop: new Uint8Array(N), topV: new Float32Array(N),
     faceRect: new Float32Array(N*4*4), faceLayer: new Uint8Array(N*4), faceAlpha: new Float32Array(N*4),
     fnx: new Int8Array(N), fnz: new Int8Array(N), // direction of a block's 'front' face (0,0 = none)
     faces: FACE_DEFS.map(fd => ({
@@ -3213,6 +3215,7 @@ function buildMesherTables(){
     T.exists[id] = 1;
     T.boxes[id] = def.boxes || null;
     T.uvTop[id] = def.uvTop ? 1 : 0;
+    T.topV[id] = def.topV || 0;
     T.transparent[id] = def.transparent ? 1 : 0;
     T.liquid[id] = def.liquid ? 1 : 0;
     T.family[id] = def.liquid ? familyId(def) : 0;
@@ -3247,7 +3250,7 @@ function vfMeshChunk(job, T){
   // Leaf shading: every leaf block directly above (up to LEAF_MAX) darkens this one by LEAF_STEP.
   // Stored in the vertex colour's green channel (red = baked torch light), see patchChunkShader.
   const LEAF_STEP = 0.13, LEAF_MAX = 5;
-  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz, uvTop = T.uvTop;
+  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz, uvTop = T.uvTop, topV = T.topV;
 
   const pos = [[],[],[]], nor = [[],[],[]], uvs = [[],[],[]], col = [[],[],[]], idx = [[],[],[]];
   const vc = [0,0,0];
@@ -3315,6 +3318,7 @@ function vfMeshChunk(job, T){
                 N.push(fd.nx, fd.ny, fd.nz);
                 let vf = Math.abs(lp[va]-cn[va]);
                 if(uvTop[id] && va === 1) vf += 1 - q[4]; // side faces of uvTop blocks show the TOP slice of the tile (box top = tile top)
+                if(topV[id] && fd.ny === 1) vf -= topV[id];   // topV: the top face shows a different strip of the tile (torch flame)
                 U.push(u0 + (u1-u0)*Math.abs(lp[ua]-cn[ua]), v0 + (v1-v0)*vf);
                 if(L){ const lit = torchLit(vx,vy,vz,fd.nx,fd.ny,fd.nz); C.push(1 + 4.2*lit, 1, 1); }
                 else C.push(1,1,1);
@@ -15664,6 +15668,7 @@ function buildShapeGeometry(blockId){
           let ua = 0, va = 0;
           for(let a=0; a<3; a++){ if(fd.corners[3][a] !== c0[a]) ua = a; if(fd.corners[1][a] !== c0[a]) va = a; }
           uu = Math.abs(lp[ua]-c0[ua]); vv = Math.abs(lp[va]-c0[va]);
+          if(b.topV && kinds[f]==='top') vv -= b.topV; // same top-face remap as the world mesher
         }
         uv.push(r[0] + (r[2]-r[0])*uu, r[1] + (r[3]-r[1])*vv);
       }
