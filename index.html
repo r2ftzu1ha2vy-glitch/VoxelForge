@@ -2090,6 +2090,19 @@ const TexturePainters = {
     ctx.fillStyle='#5a3f22'; ctx.fillRect(1,1,4,TEX_SIZE-2); ctx.fillRect(TEX_SIZE-5,1,4,TEX_SIZE-2);
   },
   furnace_side(ctx, seed){ paintNoise(ctx, '#6f6f74', seed, {variance:12}); },
+  furnace_front_on(ctx, seed){
+    paintNoise(ctx, '#6f6f74', seed, {variance:12});
+    ctx.fillStyle='#1a1a1a'; ctx.fillRect(4,5,8,7);
+    ctx.fillStyle='#e8601c'; ctx.fillRect(5,8,6,4); ctx.fillStyle='#ffd24a'; ctx.fillRect(6,10,4,2); ctx.fillRect(7,9,2,1);
+  },
+  redstone_lamp(ctx, seed){
+    paintNoise(ctx, '#5a3020', seed, {variance:14});
+    ctx.fillStyle='#2e1810'; for(const a of [0,7,15]){ ctx.fillRect(a,0,1,16); ctx.fillRect(0,a,16,1); }
+  },
+  redstone_lamp_on(ctx, seed){
+    paintNoise(ctx, '#f2c66a', seed, {variance:18});
+    ctx.fillStyle='#8a4a1e'; for(const a of [0,7,15]){ ctx.fillRect(a,0,1,16); ctx.fillRect(0,a,16,1); }
+  },
   furnace_front(ctx, seed){
     paintNoise(ctx, '#6f6f74', seed, {variance:12});
     ctx.fillStyle='#1a1a1a'; ctx.fillRect(4,5,8,7);
@@ -2569,6 +2582,8 @@ const BLOCKS = {
   4013: {name:'cushion_cyan', tex:{all:'wool_cyan'}, texFrom:167, cushion:13, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
   4014: {name:'cushion_purple', tex:{all:'wool_purple'}, texFrom:168, cushion:14, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
   4015: {name:'cushion_brown', tex:{all:'wool_brown'}, texFrom:169, cushion:15, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4050: {name:'redstone_lamp', tex:{all:'redstone_lamp'}, hardness:0.3, lamp:true},
+  4051: {name:'redstone_lamp_lit', tex:{all:'redstone_lamp_on'}, hardness:0.3, lamp:true, light:14, glows:true, dropId:4050, noInventory:true},
 };
 const LOG_IDS = new Set([6,258,259,260,261,262]);
 const LEAF_IDS = new Set([7,263,264,265,266,267]);
@@ -3012,6 +3027,14 @@ const PLACED_LEAF = {};
   LEAF_IDS.add(id);
 });
 
+// Lit twin of every furnace facing: only the front art differs. Local visual state, never saved or synced.
+const FURNACE_LIT = {};
+Object.getOwnPropertyNames(BLOCKS).map(Number).filter(id=>BLOCKS[id] && BLOCKS[id].isFurnace).forEach((base,i)=>{
+  const id = 4100+i, src = BLOCKS[base];
+  Object.defineProperty(BLOCKS, id, { value:Object.assign({}, src, { id, tex:Object.assign({}, src.tex, {front:'furnace_front_on'}), litOf:base, dropId:19, noInventory:true }), enumerable:i===0, writable:true, configurable:true });
+  FURNACE_LIT[base] = id;
+});
+
 function hashStr(s){
   let h=0; for(let i=0;i<s.length;i++){ h = (h*31 + s.charCodeAt(i))|0; }
   return h;
@@ -3103,6 +3126,7 @@ const PENDING_TEXTURE_LOADS = [];
 // every flow-level variant, not just the still/source block id.
 function faceSlotKey(blockId, face){
   let b = BLOCKS[blockId];
+  if(b && b.litOf) return face==='front' ? '4100_front' : faceSlotKey(b.litOf, face);
   if(b && b.texFrom){ blockId = b.texFrom; b = BLOCKS[blockId]; } // shaped variants share their base block's art
   if(b && b.liquid && b.tex && b.tex.all) return 'paint_'+b.tex.all;
   return blockId+'_'+face;
@@ -3150,7 +3174,7 @@ const ATLAS_SIZE = 1024;
 const ATLAS_COLS = Math.floor(ATLAS_SIZE / ATLAS_CELL);
 const LAYER_SOLID = 0, LAYER_CUTOUT = 1, LAYER_TRANSPARENT = 2;
 const MESH_FACE_KEYS = ['top','bottom','side']; // order must match T.faces[].kind in buildMesherTables()
-const TORCH_LIGHT_RADIUS = 9;                   // blocks; same reach the old PointLight had
+const TORCH_LIGHT_RADIUS = 11;                   // blocks; same reach the old PointLight had
 
 // Painter name behind a material key ("3_all", "6_side", "paint_water", ...)
 function paintNameForKey(key){
@@ -3360,7 +3384,7 @@ function patchChunkShader(shader){
       // vertex colour layout: r = 1 + 4.2*torchLight, g = static shade (leaf stacking), b = unused (1)
       '#if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )',
       '  float vfTl = max( vColor.r - 1.0, 0.0 ) * ( 1.0 / 4.2 );',
-      '  vec3 vfTorch = vec3( 1.0 + 4.2 * vfTl, 1.0 + 2.8 * vfTl, 1.0 + 1.1 * vfTl );',
+      '  vec3 vfTorch = vec3( 1.0 + 7.0 * vfTl, 1.0 + 4.8 * vfTl, 1.0 + 2.0 * vfTl );',
       '  diffuseColor.rgb *= mix( vec3( 1.0 ), vfTorch, uTorch ) * vColor.g;',
       '#endif',
       '#if defined( USE_COLOR_ALPHA )',
@@ -7688,6 +7712,7 @@ const RECIPES = [
   { pattern:[[100,100,0],[100,100,0],[0,0,0]], out:{id:31,count:2} },
   // cushions: 2 wool of one colour, stacked -> 2 cushions
   ...CONCRETE_COLORS.map((c,i)=>{ const w = i<6 ? 31+i : 154+i; return { pattern:[[w,0,0],[w,0,0],[0,0,0]], out:{id:CUSHION_BASE+i,count:2} }; }),
+  { pattern:[[0,9,0],[9,195,9],[0,9,0]], out:{id:4050,count:1} },   // redstone lamp: glass around glowstone
   // carpets: 2 wool of one colour -> 3 carpets
   { pattern:[[31,31,0],[0,0,0],[0,0,0]], out:{id:170,count:3} },
   { pattern:[[32,32,0],[0,0,0],[0,0,0]], out:{id:171,count:3} },
@@ -9174,7 +9199,11 @@ class Game{
     this.carvings = new CarveManager(this);
     this.cushions = new CushionManager(this);
     this.chests = new ChestManager(this);                          // chest contents + animated lids
-    this.world.blockHook = (x,y,z,o,n)=> this.chests.onBlock(x,y,z,o,n);
+    this.world.blockHook = (x,y,z,o,n)=>{
+      this.chests.onBlock(x,y,z,o,n);
+      const emits = id => isTorchBlock(id) || !!(BLOCKS[id] && BLOCKS[id].glows);
+      if(emits(n)) this.addTorchLight(x,y,z); else if(emits(o)) this.removeTorchLight(x,y,z);
+    };
     this.badApple = null;           // the running /badapple screen, if any
     this.carverEditor = new CarverEditor(this);
 
@@ -11177,6 +11206,34 @@ class Game{
   // Ticks every furnace's smelting progress (whether its panel is open or
   // not). Called once per frame from the main loop; cheap since most
   // worlds have very few furnaces and each one is a handful of comparisons.
+  _furnacePack(f){ return [f.ore,f.oreCount,f.out,f.outCount,f.fuel,f.fuelCount,f.burnTimeLeft,f.burnTimeTotal,f.smeltProgress]; }
+  applyFurnace(key, a){
+    if(typeof a==='string'){ try{ a = JSON.parse(a); }catch(e){ return; } }
+    if(!/^-?\d+_-?\d+_-?\d+$/.test(key) || !Array.isArray(a) || a.length!==9 || !a.every(v=>Number.isFinite(v) && v>=0)) return;
+    const [x,y,z] = key.split('_').map(Number), f = this.getFurnaceState(x,y,z);
+    [f.ore,f.oreCount,f.out,f.outCount,f.fuel,f.fuelCount,f.burnTimeLeft,f.burnTimeTotal,f.smeltProgress] = a;
+    f._sig = JSON.stringify(a.slice(0,6));
+    if(this.openFurnaceKey===key) this.renderFurnacePanel();
+  }
+  serializeFurnaces(){
+    const out = {};
+    for(const [k,f] of this.furnaces) if(f.oreCount||f.outCount||f.fuelCount||f.burnTimeLeft) out[k] = this._furnacePack(f);
+    return out;
+  }
+  // swap the lit front in or out, and publish contents whenever the slots change
+  _afterFurnaceTick(){
+    for(const [key,f] of this.furnaces){
+      const [x,y,z] = key.split('_').map(Number), cur = this.world.getBlock(x,y,z), def = BLOCKS[cur];
+      const want = f.burnTimeLeft>0 ? FURNACE_LIT[cur] : (def && def.litOf);
+      if(want){ this.world.setBlock(x,y,z,want); this.markChunkRebuildsAround(x,y,z); }
+      if(!ONLINE_MODE || !fbDB) continue;
+      const sig = JSON.stringify(this._furnacePack(f).slice(0,6));
+      if(sig===f._sig) continue;
+      const untouched = f._sig===undefined && sig==='[0,0,0,0,0,0]';   // just opened: never overwrite the server with blank
+      f._sig = sig;
+      if(!untouched) fbDB.ref(`worlds/${WORLD_ID}/furnaces/${key}`).set(JSON.stringify(this._furnacePack(f))).catch(err=>console.warn('Furnace sync failed:', err));
+    }
+  }
   updateFurnaces(delta){
     if(!this.furnaces.size) return;
     let openFurnaceChanged = false;
@@ -12487,6 +12544,11 @@ class Game{
 
   placeBlock(){
     if(this.cushions.use()) return;
+    const lampHit = this.crouching ? null : this.raycastBlock(6);
+    if(lampHit && BLOCKS[lampHit.id].lamp){ // right-click toggles; crouch to build against it
+      this._setShaped(lampHit.x, lampHit.y, lampHit.z, lampHit.id===4050 ? 4051 : 4050);
+      this._swingOnce(); return;
+    }
     const hit = this.raycastBlock(6);
     // Food in hand: right-click eats it (unless you are using a table / furnace / bed / door instead)
     if(GAME_MODE==='survival' && ITEMS[this.selectedBlock] && ITEMS[this.selectedBlock].food){
@@ -13764,6 +13826,7 @@ class Game{
       carvings: this.carvings.serialize(),
       cushions: this.cushions.serialize(),
       chests: this.chests.serialize(),
+      furnaces: this.serializeFurnaces(),
       dayTime: this.dayTime,
       savedAt: Date.now(),
     };
@@ -14944,7 +15007,11 @@ class Game{
     carveRef.on('child_removed', snap=>this.carvings.applyRemote(snap.key, null));
     // chest contents (one compact string per chest); needs a `chests` path in database.rules.json, like `carvings`
     const chestRef = fbDB.ref(`worlds/${WORLD_ID}/chests`);
-    chestRef.on('child_added',   snap=>this.chests.applyRemote(snap.key, snap.val()), err=>console.warn('chests listener denied (publish database.rules.json)', err));
+    const denied = what => err => { console.warn(what+' listener denied', err); this.addChatLine('System', `Cannot sync ${what}: publish the updated database.rules.json.`, false); };
+    const furnaceRef = fbDB.ref(`worlds/${WORLD_ID}/furnaces`);
+    furnaceRef.on('child_added',   snap=>this.applyFurnace(snap.key, snap.val()), denied('furnaces'));
+    furnaceRef.on('child_changed', snap=>this.applyFurnace(snap.key, snap.val()));
+    chestRef.on('child_added',   snap=>this.chests.applyRemote(snap.key, snap.val()), err=>denied('chests')(err));
     chestRef.on('child_changed', snap=>this.chests.applyRemote(snap.key, snap.val()));
     chestRef.on('child_removed', snap=>this.chests.applyRemote(snap.key, null));
 
@@ -14952,7 +15019,7 @@ class Game{
     fbDB.ref(`worlds/${WORLD_ID}/players`).on('child_added', snap=>{
       if(snap.key===fbUID) return;
       this._addOtherPlayer(snap.key, snap.val());
-    });
+    }, denied('players'));
     fbDB.ref(`worlds/${WORLD_ID}/players`).on('child_changed', snap=>{
       if(snap.key===fbUID) return;
       this._updateOtherPlayer(snap.key, snap.val());
@@ -15059,6 +15126,7 @@ class Game{
         retry();
       } else if(denied){
         console.warn('Presence write rejected by database rules:', err);
+        if(!this._presenceWarned){ this._presenceWarned = true; this.addChatLine('System', 'Others cannot see you: the database rejected your player data.', false); }
       }
     };
     const fullRecord = ()=> stripHeld(Object.assign({
@@ -15996,7 +16064,7 @@ class Game{
         if(!this.paused) this.updateDayNight(delta);
         this._tickSleep(delta);
         if(!this.paused && !this.dead) this.updateMobs(delta);
-        if(!this.paused) this.updateFurnaces(delta); // smelting ticks for every placed furnace, open or not
+        if(!this.paused) { this.updateFurnaces(delta); this._afterFurnaceTick(); } // smelting ticks for every placed furnace, open or not
         if(this.badApple) this.badApple.update(delta);   // before carvings.update, which it nudges while the screen waits for its chunk
         this.carvings.update(delta);
         this.chests.update(delta);
@@ -16225,7 +16293,7 @@ class Game{
       const dist = Math.hypot(dx,dy,dz);
       if(dist>6) continue;
       const b = this.world.getBlock(Math.floor(x)+dx, Math.floor(y)+dy, Math.floor(z)+dz);
-      if(isTorchBlock(b)){
+      if(isTorchBlock(b) || (BLOCKS[b] && BLOCKS[b].glows)){
         base = Math.max(base, Math.round(14 - dist*1.8));
       } else if(b>=52 && b<=58){ // lava (source + flowing) glows dimmer than a torch
         base = Math.max(base, Math.round(9 - dist*1.6));
@@ -17978,6 +18046,7 @@ async function launchGame(){
     gameInstance.carvings.load(PENDING_LOAD.carvings);
     gameInstance.cushions.load(PENDING_LOAD.cushions);
     gameInstance.chests.load(PENDING_LOAD.chests);
+    for(const k in (PENDING_LOAD.furnaces||{})) gameInstance.applyFurnace(k, PENDING_LOAD.furnaces[k]);
     gameInstance.dayTime = PENDING_LOAD.dayTime ?? gameInstance.dayTime;
     gameInstance.invOrder = Array.isArray(PENDING_LOAD.invOrder) ? PENDING_LOAD.invOrder.filter(Number.isInteger) : [];
     PENDING_LOAD = null;
