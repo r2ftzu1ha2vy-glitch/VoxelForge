@@ -1186,6 +1186,20 @@
     #islandMenuBtn .lbl{display:none;}
     #islandMenu{position:fixed; top:calc(8px + env(safe-area-inset-top,0px) + var(--mb) + 8px); left:calc(8px + env(safe-area-inset-left,0px));}
   }
+  /* ---------- phone inventory: hotbar first, bigger touch targets ---------- */
+  body.mobile-ui #inventoryPanel .invBox{display:flex; flex-direction:column;}
+  body.mobile-ui #inventoryPanel .invBox > *{flex-shrink:0; order:5;}
+  body.mobile-ui #inventoryPanel .invHead{order:0;}
+  body.mobile-ui #inventoryPanel #hbEditor{order:1; margin-bottom:8px;}
+  body.mobile-ui #inventoryPanel .vfTabs{order:2;}
+  body.mobile-ui #inventoryPanel #invSearch{order:3;}
+  body.mobile-ui #inventoryPanel #invGrid{order:4; grid-template-columns:repeat(auto-fill,minmax(54px,1fr)); max-height:38vh; max-height:38dvh;}
+  body.mobile-ui #inventoryPanel .vfTab{min-height:44px;}
+  body.mobile-ui #inventoryPanel #invSearch{min-height:44px; font-size:16px;}
+  body.mobile-ui #inventoryPanel .dropRow .vf-btn{min-height:44px;}
+  @media (orientation:portrait){
+    body.mobile-ui #inventoryPanel #hbRow{grid-template-columns:repeat(5,1fr); gap:6px;}
+  }
 </style>
 </head>
 <body>
@@ -10656,7 +10670,7 @@ class Game{
         const el = td.startEl;
         if(!this.cursor.id && el && !el.classList.contains('hbSlot') && el.onpointerup){
           el._t = Date.now();                       // a drag always grabs the whole stack
-          el.onpointerup({pointerType:'touch', shiftKey:false, ctrlKey:false, metaKey:false});
+          el.onpointerup({pointerType:'touch', drag:true, shiftKey:false, ctrlKey:false, metaKey:false});
         }
       }
       if(this.cursor.id) this._touchDragOver(e.clientX, e.clientY);
@@ -11791,6 +11805,17 @@ class Game{
   _invTabList(){
     return GAME_MODE==='survival' ? ['all','blocks','nature','items'] : ['blocks','nature','items'];
   }
+  _tapEquip(id){
+    const i = (this._hbPick===null || this._hbPick===undefined) ? this.selectedSlot : this._hbPick;
+    if(GAME_MODE==='creative'){
+      const dup = this.hotbar.indexOf(id);
+      if(dup !== -1 && dup !== i) this.hotbar[dup] = this.hotbar[i];   // already on the bar: swap places
+      this.hotbar[i] = id; this.inventoryCounts[id] = INF_COUNT;
+    } else this._hbAssign(i, id);
+    this._hbPick = null;
+    this.selectedSlot = i; this.selectedBlock = this.hotbar[i] || 0;
+    this._refreshAll();
+  }
   renderInventory(){
     const grid = document.getElementById('invGrid');
     grid.innerHTML='';
@@ -11812,6 +11837,7 @@ class Game{
     grid.oncontextmenu = (e)=>{ e.preventDefault(); };
     grid.classList.toggle('creative', !survival);
 
+    const onPhone = document.body.classList.contains('mobile-ui');
     // What can be shown in this mode: survival lists only what you really own (with counts),
     // creative lists every block and item.
     let pool;
@@ -11893,6 +11919,9 @@ class Game{
           ? shown.length + ' result' + (shown.length===1?'':'s') + ' across every tab. Click one to pick it up, or press Enter to send the first straight to your hotbar.'
           : 'Click a block to pick up a stack, then click a hotbar slot to place it (Shift-click sends it straight to the hotbar). Click here with a stack in hand, right-click a hotbar slot, or drag a slot here to put it back.';
       }
+      if(onPhone) invHint.textContent = survival
+        ? 'Tap an item to equip it in the lit hotbar slot (tap another hotbar slot first to aim there). Drag to move a stack, long-press to take half. Tap armor, then its slot.'
+        : 'Tap a block to equip it in the lit hotbar slot (tap another hotbar slot first to aim there).';
     }
     if(!ordered.length){
       const none = document.createElement('div');
@@ -11938,6 +11967,8 @@ class Game{
         slot.onmouseleave = ()=>{ if(this._hoverInvId===id) this._hoverInvId = null; };
         this._bindPress(slot, (right, e)=>{
           const had = !!this.cursor.id;
+          // touch: a plain tap puts the item straight on the hotbar (armor still picks up, so it can go in its armor slot)
+          if(e.pointerType==='touch' && !e.drag && !right && !had && !def.armorSlot){ this._tapEquip(id); return; }
           if(had) this._dragPick = false;
           else {
             this._dragOrder = [...grid.querySelectorAll('.invSlot')].map(el=>+el.dataset.id);
@@ -11951,7 +11982,11 @@ class Game{
         if(def.creativeOnly) slot.style.cssText = 'border:2px dashed #e0219c;';
         attachTooltip(slot, def.creativeOnly ? def.name+' (creative only)' : def.name);
         slot.dataset.id = id;
-        slot.onclick = (e)=>{ if(e.shiftKey && !this.cursor.id) this._creativeQuickAdd(id); else this._creativeGrab(id); };
+        slot.onclick = (e)=>{
+          if(document.body.classList.contains('mobile-ui') && !this.cursor.id) this._tapEquip(id);
+          else if(e.shiftKey && !this.cursor.id) this._creativeQuickAdd(id);
+          else this._creativeGrab(id);
+        };
       }
       grid.appendChild(slot);
       });   // one slot per stack
