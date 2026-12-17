@@ -8996,6 +8996,10 @@ class CushionManager{
     let y = Math.round(p[1]*32)/32;           // wall: bottom edge at the aimed height
     if(n[1]<0) y -= CUSHION_HEIGHT;           // hanging under something
     const other = hit.key && this.entries.get(hit.key);
+    // top of a redstone lamp: sink in, level with its top (the lift keeps the sliver visible)
+    const under = [Math.floor(p[0]), Math.floor(p[1]-0.01), Math.floor(p[2])];
+    const def = !hit.key && n[1]>0 && BLOCKS[g.world.getBlock(...under)];
+    if(def && def.lamp) y = under[1] + 1 - CUSHION_HEIGHT;
     if(other && !n[1]) y = other.y;           // side of a cushion: continue the row level
     for(const e of this.entries.values())
       if(e.x===x && e.z===z && Math.abs(e.y-y) < CUSHION_HEIGHT) return true;   // would overlap
@@ -9034,8 +9038,22 @@ class CushionManager{
     this.game.vel.set(0,0,0);
     this.seat = null;
   }
+  // A cushion sunk into a lamp is black while it is off and glows its own colour while it is on.
+  refreshLamps(){
+    for(const e of this.entries.values()){
+      const def = BLOCKS[this.game.world.getBlock(Math.floor(e.x), Math.floor(e.y+CUSHION_HEIGHT/2), Math.floor(e.z))];
+      const state = def && def.lamp ? (def.glows ? 2 : 1) : 0;   // 0 plain, 1 lamp off, 2 lamp on
+      if(state === (e.lampState||0)) continue;
+      e.lampState = state;
+      const hex = CONCRETE_COLORS[BLOCKS[e.id].cushion][1];
+      e.mat.color.set(state===1 ? '#101014' : hex);
+      e.mat.emissive.set(state===2 ? hex : '#000000');
+      e.mat.emissiveIntensity = 0.75;
+    }
+  }
   // Called from updateMovement; true while seated.
   tickSeat(delta){
+    this.refreshLamps();
     if(!this.seat) return false;
     const g = this.game, mm = g.mobileMove;
     const up = performance.now()-this.seat.since > 400 &&
