@@ -2377,6 +2377,23 @@ function buildBlockTexture(name, seed){
   };
   // concrete (16 colours, same palette as wool but flat and smooth)
   CONCRETE_COLORS.forEach(([n,hex])=>{ P['concrete_'+n] = (ctx,seed)=> paintNoise(ctx,hex,seed,{variance:3}); });
+  // cushions: woven cloth, piping + stitched inner frame, centre button. Rows 12-15 double as the 4px side face.
+  CONCRETE_COLORS.forEach(([n,hex])=>{ P['cushion_'+n] = (ctx,seed)=>{
+    const base = n==='white' ? '#e6e6ea' : n==='black' ? '#2a2a31' : hex;
+    paintNoise(ctx,base,seed,{variance:6});
+    ctx.fillStyle='rgba(255,255,255,0.10)';
+    for(let y=0;y<TEX_SIZE;y++) for(let x=y%2;x<TEX_SIZE;x+=2) ctx.fillRect(x,y,1,1);
+    ctx.fillStyle=shade(base,-38);
+    for(const a of [0,15]){ ctx.fillRect(a,0,1,16); ctx.fillRect(0,a,16,1); }
+    ctx.fillStyle=shade(base,34);
+    for(let i=3;i<=12;i+=2){ ctx.fillRect(i,3,1,1); ctx.fillRect(i,12,1,1); ctx.fillRect(3,i,1,1); ctx.fillRect(12,i,1,1); }
+    ctx.fillStyle=shade(base,-48); ctx.fillRect(6,6,4,4);
+    ctx.fillStyle=shade(base,26); ctx.fillRect(7,7,2,2);
+  }; });
+  // lever tiles: the whole stick + base share one tile, red when on
+  const leverTile = (hex)=> (ctx,seed)=>{ paintNoise(ctx,hex,seed,{variance:14}); ctx.fillStyle='rgba(0,0,0,0.3)'; for(let i=0;i<TEX_SIZE;i+=4) ctx.fillRect(0,i,TEX_SIZE,1); };
+  P.lever = leverTile('#7d776c');
+  P.lever_on = leverTile('#c8412f');
   // stained glass
   GLASS_COLORS.forEach(([n,rgb])=>{
     P['stained_glass_'+n] = (ctx)=>{
@@ -2566,23 +2583,24 @@ const BLOCKS = {
   268: {name:'jungle_planks', tex:{all:'jungle_planks'}, hardness:1.0, tool:'axe'},
   269: {name:'sapling', tex:{all:'sapling'}, transparent:true, boxes:[[0.15,0,0.15,0.85,0.75,0.85]], hardness:0.05},   // plant on grass or dirt: grows into an oak tree
   // ---- cushions 4000-4015 (above the hidden variant ids). Placed as free objects by CushionManager, never as voxels ----
-  4000: {name:'cushion_white', tex:{all:'wool_white'}, texFrom:31, cushion:0, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4001: {name:'cushion_red', tex:{all:'wool_red'}, texFrom:32, cushion:1, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4002: {name:'cushion_blue', tex:{all:'wool_blue'}, texFrom:33, cushion:2, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4003: {name:'cushion_yellow', tex:{all:'wool_yellow'}, texFrom:34, cushion:3, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4004: {name:'cushion_green', tex:{all:'wool_green'}, texFrom:35, cushion:4, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4005: {name:'cushion_black', tex:{all:'wool_black'}, texFrom:36, cushion:5, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4006: {name:'cushion_orange', tex:{all:'wool_orange'}, texFrom:160, cushion:6, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4007: {name:'cushion_magenta', tex:{all:'wool_magenta'}, texFrom:161, cushion:7, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4008: {name:'cushion_light_blue', tex:{all:'wool_light_blue'}, texFrom:162, cushion:8, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4009: {name:'cushion_lime', tex:{all:'wool_lime'}, texFrom:163, cushion:9, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4010: {name:'cushion_pink', tex:{all:'wool_pink'}, texFrom:164, cushion:10, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4011: {name:'cushion_gray', tex:{all:'wool_gray'}, texFrom:165, cushion:11, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4012: {name:'cushion_light_gray', tex:{all:'wool_light_gray'}, texFrom:166, cushion:12, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4013: {name:'cushion_cyan', tex:{all:'wool_cyan'}, texFrom:167, cushion:13, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4014: {name:'cushion_purple', tex:{all:'wool_purple'}, texFrom:168, cushion:14, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4015: {name:'cushion_brown', tex:{all:'wool_brown'}, texFrom:169, cushion:15, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4000: {name:'cushion_white', tex:{all:'cushion_white'}, cushion:0, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4001: {name:'cushion_red', tex:{all:'cushion_red'}, cushion:1, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4002: {name:'cushion_blue', tex:{all:'cushion_blue'}, cushion:2, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4003: {name:'cushion_yellow', tex:{all:'cushion_yellow'}, cushion:3, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4004: {name:'cushion_green', tex:{all:'cushion_green'}, cushion:4, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4005: {name:'cushion_black', tex:{all:'cushion_black'}, cushion:5, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4006: {name:'cushion_orange', tex:{all:'cushion_orange'}, cushion:6, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4007: {name:'cushion_magenta', tex:{all:'cushion_magenta'}, cushion:7, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4008: {name:'cushion_light_blue', tex:{all:'cushion_light_blue'}, cushion:8, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4009: {name:'cushion_lime', tex:{all:'cushion_lime'}, cushion:9, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4010: {name:'cushion_pink', tex:{all:'cushion_pink'}, cushion:10, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4011: {name:'cushion_gray', tex:{all:'cushion_gray'}, cushion:11, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4012: {name:'cushion_light_gray', tex:{all:'cushion_light_gray'}, cushion:12, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4013: {name:'cushion_cyan', tex:{all:'cushion_cyan'}, cushion:13, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4014: {name:'cushion_purple', tex:{all:'cushion_purple'}, cushion:14, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4015: {name:'cushion_brown', tex:{all:'cushion_brown'}, cushion:15, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
   4050: {name:'redstone_lamp', tex:{all:'redstone_lamp'}, hardness:0.3, lamp:true},
+  4052: {name:'lever', tex:{all:'lever'}, hardness:0.3, transparent:true, noCollide:true, solid:false}, // shapes and on/off variants: LEVER
   4051: {name:'redstone_lamp_lit', tex:{all:'redstone_lamp_on'}, hardness:0.3, lamp:true, light:14, glows:true, dropId:4050, noInventory:true},
 };
 const LOG_IDS = new Set([6,258,259,260,261,262]);
@@ -2699,7 +2717,7 @@ const INV_GROUP_ORDER = {
 const INV_NATURE_TERRAIN = new Set([1,2,3,5,12,17,24,25,26,27,29,59,60,61,236]);
 const INV_NATURE_ORES    = new Set([13,14,15,16]);
 const INV_NATURE_PLANTS  = new Set([6,7,38,39,40,229,258,259,260,261,262,263,264,265,266,267]);
-const INV_UTILITY_BLOCKS = new Set([18,19,30,41,43,150,195,196]);
+const INV_UTILITY_BLOCKS = new Set([18,19,30,41,43,150,195,196,4052]);
 function invCategoryOf(id){
   const def = ALL_DEFS[id];
   if(!def) return { tab:'blocks', group:'Building' };
@@ -2854,6 +2872,7 @@ const SHAPE = (function(){
   // meshBoxes = the thin stick at its base against the wall (drawn, then sheared by `lean`); boxes = the bigger click box covering the whole lean.
   const WALL_N = [[0,-1],[1,0],[0,1],[-1,0]];
   ids.torchWall = {};
+  next = 4070; // 211-214 belong to concrete; wall torches must never be allocated there
   for(const [nx,nz] of WALL_N){
     const wx = -nx, wz = -nz; // direction from the torch cell towards the wall
     const rng = (w,base,tip)=> w>0 ? [base ? 0.875 : tip, 1] : w<0 ? [0, base ? 0.125 : 1-tip] : [0.4375, 0.5625];
@@ -3026,6 +3045,52 @@ const PLACED_LEAF = {};
   PLACED_LEAF[base] = id;
   LEAF_IDS.add(id);
 });
+
+/* ---- LEVER: base id 4052 (item, floor, off). 4052-4057 = off, 4058-4063 = on, one per support side.
+   These ids are stored in saves, so they must never change. ---- */
+const LEVER = (function(){
+  const SIDES = [[0,-1,0],[0,1,0],[-1,0,0],[1,0,0],[0,0,-1],[0,0,1]]; // direction from the lever cell to its support
+  // boxes for a floor lever; the handle steps toward -z when off and +z when on
+  const floorBoxes = (on)=>{
+    const out = [[5/16,0,4/16, 11/16,3/16,12/16]];
+    for(let i=0;i<4;i++){ const z = 8 + (on?1:-1)*(i+0.5); out.push([7/16,(3+i*2)/16,(z-1)/16, 9/16,(5+i*2)/16,(z+1)/16]); }
+    return out;
+  };
+  // turn a floor box so that its bottom faces the support side
+  const orient = ([x0,y0,z0,x1,y1,z1], s)=> [
+    [x0,y0,z0,x1,y1,z1], [x0,1-y1,z0,x1,1-y0,z1],
+    [y0,x0,z0,y1,x1,z1], [1-y1,x0,z0,1-y0,x1,z1],
+    [x0,z0,y0,x1,z1,y1], [x0,z0,1-y1,x1,z1,1-y0],
+  ][s];
+  const ON = 4058, OFF = 4052;
+  for(let on=0; on<2; on++) for(let s=0; s<6; s++){
+    const id = (on?ON:OFF) + s, first = on?ON:OFF;
+    const boxes = floorBoxes(!!on).map(b=> orient(b,s));
+    const hit = [0,1,2].map(a=> Math.min(...boxes.map(b=>b[a]))).concat([3,4,5].map(a=> Math.max(...boxes.map(b=>b[a]))));
+    const d = Object.assign({}, BLOCKS[OFF], { id, tex:{all: on?'lever_on':'lever'}, lever:true, leverOn:!!on, leverSide:s,
+      meshBoxes:boxes, boxes:[hit], dropId:OFF });
+    if(id!==first) d.texFrom = first;
+    Object.defineProperty(BLOCKS, id, { value:d, enumerable: id===OFF, writable:true, configurable:true });
+  }
+  const near = [];
+  for(let x=-2;x<=2;x++) for(let y=-2;y<=2;y++) for(let z=-2;z<=2;z++) if(Math.abs(x)+Math.abs(y)+Math.abs(z)<=2) near.push([x,y,z]);
+  const touches = (dx,dy,dz)=> Math.abs(dx)+Math.abs(dy)+Math.abs(dz) <= 1;
+  // does a lever in cell (vx,vy,vz) reach cell (x,y,z)? next to the lever, the support block, or next to the support
+  const reaches = (s, vx,vy,vz, x,y,z)=> touches(x-vx,y-vy,z-vz) || touches(x-vx-SIDES[s][0], y-vy-SIDES[s][1], z-vz-SIDES[s][2]);
+  return {
+    OFF, SIDES,
+    // normal = the clicked face's normal, so the support is on the opposite side
+    placeId:(n)=> OFF + SIDES.findIndex(d=> d[0]===-n[0] && d[1]===-n[1] && d[2]===-n[2]),
+    toggled:(id)=> BLOCKS[id].leverOn ? OFF+BLOCKS[id].leverSide : ON+BLOCKS[id].leverSide,
+    powered(getBlock, x,y,z){
+      return near.some(([dx,dy,dz])=>{
+        const d = BLOCKS[getBlock(x+dx,y+dy,z+dz)];
+        return !!(d && d.leverOn && reaches(d.leverSide, x+dx,y+dy,z+dz, x,y,z));
+      });
+    },
+    reached:(s, x,y,z)=> near.map(([dx,dy,dz])=>[x+dx,y+dy,z+dz]).filter(c=> reaches(s, x,y,z, c[0],c[1],c[2])),
+  };
+})();
 
 // Lit twin of every furnace facing: only the front art differs. Local visual state, never saved or synced.
 const FURNACE_LIT = {};
@@ -7790,6 +7855,8 @@ const RECIPES = [
   { pattern:[[3,0,0],[3,3,0],[3,3,3]], out:{id:22,count:4} },
   // wood stairs
   { pattern:[[8,0,0],[8,8,0],[8,8,8]], out:{id:23,count:4} },
+  // lever: stick on top of cobblestone
+  { pattern:[[100,0,0],[4,0,0],[0,0,0]], out:{id:4052,count:1} },
   // torch: coal on top of a stick
   { pattern:[[116,0,0],[100,0,0],[0,0,0]], out:{id:41,count:4} },
   // stone bricks from 4 stone
@@ -8938,9 +9005,17 @@ class CushionManager{
     if(![x,y,z].every(Number.isFinite) || !def || def.cushion===undefined) return false;
     const key = x+','+y+','+z;
     if(this.entries.has(key)) return false;
-    const mat = new THREE.MeshLambertMaterial({ color: CONCRETE_COLORS[def.cushion][1] });
+    // drawn from the block atlas, so assets/blocks/<id>_all.png overrides work like any other block
+    const mat = new THREE.MeshLambertMaterial({ map: BlockAtlas.texture, emissiveMap: BlockAtlas.texture, emissive: 0x000000 });
     const group = new THREE.Group();
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(0.998, CUSHION_HEIGHT+CUSHION_LIFT, 0.998), mat); // hair inset: no z-fighting on walls
+    const geo = new THREE.BoxGeometry(0.998, CUSHION_HEIGHT+CUSHION_LIFT, 0.998); // hair inset: no z-fighting on walls
+    const [u0,v0,u1,v1] = BlockAtlas.rect(faceSlotKey(id, 'all'));
+    const uv = geo.attributes.uv, normal = geo.attributes.normal;
+    for(let i=0;i<uv.count;i++){
+      const vf = Math.abs(normal.getY(i)) > 0.5 ? uv.getY(i) : uv.getY(i)*CUSHION_HEIGHT; // sides: bottom 4 rows of the tile
+      uv.setXY(i, u0+(u1-u0)*uv.getX(i), v0+(v1-v0)*vf);
+    }
+    const slab = new THREE.Mesh(geo, mat);
     slab.position.y = (CUSHION_HEIGHT+CUSHION_LIFT)/2;
     group.add(slab);
     group.position.set(x,y,z);
@@ -8973,7 +9048,7 @@ class CushionManager{
       if(seen.has(cell)) continue;
       seen.add(cell);
       const def = BLOCKS[this.game.world.getBlock(x,y,z)];
-      if(!def || !def.solid) continue;
+      if(!def || !(def.solid || def.lever)) continue;
       for(const b of def.boxes || [[0,0,0,1,1,1]]) test([x+b[0],y+b[1],z+b[2]], [x+b[3],y+b[4],z+b[5]], null);
     }
     for(const [key,e] of this.entries)
@@ -9046,7 +9121,7 @@ class CushionManager{
       if(state === (e.lampState||0)) continue;
       e.lampState = state;
       const hex = CONCRETE_COLORS[BLOCKS[e.id].cushion][1];
-      e.mat.color.set(state===1 ? '#101014' : hex);
+      e.mat.color.set(state===1 ? '#1c1c22' : '#ffffff');
       e.mat.emissive.set(state===2 ? hex : '#000000');
       e.mat.emissiveIntensity = 0.75;
     }
@@ -11994,7 +12069,7 @@ class Game{
         return { x,y,z, normal:lastNormal, id };
       }
       // wall torches are not solid (you walk through them), so they are targeted by their own click box: the ray has to cross it
-      if(id!==0 && BLOCKS[id].torchWall && rayHitsBoxes(origin, dir, x, y, z, BLOCKS[id].boxes, maxDist)){
+      if(id!==0 && (BLOCKS[id].torchWall || BLOCKS[id].lever) && rayHitsBoxes(origin, dir, x, y, z, BLOCKS[id].boxes, maxDist)){
         return { x,y,z, normal:lastNormal, id };
       }
       if(tMaxX < tMaxY){
@@ -12138,6 +12213,7 @@ class Game{
     this.world.setBlock(m.x,m.y,m.z,0);
     this.markChunkRebuildsAround(m.x,m.y,m.z);
     this.syncBlockChange(m.x,m.y,m.z,0);
+    if(def && def.leverOn) this._refreshPoweredLamps(def.leverSide, m.x,m.y,m.z);
     this.carvings.clearAt(m.x,m.y,m.z,true); // a broken block loses its carving
     if(def && def.isChest) this._chestBroken(m.x,m.y,m.z); // its contents fly out
     if(LOG_IDS.has(m.id)) this._scheduleLeafDecayAround(m.x,m.y,m.z); // cut a log: leaves that lose their wood start to rot
@@ -12238,6 +12314,11 @@ class Game{
   }
   // 0 = not a shaped item, 1 = placed, -1 = refused (no room)
   _placeShaped(x,y,z,heldId){
+    if(heldId===LEVER.OFF){
+      if(!this._placeNormal) return -1;
+      this._setShaped(x,y,z, LEVER.placeId(this._placeNormal));
+      return 1;
+    }
     if(heldId===41){ // torch on the side of a block: the wall variant, leaning out from the wall (top/bottom faces keep the upright torch)
       const n = this._placeNormal;
       if(!n || n[1]!==0) return 0;
@@ -12560,7 +12641,28 @@ class Game{
     this.carverEditor.open(hit.x, hit.y, hit.z, def, def.faces.indexOf(f) >= 0 ? def.faces.indexOf(f) : 0);
   }
 
+  // set every lamp a lever can reach to match the levers around it
+  _refreshPoweredLamps(side, x,y,z){
+    const get = (a,b,c)=> this.world.getBlock(a,b,c);
+    for(const [lx,ly,lz] of LEVER.reached(side, x,y,z)){
+      const cur = get(lx,ly,lz);
+      if(!BLOCKS[cur] || !BLOCKS[cur].lamp) continue;
+      const want = LEVER.powered(get, lx,ly,lz) ? 4051 : 4050;
+      if(cur!==want) this._setShaped(lx,ly,lz, want);
+    }
+  }
+
   placeBlock(){
+    const leverHit = this.crouching ? null : this.raycastBlock(6);
+    if(leverHit && BLOCKS[leverHit.id].lever){
+      const nearer = this.cushions.aim(); // a cushion in front of the lever keeps the click
+      if(!nearer || !nearer.key){
+        const {x,y,z,id} = leverHit;
+        this._setShaped(x,y,z, LEVER.toggled(id));
+        this._refreshPoweredLamps(BLOCKS[id].leverSide, x,y,z);
+        this._swingOnce(); playBlockSound('lever'); return;
+      }
+    }
     if(this.cushions.use()) return;
     const lampHit = this.crouching ? null : this.raycastBlock(6);
     if(lampHit && BLOCKS[lampHit.id].lamp){ // right-click toggles; crouch to build against it
@@ -12630,6 +12732,8 @@ class Game{
     if(GAME_MODE!=='creative'){
       if((this.inventoryCounts[heldId]||0)<=0) return;
     }
+    const target = BLOCKS[this.world.getBlock(px,py,pz)];
+    if(target && target.lever) return; // never overwrite a lever: its lamps would stay lit
     // slabs: click the top of a bottom slab (or the underside of a top slab) of the same kind to make a double slab
     let shaped;
     const hd = BLOCKS[hit.id];
@@ -12644,6 +12748,7 @@ class Game{
       this.markChunkRebuildsAround(px,py,pz);
       this.syncBlockChange(px,py,pz,placeId);
       if(CARVABLE[heldId]) this.carvings.clearAt(px,py,pz,true); // a fresh pumpkin starts uncarved
+      if(placeId===4050 && LEVER.powered((a,b,c)=>this.world.getBlock(a,b,c), px,py,pz)) this._setShaped(px,py,pz, 4051);
     }
     if(heldId===41) this.addTorchLight(px,py,pz);
     if(GAME_MODE!=='creative' && this.inventoryCounts[heldId] < INF_COUNT){
