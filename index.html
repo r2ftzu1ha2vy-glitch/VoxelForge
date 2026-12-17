@@ -12854,6 +12854,11 @@ class Game{
   }
   updateHunger(delta){
     if(GAME_MODE!=='survival') return;
+    // Mineplex: the food bar stays full (regeneration below still works)
+    if(WORLD_TYPE==='hub'){
+      this.exhaustion = 0;
+      if(this.food < this.maxFood || this.saturation < 5){ this.food = this.maxFood; this.saturation = 5; this.updateHungerUI(); }
+    }
     if(this._eatCD > 0) this._eatCD = Math.max(0, this._eatCD - delta);
     if(this.exhaustion >= 4){
       this.exhaustion -= 4;
@@ -14108,7 +14113,7 @@ class Game{
     } else {
       if(wasAirborne && this._fallPeakY != null){
         const dist = this._fallPeakY - this.pos.y;
-        if(dist > FALL_SAFE_BLOCKS){
+        if(dist > FALL_SAFE_BLOCKS && WORLD_TYPE !== 'hub'){   // no fall damage in Mineplex
           let dmg = Math.floor(dist - FALL_SAFE_BLOCKS);
           if(dist >= FALL_BIG_THRESHOLD) dmg = Math.ceil(dmg * FALL_BIG_MULT);
           if(dmg > 0){
@@ -19926,6 +19931,35 @@ P._mineTick = function(delta){
     this.syncBlockChange(c.x, c.y, c.z, id);
   }
 };
+// The sand island refills itself like the mining area: an empty cell that the island layout fills with sand gets its sand back after
+// SKY_MINE_RESPAWN seconds. Sand is only put back on something solid, otherwise it would fall into the void forever.
+let SKY_SAND_CELLS = null;
+function skySandCells(){
+  if(SKY_SAND_CELLS) return SKY_SAND_CELLS;
+  const out = [], reach = 10;
+  for(let y = SKY_FLOOR_Y - 1; y <= SKY_FLOOR_Y; y++)   // lower layer first, so it can carry the one above in the same pass
+    for(let x = SKY_SAND.cx - reach; x <= SKY_SAND.cx + reach; x++)
+      for(let z = SKY_SAND.cz - reach; z <= SKY_SAND.cz + reach; z++)
+        if(skyIslandBlock(x, y, z, 0, 0) === 5) out.push({ x, y, z });
+  return (SKY_SAND_CELLS = out);
+}
+P._sandTick = function(delta){
+  this._sandClock = (this._sandClock || 0) + delta;
+  if(this._sandClock < 0.25) return;
+  const dt = this._sandClock; this._sandClock = 0;
+  const wait = this._sandWait || (this._sandWait = new Map()), w = this.world, S = CHUNK_SIZE;
+  for(const c of skySandCells()){
+    const key = c.x + ',' + c.y + ',' + c.z, ch = w.getChunk(Math.floor(c.x / S), Math.floor(c.y / S), Math.floor(c.z / S));
+    if(!ch || !ch.generated || w.getBlock(c.x, c.y, c.z) !== 0){ wait.delete(key); continue; }
+    const t = (wait.has(key) ? wait.get(key) : SKY_MINE_RESPAWN) - dt;
+    if(t > 0 || this._fallPassable(c.x, c.y - 1, c.z)){ wait.set(key, Math.max(0, t)); continue; }
+    if(this._mineCellOccupied(c)){ wait.set(key, 0.5); continue; }
+    wait.delete(key);
+    w.setBlock(c.x, c.y, c.z, 5);
+    this.markChunkRebuildsAround(c.x, c.y, c.z);
+    this.syncBlockChange(c.x, c.y, c.z, 5);
+  }
+};
 // ---- Restart: the island goes back to a bare tree. All blocks you changed, all upgrades and your inventory are reset. ----
 async function restartIsland(g){
   if(WORLD_TYPE !== 'skyblock' || g._travelling) return;
@@ -20063,6 +20097,7 @@ P.checkArchCrossing = function(delta){
   } else if(WORLD_TYPE === 'skyblock'){
     this._skyDecorTick();
     this._mineTick(delta);
+    this._sandTick(delta);
     if(this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
       teleport(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
       this.showCenterMsg('Back on your island', 1400);
