@@ -4168,7 +4168,7 @@ const FLAT_SURFACE_Y = SEA_LEVEL + 2; // first air block above the grass in a fl
                          +x east, +z south (-z north), dy 0 = the grass layer (y = HUB_FLOOR_Y), dy 1 = first air layer.
    WORLD_TYPE 'skyblock' a void world with one island at (0,0), grass layer at y = SKY_FLOOR_Y.
    ========================================================================= */
-const FLAT_LIKE_TYPES = new Set(['flat', 'hub', 'skyblock']);
+const FLAT_LIKE_TYPES = new Set(['flat', 'hub', 'skyblock', 'buildbattle']);
 const isFlatLike = () => FLAT_LIKE_TYPES.has(WORLD_TYPE);
 const HUB_FLOOR_Y = FLAT_SURFACE_Y - 1;            // the grass block layer the hub paves over; players stand at HUB_FLOOR_Y + 1
 const HUB_RADIUS = 41;                              // columns farther out than this are plain flat world
@@ -4211,7 +4211,7 @@ function buildHubPlan() {
   const stations = [
     { key: 'skyblock',    x: 0,   z: -27, pad: 197, accent: 219, title: 'SKYBLOCK',     sub: 'STEP ON THE PAD TO PLAY', color: '#ffd84a', live: true },
     { key: 'bedwars',     x: -21, z: -17, pad: 228, accent: 212, title: 'BEDWARS',      sub: 'COMING SOON',             color: '#ff7a7a', live: false },
-    { key: 'buildbattle', x: 21,  z: -17, pad: 228, accent: 220, title: 'BUILD BATTLE', sub: 'COMING SOON',             color: '#8dff9a', live: false },
+    { key: 'buildbattle', x: 21,  z: -17, pad: 228, accent: 220, title: 'BUILD BATTLE', sub: 'STEP ON THE PAD TO PLAY', color: '#8dff9a', live: true },
   ];
   const gardens = [[-17, 17], [17, 17]];
 
@@ -4345,6 +4345,299 @@ const hubPlan = () => HUB_PLAN || (HUB_PLAN = buildHubPlan());
 function hubColumnAt(wx, wz) {
   if (wx < -HUB_RADIUS || wx > HUB_RADIUS || wz < -HUB_RADIUS || wz > HUB_RADIUS) return null;
   return hubPlan().cols.get(wx + ',' + wz) || null;
+}
+
+/* =========================================================================
+   BUILD BATTLE  (pure layout, themes, AI build plans and judging: no THREE, no DOM, no world state)
+   WORLD_TYPE 'buildbattle': flat ground with BB_CFG.players plots in a grid centred on world (0,0). +x east, +z south.
+   A plot is a 15x15 build square (|dx|,|dz| <= half) inside a 17x17 floor whose outer ring is coloured.
+   Floor layer y = HUB_FLOOR_Y. Build volume y = HUB_FLOOR_Y+1 .. HUB_FLOOR_Y+height.
+   Plan cells are plot-relative: x,z in -6..6 (0 = plot centre), y in 1..height (1 = first block above the floor).
+   ========================================================================= */
+const BB_CFG = { players: 8, half: 7, pitch: 21, height: 28, countSec: 6, buildSec: 180, voteSec: 12, seed: 424242 };
+const BB_RANGE = 6;                                            // plan cells stay inside +-6 so a 1-block margin is left
+const BB_ACCENTS = [212, 217, 214, 215, 219, 213, 225, 221];   // concrete: red, orange, yellow, green, light blue, blue, purple, pink
+function bbLayout(n, pitch){
+  const cols = n > 4 ? Math.ceil(n / 2) : n, rows = Math.ceil(n / cols), out = [];
+  for(let i = 0; i < n; i++){
+    const c = i % cols, r = Math.floor(i / cols);
+    out.push({ i, cx: Math.round((c - (cols - 1) / 2) * pitch), cz: Math.round((r - (rows - 1) / 2) * pitch), accent: BB_ACCENTS[i % BB_ACCENTS.length] });
+  }
+  return out;
+}
+const BB_PLOTS = bbLayout(BB_CFG.players, BB_CFG.pitch);
+const BB_BOUNDS = (() => {
+  const r = BB_CFG.half + 1 + 3;   // floor edge + a 3 block walkway
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+  for(const p of BB_PLOTS){ x0 = Math.min(x0, p.cx - r); x1 = Math.max(x1, p.cx + r); z0 = Math.min(z0, p.cz - r); z1 = Math.max(z1, p.cz + r); }
+  return { x0, x1, z0, z1 };
+})();
+let BB_HUMAN_SLOT = 0;   // which plot is yours; chosen when you step on the pad
+function bbBotsNeeded(humans){ return Math.max(0, BB_CFG.players - Math.max(0, Math.floor(humans) || 0)); }
+function bbSpawn(){ const p = BB_PLOTS[BB_HUMAN_SLOT] || BB_PLOTS[0]; return { x: p.cx + 0.5, y: HUB_FLOOR_Y + 1.2, z: p.cz + 0.5, yaw: 0 }; }
+function bbInVolume(p, x, y, z){
+  return Math.abs(x - p.cx) <= BB_CFG.half && Math.abs(z - p.cz) <= BB_CFG.half && y > HUB_FLOOR_Y && y <= HUB_FLOOR_Y + BB_CFG.height;
+}
+// Packed terrain override for one column (same contract as hubColumnAt: { lo, ids }), or null for plain flat ground.
+function bbColumnAt(wx, wz){
+  const E = BB_CFG.half + 1;
+  for(const p of BB_PLOTS){
+    const dx = wx - p.cx, dz = wz - p.cz;
+    if(Math.abs(dx) > E || Math.abs(dz) > E) continue;
+    const edge = Math.abs(dx) === E || Math.abs(dz) === E;
+    return { lo: HUB_FLOOR_Y, ids: [edge ? p.accent : (((dx + dz) & 1) ? 211 : 223)] };   // coloured rim, white/grey checker inside
+  }
+  if(wx >= BB_BOUNDS.x0 && wx <= BB_BOUNDS.x1 && wz >= BB_BOUNDS.z0 && wz <= BB_BOUNDS.z1) return { lo: HUB_FLOOR_Y, ids: [191] };   // smooth stone walkways
+  return null;
+}
+
+/* ---- themes and palettes (block ids are from BLOCKS; no stairs, doors or other shaped blocks, nothing that falls) ---- */
+const BB_THEMES = [
+  { name: 'Castle', gen: 'castle' }, { name: 'Medieval Fortress', gen: 'castle' },
+  { name: 'Cozy Cottage', gen: 'house' }, { name: 'Haunted House', gen: 'house' }, { name: 'Farm House', gen: 'house' },
+  { name: 'Lighthouse', gen: 'lighthouse' }, { name: 'Wizard Tower', gen: 'lighthouse' },
+  { name: 'Pyramid', gen: 'pyramid' }, { name: 'Desert Temple', gen: 'pyramid' },
+  { name: 'Treehouse', gen: 'tree' }, { name: 'Magic Tree', gen: 'tree' },
+  { name: 'Rocket', gen: 'rocket' }, { name: 'Space Mission', gen: 'rocket' },
+  { name: 'Robot', gen: 'robot' }, { name: 'Giant Mech', gen: 'robot' },
+  { name: 'Pirate Ship', gen: 'ship' }, { name: 'Sea Adventure', gen: 'ship' },
+  { name: 'Snowman', gen: 'snowman' }, { name: 'Winter Wonderland', gen: 'snowman' },
+  { name: 'Giant Mushroom', gen: 'mushroom' }, { name: 'Fairy Garden', gen: 'mushroom' },
+  { name: 'Windmill', gen: 'windmill' }, { name: 'Volcano', gen: 'volcano' }, { name: 'Modern Art', gen: 'sculpture' },
+];
+const BB_PALS = [
+  { wall: 8,   roof: 11,  trim: 6,   accent: 212, glass: 9,   light: 196, stone: 4   },   // timber cottage
+  { wall: 42,  roof: 222, trim: 4,   accent: 213, glass: 9,   light: 195, stone: 3   },   // stone keep
+  { wall: 190, roof: 213, trim: 216, accent: 214, glass: 9,   light: 196, stone: 191 },   // modern
+  { wall: 27,  roof: 236, trim: 189, accent: 217, glass: 9,   light: 195, stone: 42  },   // sandy
+  { wall: 187, roof: 189, trim: 262, accent: 215, glass: 9,   light: 195, stone: 223 },   // dark oak
+  { wall: 211, roof: 225, trim: 222, accent: 221, glass: 233, light: 196, stone: 223 },   // candy
+];
+
+class BBPlan {
+  constructor(){ this.m = new Map(); }
+  set(x, y, z, id){
+    x = Math.round(x); y = Math.round(y); z = Math.round(z);
+    if(Math.abs(x) > BB_RANGE || Math.abs(z) > BB_RANGE || y < 1 || y > BB_CFG.height) return;
+    this.m.set(x + ',' + y + ',' + z, id);
+  }
+  del(x, y, z){ this.m.delete(Math.round(x) + ',' + Math.round(y) + ',' + Math.round(z)); }
+  has(x, y, z){ return this.m.has(Math.round(x) + ',' + Math.round(y) + ',' + Math.round(z)); }
+  box(x1, y1, z1, x2, y2, z2, id){
+    for(let y = Math.min(y1, y2); y <= Math.max(y1, y2); y++) for(let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++) for(let z = Math.min(z1, z2); z <= Math.max(z1, z2); z++) this.set(x, y, z, id);
+  }
+  shell(x1, y1, z1, x2, y2, z2, id){   // hollow box: only the outer faces
+    const ax = Math.min(x1, x2), bx = Math.max(x1, x2), ay = Math.min(y1, y2), by = Math.max(y1, y2), az = Math.min(z1, z2), bz = Math.max(z1, z2);
+    for(let y = ay; y <= by; y++) for(let x = ax; x <= bx; x++) for(let z = az; z <= bz; z++)
+      if(x === ax || x === bx || y === ay || y === by || z === az || z === bz) this.set(x, y, z, id);
+  }
+  cyl(cx, cz, r, y1, y2, id, hollow){   // round column; hollow = ring only
+    for(let y = y1; y <= y2; y++) for(let x = cx - r; x <= cx + r; x++) for(let z = cz - r; z <= cz + r; z++){
+      const d2 = (x - cx) * (x - cx) + (z - cz) * (z - cz);
+      if(d2 <= r * r + 1 && (!hollow || d2 > (r - 1) * (r - 1) + 1)) this.set(x, y, z, id);
+    }
+  }
+  sphere(cx, cy, cz, r, id){
+    const R = Math.ceil(r);
+    for(let y = cy - R; y <= cy + R; y++) for(let x = cx - R; x <= cx + R; x++) for(let z = cz - R; z <= cz + R; z++)
+      if((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2 <= r * r + 0.5) this.set(x, y, z, id);
+  }
+  // build order: bottom-up, each layer swept round the centre so a builder looks like it walks round the build
+  list(){
+    const out = [];
+    for(const [k, id] of this.m){ const [x, y, z] = k.split(',').map(Number); out.push({ x, y, z, id }); }
+    return out.sort((a, b) => a.y - b.y || Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x));
+  }
+}
+
+const BB_GEN = {
+  house(b, ri, P){
+    const hw = ri(3, 4), hd = ri(3, 4), wh = ri(4, 5);
+    b.box(-hw, 1, -hd, hw, 1, hd, P.trim);
+    b.shell(-hw, 2, -hd, hw, wh, hd, P.wall);
+    for(const sx of [-hw, hw]) for(const sz of [-hd, hd]) b.box(sx, 1, sz, sx, wh, sz, P.trim);   // corner posts
+    b.del(0, 2, hd); b.del(0, 3, hd);                                                          // doorway
+    for(const s of [-2, 2]){ b.set(s, 3, hd, P.glass); b.set(s, 3, -hd, P.glass); }
+    for(const s of [-1, 1]){ b.set(-hw, 3, s, P.glass); b.set(hw, 3, s, P.glass); }
+    for(let k = 0; k <= Math.min(hw, hd) + 1; k++){                                            // stepped roof
+      const x1 = -hw - 1 + k, z1 = -hd - 1 + k, x2 = hw + 1 - k, z2 = hd + 1 - k;
+      if(x1 > x2 || z1 > z2) break;
+      b.box(x1, wh + 1 + k, z1, x2, wh + 1 + k, z2, P.roof);
+    }
+    b.box(hw - 1, wh + 1, -hd + 1, hw - 1, wh + 4, -hd + 1, P.stone);                          // chimney
+    b.set(-1, 2, hd + 1, P.light); b.set(1, 2, hd + 1, P.light);
+    b.box(0, 1, hd + 1, 0, 1, BB_RANGE, P.stone);                                               // path
+  },
+  castle(b, ri, P){
+    const th = ri(11, 14), wh = ri(6, 7), kh = th + 3;
+    b.shell(-4, 1, -4, 4, wh, 4, P.wall);
+    for(let i = -4; i <= 4; i += 2){ b.set(i, wh + 1, -4, P.trim); b.set(i, wh + 1, 4, P.trim); b.set(-4, wh + 1, i, P.trim); b.set(4, wh + 1, i, P.trim); }
+    for(let x = -1; x <= 1; x++) for(let y = 1; y <= 3; y++) b.del(x, y, 4);                  // gate
+    for(const sx of [-4, 4]) for(const sz of [-4, 4]){
+      b.cyl(sx, sz, 2, 1, th, P.wall, true);
+      b.cyl(sx, sz, 2, th + 1, th + 1, P.trim, true);
+      b.cyl(sx, sz, 2, th + 2, th + 2, P.roof, false); b.cyl(sx, sz, 1, th + 3, th + 3, P.roof, false);
+      b.set(sx, th + 4, sz, P.accent);
+      b.set(sx + (sx > 0 ? 2 : -2), th - 2, sz, P.glass);
+    }
+    b.box(-3, 1, -3, 3, 1, 3, P.stone);
+    b.cyl(0, 0, 2, 2, kh, P.stone, true);
+    b.cyl(0, 0, 2, kh + 1, kh + 1, P.roof, false); b.cyl(0, 0, 1, kh + 2, kh + 2, P.roof, false);
+    b.box(0, kh + 3, 0, 0, kh + 6, 0, P.trim); b.box(1, kh + 5, 0, 2, kh + 6, 0, P.accent);   // flagpole and flag
+    b.set(0, 2, 2, P.light);
+  },
+  lighthouse(b, ri, P){
+    const h = ri(14, 18);
+    for(let y = 1; y <= h; y++) b.cyl(0, 0, 3, y, y, (Math.floor((y - 1) / 3) & 1) ? P.accent : 211, true);
+    b.del(0, 1, 3); b.del(0, 2, 3);
+    b.cyl(0, 0, 4, h + 1, h + 1, P.trim, false);
+    b.cyl(0, 0, 4, h + 2, h + 2, P.trim, true);
+    b.sphere(0, h + 3, 0, 1.6, P.light);
+    b.cyl(0, 0, 2, h + 5, h + 5, P.accent, false); b.cyl(0, 0, 1, h + 6, h + 6, P.accent, false); b.set(0, h + 7, 0, P.accent);
+    b.box(-6, 1, -1, -4, 1, 1, P.stone);
+  },
+  pyramid(b, ri, P){
+    for(let k = 0; k <= 6; k++) b.box(-6 + k, 1 + k, -6 + k, 6 - k, 1 + k, 6 - k, (k % 3 === 2) ? P.accent : P.wall);
+    b.set(0, 8, 0, 197); b.set(0, 9, 0, 196);
+    b.del(0, 1, 6); b.del(0, 2, 6);
+  },
+  tree(b, ri, P){
+    const h = ri(9, 13);
+    b.sphere(0, h + 2, 0, 4.2, 7);
+    b.sphere(4, h - 2, 0, 2, 7); b.sphere(-4, h - 1, 1, 2, 7);
+    for(let n = 0; n < 8; n++){ const x = ri(-3, 3), z = ri(-3, 3); if(b.has(x, h - 1, z) && !b.has(x, h - 2, z)) b.set(x, h - 2, z, 38); }   // melons hanging below the canopy
+    b.box(0, 1, 0, 0, h + 1, 0, 6);
+    b.set(-1, 1, 0, 6); b.set(1, 1, 0, 6); b.set(0, 1, -1, 6); b.set(0, 1, 1, 6);              // roots
+    b.box(1, h - 3, 0, 3, h - 3, 0, 6); b.box(-3, h - 2, 0, -1, h - 2, 1, 6);                   // branches
+    b.box(-3, 5, -3, 3, 5, 3, P.trim);                                                         // platform round the trunk
+    b.shell(-3, 6, -3, 3, 6, 3, P.wall); b.set(0, 6, 0, 6);
+  },
+  rocket(b, ri, P){
+    const bh = ri(11, 14);
+    b.box(-5, 1, -5, 5, 1, 5, 222);
+    for(let y = 2; y <= bh; y++) b.cyl(0, 0, 2, y, y, (y % 5 === 0) ? 212 : 211, false);
+    b.cyl(0, 0, 2, bh + 1, bh + 1, 212, false); b.cyl(0, 0, 1, bh + 2, bh + 2, 212, false); b.set(0, bh + 3, 0, 212); b.set(0, bh + 4, 0, 196);
+    for(const [wx, wz] of [[0, 2], [0, -2], [2, 0], [-2, 0]]) b.set(wx, bh - 4, wz, P.glass);
+    for(const [ax, az] of [[1, 0], [-1, 0], [0, 1], [0, -1]]){
+      for(let k = 0; k < 5; k++) b.set(ax * 3, 2 + k, az * 3, 212);
+      for(let k = 0; k < 2; k++) b.set(ax * 4, 2 + k, az * 4, 212);
+    }
+    b.cyl(0, 0, 1, 1, 1, 195, false);
+  },
+  robot(b, ri, P){
+    b.box(-3, 1, -2, -1, 1, 2, 223); b.box(1, 1, -2, 3, 1, 2, 223);                           // feet
+    b.box(-2, 2, -1, -1, 3, 1, 222); b.box(1, 2, -1, 2, 3, 1, 222);                           // legs
+    b.box(-3, 4, -2, 3, 9, 2, 222);                                                            // torso
+    b.box(-1, 6, 2, 1, 8, 2, P.accent); b.set(-2, 8, 2, 196); b.set(2, 8, 2, 196);            // chest panel and lights
+    b.box(-5, 5, -1, -4, 9, 1, 223); b.box(4, 5, -1, 5, 9, 1, 223);                           // arms
+    b.box(-5, 4, -1, -4, 4, 1, P.accent); b.box(4, 4, -1, 5, 4, 1, P.accent);                 // hands
+    b.box(-2, 10, -2, 2, 13, 2, 223);                                                          // head
+    b.set(-1, 12, 3, 212); b.set(1, 12, 3, 212); b.box(-1, 11, 3, 1, 11, 3, 216);            // eyes and mouth stand proud of the face
+    b.box(0, 14, 0, 0, 16, 0, 222); b.set(0, 17, 0, 196);                                      // antenna
+  },
+  ship(b, ri, P){
+    b.box(-6, 1, -6, 6, 1, 6, 33);
+    b.box(-1, 2, -4, 1, 2, 4, 189);
+    b.shell(-2, 3, -5, 2, 4, 5, 189); b.box(-1, 3, -4, 1, 3, 4, 8);
+    b.box(-1, 3, 6, 1, 4, 6, 189); b.shell(-2, 5, -5, 2, 6, -3, 189);
+    b.box(0, 3, 0, 0, 15, 0, 262);
+    b.box(-4, 6, 0, 4, 6, 0, 262); b.box(-4, 12, 0, 4, 12, 0, 262);
+    b.box(-3, 7, 1, 3, 11, 1, 31); b.box(-2, 13, 1, 2, 15, 1, 31);
+    b.box(1, 15, 0, 3, 15, 0, 212);
+    b.set(0, 5, -4, 196);
+  },
+  snowman(b, ri, P){
+    b.sphere(0, 4, 0, 4, 12); b.sphere(0, 9, 0, 3, 12); b.sphere(0, 13, 0, 2.2, 12);
+    b.set(-1, 13, 2, 36); b.set(1, 13, 2, 36); b.set(0, 13, 3, 160);                          // eyes, carrot nose
+    b.set(0, 9, 3, 36); b.set(0, 4, 4, 36);                                                    // coal buttons
+    b.cyl(0, 0, 2, 11, 11, 32, true); b.set(2, 10, 2, 32); b.set(2, 9, 2, 32);                 // scarf
+    b.box(-2, 16, -2, 2, 16, 2, 216); b.box(-1, 17, -1, 1, 19, 1, 216);                       // top hat
+    for(let k = 1; k <= 3; k++){ b.set(3 + k, 9 + k, 0, 6); b.set(-3 - k, 9 + k, 0, 6); }     // stick arms
+  },
+  mushroom(b, ri, P){
+    const h = ri(5, 7);
+    b.box(-1, 1, -1, 1, h, 1, 211);
+    for(let y = h; y <= h + 5; y++) for(let x = -5; x <= 5; x++) for(let z = -5; z <= 5; z++){
+      const dy = y - h, d2 = x * x + z * z + dy * dy * 1.6;
+      if(d2 <= 30) b.set(x, y, z, (d2 >= 24 && ((x * 3 + z * 5 + y * 7) % 4 === 0)) ? 31 : 32);
+    }
+    b.set(0, h + 6, 0, 31);
+  },
+  windmill(b, ri, P){
+    const th = ri(10, 12), hy = th - 1;
+    for(let y = 1; y <= th; y++) b.cyl(0, 0, y <= 6 ? 3 : 2, y, y, (y % 4 === 0) ? P.accent : P.wall, true);
+    b.del(0, 1, 3); b.del(0, 2, 3);
+    b.cyl(0, 0, 3, th + 1, th + 1, P.roof, false); b.cyl(0, 0, 2, th + 2, th + 2, P.roof, false); b.cyl(0, 0, 1, th + 3, th + 3, P.roof, false); b.set(0, th + 4, 0, P.roof);
+    b.set(0, hy, 2, 6); b.box(0, hy - 5, 3, 0, hy + 5, 3, 8); b.box(-5, hy, 3, 5, hy, 3, 8);   // shaft and the four spokes
+    for(let k = 2; k <= 5; k++){ b.set(1, hy + k, 3, 31); b.set(-1, hy - k, 3, 31); b.set(k, hy - 1, 3, 31); b.set(-k, hy + 1, 3, 31); }
+    b.box(-3, 1, 5, 3, 1, 6, P.stone);
+  },
+  volcano(b, ri, P){
+    const rr = y => 6 - Math.floor((y - 1) / 2);
+    for(let y = 1; y <= 8; y++) b.cyl(0, 0, rr(y), y, y, y > 5 ? 222 : 3, false);
+    for(let y = 9; y <= 10; y++) b.cyl(0, 0, 2, y, y, 222, true);
+    b.cyl(0, 0, 1, 8, 8, 217, false); b.cyl(0, 0, 1, 9, 9, 195, false);
+    for(const a of [0.3, 1.7, 3.4, 5.0]){ const stop = ri(2, 5); for(let y = 8; y >= stop; y--) b.set(rr(y) * Math.cos(a), y, rr(y) * Math.sin(a), (y % 2) ? 217 : 212); }
+    b.sphere(0, 13, 0, 1.6, 165); b.sphere(1, 16, 0, 1.8, 166);
+  },
+  sculpture(b, ri, P){
+    const cols = [P.wall, P.roof, P.accent, P.trim, P.light], n = ri(4, 6);
+    for(let k = 0; k < n; k++){
+      const x = ri(-5, 5), z = ri(-5, 5), h = ri(4, 14), id = cols[ri(0, cols.length - 1)];
+      if(ri(0, 1)) b.box(x, 1, z, x + ri(0, 1), h, z + ri(0, 1), id); else b.sphere(x, ri(3, h), z, ri(1, 3), id);
+    }
+    b.box(-1, 1, -1, 1, 2, 1, P.stone);
+  },
+};
+
+// A full build for one bot: ordered plot-relative cells [{x,y,z,id}]. rnd is a 0..1 generator (e.g. mulberry32), so the same seed gives the same build.
+function bbMakePlan(gen, rnd){
+  const ri = (a, c) => a + Math.floor(rnd() * (c - a + 1));
+  const b = new BBPlan();
+  (BB_GEN[gen] || BB_GEN.sculpture)(b, ri, BB_PALS[ri(0, BB_PALS.length - 1)]);
+  return b.list();
+}
+
+/* ---- judging ---- */
+// cells: [{x,y,z,id}] plot-relative. Returns 0..1: size, height, colour variety, footprint spread and symmetry. It cannot see the theme.
+function bbJudge(cells){
+  const n = cells.length;
+  if(n < 12) return 0.02 * n / 12;
+  let minY = 1e9, maxY = -1e9, mx = 0, mz = 0;
+  const ids = new Set(), set = new Set(), sectors = new Set();
+  for(const c of cells) set.add(c.x + ',' + c.y + ',' + c.z);
+  for(const c of cells){
+    minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y); ids.add(c.id);
+    sectors.add(Math.floor((c.x + 7) / 5) + ',' + Math.floor((c.z + 7) / 5));
+    if(set.has((-c.x) + ',' + c.y + ',' + c.z)) mx++;
+    if(set.has(c.x + ',' + c.y + ',' + (-c.z))) mz++;
+  }
+  const vol = Math.min(1, Math.pow(n / 700, 0.7));
+  const height = Math.min(1, (maxY - minY + 1) / 18);
+  const d = ids.size, variety = d <= 1 ? 0.15 : d === 2 ? 0.5 : d <= 9 ? 1 : 0.75;
+  const spread = Math.min(1, sectors.size / 6);
+  const sym = Math.max(mx, mz) / n;
+  return 0.35 * vol + 0.20 * height + 0.15 * variety + 0.10 * spread + 0.20 * sym;
+}
+// Judges only see the plots of one round, so blend the absolute score with where each plot stands between the worst and the best of that round.
+function bbRelative(scores){
+  const lo = Math.min(...scores), hi = Math.max(...scores);
+  return scores.map(s => 0.4 * s + 0.6 * (hi > lo ? (s - lo) / (hi - lo) : 0.5));
+}
+// One bot's 1..5 rating of a build. bias is that bot's taste (about -0.1..0.1).
+function bbRating(score, rnd, bias){
+  const s = Math.max(0, Math.min(1, score + (rnd() - 0.5) * 0.24 + (bias || 0)));
+  return 1 + Math.round(4 * s);
+}
+// entries: [{ name, ratings:[1..5], score }] -> same entries with avg and rank, best first (ties: judge score, then name)
+function bbRank(entries){
+  const out = entries.map(e => {
+    const n = e.ratings.length, total = e.ratings.reduce((a, c) => a + c, 0);
+    return Object.assign({}, e, { n, total, avg: n ? total / n : 0 });
+  });
+  out.sort((a, c) => c.avg - a.avg || c.score - a.score || String(a.name).localeCompare(String(c.name)));
+  out.forEach((e, i) => { e.rank = i + 1; });
+  return out;
 }
 
 // Skyblock map: the main island (grass over dirt over plain stone, one oak tree, nothing else), the two service islets north and south
@@ -5382,9 +5675,9 @@ class World{
           for(let ly=0; ly<CHUNK_SIZE; ly++) chunk.set(lx,ly,lz, skyIslandBlock(wx, cy*CHUNK_SIZE+ly, wz));
           continue;
         }
-        if(WORLD_TYPE==='flat' || WORLD_TYPE==='hub'){
+        if(WORLD_TYPE==='flat' || WORLD_TYPE==='hub' || WORLD_TYPE==='buildbattle'){
           // Superflat: bedrock, stone (with the usual ores), 3 dirt, 1 grass. The Mineplex hub is stamped over it (hubColumnAt).
-          const hc = WORLD_TYPE==='hub' ? hubColumnAt(wx,wz) : null;
+          const hc = WORLD_TYPE==='hub' ? hubColumnAt(wx,wz) : WORLD_TYPE==='buildbattle' ? bbColumnAt(wx,wz) : null;
           for(let ly=0; ly<CHUNK_SIZE; ly++){
             const wy = cy*CHUNK_SIZE+ly;
             let id = 0;
@@ -9616,8 +9909,8 @@ class Game{
   //                      {deterministic:true} = derive the search origin from the world seed,
   //                      so every client searching the same seed lands on the SAME grass block.
   async findSpawn(maxAttempts=1000, onProgress=null, opts=null){
-    if(WORLD_TYPE==='hub' || WORLD_TYPE==='skyblock'){   // fixed spawn: the hub's spawn dais / the island
-      const sp = WORLD_TYPE==='hub' ? hubPlan().spawn : SKY_SPAWN;
+    if(WORLD_TYPE==='hub' || WORLD_TYPE==='skyblock' || WORLD_TYPE==='buildbattle'){   // fixed spawn: the hub's spawn dais / the island / your Build Battle plot
+      const sp = WORLD_TYPE==='hub' ? hubPlan().spawn : WORLD_TYPE==='buildbattle' ? bbSpawn() : SKY_SPAWN;
       this.pos.set(sp.x, sp.y, sp.z); this.respawnPos.copy(this.pos); this.yaw = sp.yaw; this.pitch = 0;
       if(onProgress) onProgress(maxAttempts, maxAttempts, true);
       return true;
@@ -19846,7 +20139,7 @@ function openSkySlots(g){
 }
 function goHub(g){
   if(WORLD_TYPE === 'hub'){ const sp = hubPlan().spawn; teleport(g, sp.x, sp.y, sp.z); g.yaw = sp.yaw; g.pitch = 0; g._say('Back at the hub spawn.'); }
-  else if(WORLD_TYPE === 'skyblock'){ g.showCenterMsg('Returning to Mineplex...', 4000); vfTravel(g, ()=> joinRoom(MINEPLEX.sid)); }
+  else if(WORLD_TYPE === 'skyblock' || WORLD_TYPE === 'buildbattle'){ g.showCenterMsg('Returning to Mineplex...', 4000); vfTravel(g, ()=> joinRoom(MINEPLEX.sid)); }
   else g._say('/hub only works inside Mineplex and Skyblock.');
 }
 
@@ -20141,11 +20434,14 @@ P.checkArchCrossing = function(delta){
     if(!this._hubSigns) this._hubSigns = plan.labels.map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
     if(this._travelling || this.dead || !this.onGround) return;
     const q = this.pos;
-    let onSkyPad = false;
+    let onSkyPad = false, onBBPad = false;
     for(const pad of plan.pads){
-      if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35 && pad.key === 'skyblock') onSkyPad = true;
+      if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35){
+        if(pad.key === 'skyblock') onSkyPad = true; else if(pad.key === 'buildbattle') onBBPad = true;
+      }
     }
     if(onSkyPad) enterSkyblock(this); else this._slotLatch = false;   // the picker opens once per visit to the pad
+    if(onBBPad) enterBuildBattle(this); else this._bbLatch = false;   // Build Battle starts once per visit to its pad
   } else if(WORLD_TYPE === 'skyblock'){
     this._skyDecorTick();
     this._mineTick(delta);
@@ -20800,6 +21096,318 @@ document.addEventListener('keydown', e=>{
   if(e.key !== 'Escape') return;
   for(const id of ['accountPanel', 'savedWorldsPanel']){ const p = $(id); if(p.style.display === 'flex'){ p.style.display = 'none'; e.preventDefault(); } }
 });
+
+/* =========================================================================
+   BUILD BATTLE: match director, AI builders, plot protection and HUD.
+   Rounds: countdown -> build (BB_CFG.buildSec) -> vote (you rate each other plot 1-5, the AI builders rate everyone) -> results.
+   The match is local and offline (no database paths), so database.rules.json is not involved. The head-count that decides how many
+   AI builders fill the empty plots is in bbBegin (humans). Pure parts (layout, plans, judging) live near buildHubPlan, above.
+   ========================================================================= */
+const BBG = { m: null, sys: false, denyT: 0 };   // m = the running match; sys = a bot or the director is editing, so the plot guard stands aside
+const BB_BOT_NAMES = ['Pixel', 'Blocky', 'Mortar', 'Creepo', 'Redstone', 'Lumen', 'Cobble', 'Nova', 'Brick', 'Quartz', 'Obsidian', 'Mossy'];
+const bbClamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const bbClock = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+/* ---- plot protection: while a match runs you may only change blocks inside your own plot, and only while the build phase is on ---- */
+const bbEditable = (x, y, z) => { const m = BBG.m; return !!(m && m.phase === 'build' && m.me && bbInVolume(m.me.plot, x, y, z)); };
+function bbDenied(){
+  const m = BBG.m, now = performance.now();
+  if(!m || now - BBG.denyT < 1500) return;
+  BBG.denyT = now;
+  m.g.showCenterMsg(m.phase === 'build' ? 'Build inside your own plot' : 'Building is closed right now', 1200);
+}
+const bbSetBase = World.prototype.setBlock;
+World.prototype.setBlock = function(x, y, z, id, markDirty){
+  if(WORLD_TYPE === 'buildbattle' && BBG.m && !BBG.sys && !bbEditable(x, y, z)){ if(markDirty !== false) bbDenied(); return; }
+  return bbSetBase.call(this, x, y, z, id, markDirty);
+};
+const bbSyncBase = P.syncBlockChange;
+P.syncBlockChange = function(x, y, z){   // a refused edit must not land in blockDiffs either
+  if(WORLD_TYPE === 'buildbattle' && BBG.m && !BBG.sys && !bbEditable(x, y, z)) return;
+  return bbSyncBase.apply(this, arguments);
+};
+const bbMobsBase = P.trySpawnMobs;
+P.trySpawnMobs = function(){ if(WORLD_TYPE === 'buildbattle') return; return bbMobsBase.apply(this, arguments); };
+
+/* ---- world helpers (director edits: plot-relative cells, y = 1 is the first block above the floor) ---- */
+function bbPut(g, x, y, z, id){
+  const w = g.world;
+  BBG.sys = true; w._noFall = true;
+  try{ w.setBlock(x, y, z, id); } finally { w._noFall = false; BBG.sys = false; }
+  const k = `${x}_${y}_${z}`;
+  if(id === 0) delete g.blockDiffs[k]; else g.blockDiffs[k] = id;
+}
+function bbScan(g, p){
+  const w = g.world, out = [], h = BB_CFG.half;
+  for(let y = HUB_FLOOR_Y + 1; y <= HUB_FLOOR_Y + BB_CFG.height; y++) for(let x = -h; x <= h; x++) for(let z = -h; z <= h; z++){
+    const id = w.getBlock(p.cx + x, y, p.cz + z);
+    if(id !== 0 && !(BLOCKS[id] && BLOCKS[id].liquid)) out.push({ x, y: y - HUB_FLOOR_Y, z, id });
+  }
+  return out;
+}
+function bbClearPlot(g, p){ for(const c of bbScan(g, p)) bbPut(g, p.cx + c.x, HUB_FLOOR_Y + c.y, p.cz + c.z, 0); }
+
+/* ---- HUD ---- */
+const bbBox = (id, css) => { const d = el('div', { id }); Object.assign(d.style, { display: 'none', position: 'fixed', zIndex: '25', fontFamily: 'var(--vf-font)', textShadow: '2px 2px 0 #000', ...css }); document.body.appendChild(d); return d; };
+const bbBanner = bbBox('bbBanner', { top: '46px', left: '50%', transform: 'translateX(-50%)', textAlign: 'center', pointerEvents: 'none', background: '#000a', padding: '6px 18px', borderRadius: '6px', border: '2px solid #3a4257', minWidth: '220px' });
+const bbVote = bbBox('bbVote', { bottom: '96px', left: '50%', transform: 'translateX(-50%)', textAlign: 'center', background: '#1c2130ee', padding: '10px 14px', borderRadius: '6px', border: '2px solid #3a4257', pointerEvents: 'auto', maxWidth: '96vw' });
+const bbVoteTitle = el('div'); bbVoteTitle.style.cssText = 'font-size:14px;color:#fff;margin-bottom:8px';
+const bbVoteBtns = el('div'); bbVoteBtns.style.cssText = 'display:flex;gap:6px;justify-content:center;flex-wrap:wrap';
+const BB_RATE_LABELS = ['Poor', 'Meh', 'Good', 'Great', 'Epic'];
+BB_RATE_LABELS.forEach((lbl, i) => {
+  const b = el('button', { className: 'vf-btn', type: 'button', textContent: `${i + 1} ${lbl}` });
+  b.style.cssText = 'width:auto;margin:0;padding:8px 12px;font-size:13px'; b.dataset.n = String(i + 1);
+  b.addEventListener('click', () => { if(BBG.m) bbCastVote(BBG.m, i + 1); });
+  bbVoteBtns.append(b);
+});
+const bbVoteHint = el('div', { textContent: 'Click a rating or press 1 to 5' }); bbVoteHint.style.cssText = 'font-size:10px;color:#9aa4c0;margin-top:6px';
+bbVote.append(bbVoteTitle, bbVoteBtns, bbVoteHint);
+const bbResults = el('div', { id: 'bbResults' });
+Object.assign(bbResults.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
+bbResults.innerHTML = '<div class="panel-box" style="max-width:480px;width:92%;max-height:86vh;overflow:auto"><h2 id="bbResTitle">Results</h2><div id="bbResSub" style="font-size:12px;color:#9aa4c0;margin-bottom:10px"></div><div id="bbResList"></div>'
+  + '<div class="menu-row" style="margin-top:12px"><button class="vf-btn green" id="bbNext" type="button">Next round</button><button class="vf-btn" id="bbHub" type="button">Back to hub</button></div></div>';
+document.body.appendChild(bbResults);
+document.addEventListener('keydown', e => {   // 1-5 rate the plot you are looking at; capture phase so the hotbar keys do not also fire
+  const m = BBG.m;
+  if(!m || m.phase !== 'vote') return;
+  const n = '12345'.indexOf(e.key);
+  if(n < 0 || e.key.length !== 1) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  bbCastVote(m, n + 1);
+}, true);
+$('bbNext').addEventListener('click', () => { const m = BBG.m; if(m && m.phase === 'result') bbNextRound(m); });
+$('bbHub').addEventListener('click', () => { const m = BBG.m; if(m) goHub(m.g); });
+
+function bbHud(m){
+  const row = (a, b, c) => `<div style="font-size:11px;letter-spacing:2px;color:${c}">${a}</div>`;
+  let head = '', main = '', clock = '';
+  const theme = m.theme ? m.theme.name.toUpperCase() : '';
+  if(m.phase === 'count'){ head = `ROUND ${m.round} - GET READY`; main = `THEME: ${theme}`; clock = bbClock(m.t); }
+  else if(m.phase === 'build'){ head = `ROUND ${m.round} - BUILD`; main = `THEME: ${theme}`; clock = bbClock(m.t); }
+  else if(m.phase === 'vote'){ head = `ROUND ${m.round} - VOTING ${Math.min(m.qi + 1, m.queue.length)}/${m.queue.length}`; main = `THEME: ${theme}`; clock = m.voted ? 'Thanks!' : bbClock(m.t); }
+  else { head = `ROUND ${m.round} - RESULTS`; main = `THEME: ${theme}`; }
+  bbBanner.innerHTML = row(head, '', '#8dff9a') + `<div style="font-size:20px;color:#fff">${main}</div>` + (clock ? `<div style="font-size:16px;color:#ffd84a">${clock}</div>` : '');
+  bbBanner.style.display = 'block';
+}
+function bbShowVote(m){
+  const t = m.queue[m.qi];
+  bbVoteTitle.textContent = `Rate the build of ${t.name}`;
+  bbVoteBtns.querySelectorAll('button').forEach(b => { b.disabled = false; b.style.outline = ''; });
+  bbVote.style.display = 'block';
+}
+
+/* ---- match ---- */
+function bbBegin(g){
+  bbStop(g);
+  const rnd = mulberry32(((Date.now() | 0) ^ 0x9e3779b9) >>> 0);
+  const humans = 1;   // offline: only you. When rooms are synced, put the real head-count here and the AI builders fill the rest.
+  const bots = bbBotsNeeded(humans);
+  const names = BB_BOT_NAMES.slice().sort(() => rnd() - 0.5);
+  const m = { g, rnd, phase: 'idle', t: 0, round: 0, theme: null, used: [], players: [], me: null, queue: [], qi: 0, voted: false, afterVote: 0, humanVotes: {}, clock: 0, hudT: 0, netT: 0, fails: 0 };
+  let bi = 0;
+  for(const plot of BB_PLOTS){
+    if(plot.i === BB_HUMAN_SLOT){ m.me = { id: 'me', name: PLAYER_NAME, human: true, plot }; m.players.push(m.me); }
+    else if(bi < bots){
+      m.players.push({
+        id: 'bot' + plot.i, uid: 'bb_bot_' + plot.i, name: '[AI] ' + names[bi % names.length], bot: true, plot,
+        skill: 0.55 + rnd() * 0.45, bias: (rnd() - 0.5) * 0.2, phase: rnd() * 6.28,
+        model: rnd() < 0.5 ? 'girl' : 'boy', palette: SKIN_PALETTES[Math.floor(rnd() * SKIN_PALETTES.length)],
+        plan: [], i: 0, acc: 0, pause: 0, rate: 1, held: 8, swing: 0, x: plot.cx + 0.5, y: HUB_FLOOR_Y + 1, z: plot.cz + 9.5, yaw: Math.PI, pitch: 0,
+      });
+      bi++;
+    }
+  }
+  g._bb = m; BBG.m = m;
+  g._say('Build Battle: ' + (m.players.length - 1) + ' AI builders fill the empty plots. Build inside your plot (the coloured border) when the round starts.');
+}
+function bbStop(g){
+  const m = BBG.m;
+  if(m && m.g === g) for(const p of m.players) if(p.bot){ try{ g._removeOtherPlayer(p.uid); }catch(e){} }
+  if(!m || m.g === g) BBG.m = null;
+  if(g) g._bb = null;
+  bbBanner.style.display = 'none'; bbVote.style.display = 'none'; bbResults.style.display = 'none';
+}
+function bbStartRound(m){
+  const g = m.g;
+  m.round++;
+  let pool = BB_THEMES.filter(t => !m.used.includes(t.name));
+  if(!pool.length){ m.used.length = 0; pool = BB_THEMES.slice(); }
+  m.theme = pool[Math.floor(m.rnd() * pool.length)]; m.used.push(m.theme.name);
+  m.humanVotes = {};
+  for(const p of m.players) bbClearPlot(g, p.plot);
+  for(const p of m.players) if(p.bot){
+    const full = bbMakePlan(m.theme.gen, m.rnd);
+    p.plan = full.slice(0, Math.max(20, Math.floor(full.length * (0.35 + 0.65 * p.skill))));   // a weaker builder runs out of time before the roof is on
+    p.rate = Math.min(7, p.plan.length / (BB_CFG.buildSec * (0.5 + 0.4 * p.skill)));          // blocks per second, capped so seven bots do not flood the mesher
+    p.i = 0; p.acc = 0; p.pause = 0;
+  }
+  const pl = m.me.plot;
+  teleport(g, pl.cx + 0.5, HUB_FLOOR_Y + 1.2, pl.cz + 0.5); g.respawnPos.set(pl.cx + 0.5, HUB_FLOOR_Y + 1.2, pl.cz + 0.5);
+  m.phase = 'count'; m.t = BB_CFG.countSec;
+  bbVote.style.display = 'none'; bbResults.style.display = 'none';
+  g.showCenterMsg('Theme: ' + m.theme.name, 3500);
+  if(m.round === 1) g._say('Open your inventory (creative) for blocks. /hub leaves the match.');
+}
+function bbNextRound(m){ bbResults.style.display = 'none'; bbStartRound(m); if(m.g.canvas) m.g.canvas.focus(); }
+function bbBeginVote(m){
+  const g = m.g;
+  const raw = m.players.map(p => bbJudge(bbScan(g, p.plot))), rel = bbRelative(raw);
+  m.players.forEach((p, i) => { p.score = raw[i]; p.rel = rel[i]; p.ratings = []; });
+  for(const v of m.players) if(v.bot) for(const p of m.players) if(p !== v) p.ratings.push(bbRating(p.rel, m.rnd, v.bias));
+  m.queue = m.players.filter(p => p !== m.me).sort(() => m.rnd() - 0.5);   // your own plot is never on your list
+  m.qi = -1; m.phase = 'vote';
+  if(g.locked) document.exitPointerLock();
+  bbNextVote(m);
+}
+function bbNextVote(m){
+  m.qi++;
+  if(m.qi >= m.queue.length){ bbBeginResults(m); return; }
+  m.t = BB_CFG.voteSec; m.voted = false; m.afterVote = 0;
+  bbShowVote(m);
+}
+function bbCastVote(m, n){
+  if(m.phase !== 'vote' || m.voted || !(n >= 1 && n <= 5)) return;
+  m.voted = true; m.afterVote = 0.9;
+  const t = m.queue[m.qi]; t.ratings.push(n); m.humanVotes[t.id] = n;
+  bbVoteBtns.querySelectorAll('button').forEach(b => { b.disabled = true; b.style.outline = (+b.dataset.n === n) ? '2px solid #ffd84a' : ''; });
+}
+function bbBeginResults(m){
+  m.phase = 'result'; bbVote.style.display = 'none';
+  const ranked = bbRank(m.players.map(p => ({ name: p.name, ratings: p.ratings, score: p.score, human: !!p.human })));
+  const list = $('bbResList'); list.innerHTML = '';
+  for(const e of ranked){
+    const row = el('div'); row.style.cssText = `display:flex;gap:8px;align-items:center;padding:6px 8px;margin-bottom:4px;border-radius:4px;background:${e.human ? 'rgba(224,116,42,.25)' : 'rgba(20,26,44,.85)'};border:1px solid ${e.rank === 1 ? '#ffd84a' : '#2c3550'}`;
+    const rk = el('span', { textContent: '#' + e.rank }); rk.style.cssText = 'width:34px;color:' + (e.rank === 1 ? '#ffd84a' : '#9aa4c0');
+    const nm = el('span', { textContent: e.name + (e.human ? ' (you)' : '') }); nm.style.cssText = 'flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    const sc = el('span', { textContent: e.n ? e.avg.toFixed(2) + ' stars' : 'no votes' }); sc.style.cssText = 'color:#8dff9a';
+    row.append(rk, nm, sc); list.append(row);
+  }
+  const mine = ranked.find(e => e.human);
+  $('bbResTitle').textContent = mine && mine.rank === 1 ? 'You won!' : 'Results';
+  $('bbResSub').textContent = `Round ${m.round}, theme: ${m.theme.name}. You placed #${mine ? mine.rank : '?'} of ${ranked.length}. AI builders judge size, height, colour variety, spread and symmetry, not the theme.`;
+  bbResults.style.display = 'flex';
+  if(m.g.locked) document.exitPointerLock();
+}
+
+/* ---- AI builders ---- */
+function bbBotStep(m, b, dt){
+  const g = m.g, p = b.plot, fy = HUB_FLOOR_Y;
+  const building = m.phase === 'build';
+  if(building && b.pause > 0) b.pause -= dt;
+  else if(building && b.i < b.plan.length){
+    b.acc += dt * b.rate;
+    let n = 0;
+    while(b.acc >= 1 && b.i < b.plan.length && n++ < 12){
+      b.acc -= 1;
+      const c = b.plan[b.i++];
+      bbPut(g, p.cx + c.x, fy + c.y, p.cz + c.z, c.id);
+      b.held = c.id; b.swing = (b.swing + 1) % 1000;
+      if(m.rnd() < 0.05){ b.pause = 0.3 + m.rnd() * 1.2; b.acc = 0; break; }   // stop to look at the build
+    }
+  }
+  let tx, ty, tz, lx, ly, lz;
+  if(building && b.i < b.plan.length){   // stand just outside the block being placed, hovering like a creative builder
+    const c = b.plan[b.i];
+    lx = p.cx + c.x + 0.5; ly = fy + c.y + 0.5; lz = p.cz + c.z + 0.5;
+    tx = bbClamp(lx + (c.x >= 0 ? 2.5 : -2.5), p.cx - 8.5, p.cx + 8.5); tz = bbClamp(lz + (c.z >= 0 ? 2.5 : -2.5), p.cz - 8.5, p.cz + 8.5); ty = fy + Math.max(1, c.y - 1.2);
+  } else {                   // done: pace in front of the plot and admire it
+    lx = p.cx + 0.5; ly = fy + 6; lz = p.cz + 0.5;
+    tx = p.cx + 0.5 + Math.sin(m.clock * 0.5 + b.phase) * 4; tz = p.cz + 9.5; ty = fy + 1;
+  }
+  const dx = tx - b.x, dy = ty - b.y, dz = tz - b.z, dist = Math.hypot(dx, dy, dz) || 1, step = Math.min(dist, 8 * dt);
+  b.x += dx / dist * step; b.y += dy / dist * step; b.z += dz / dist * step;
+  const yaw = Math.atan2(-(lx - b.x), -(lz - b.z)), hd = Math.hypot(lx - b.x, lz - b.z);
+  let dyaw = (yaw - b.yaw) % (Math.PI * 2); if(dyaw > Math.PI) dyaw -= Math.PI * 2; if(dyaw < -Math.PI) dyaw += Math.PI * 2;
+  b.yaw += dyaw * Math.min(1, dt * 10);
+  b.pitch = bbClamp(Math.atan2(ly - (b.y + 1.6), hd), -1.2, 1.2);
+}
+function bbBotAvatar(m, b){
+  m.g._updateOtherPlayer(b.uid, {   // same entry a remote player gets: model, name tag, walk and swing animation come from the game
+    name: b.name.slice(0, 16), model: b.model, palette: b.palette, x: b.x, y: b.y, z: b.z, yaw: b.yaw, pitch: b.pitch,
+    held: sanitizeHeldId(b.held), armor: 0, crouch: 0, swing: b.swing, moving: true, swimming: false,
+  });
+}
+
+function bbTick(g, delta){
+  const m = BBG.m;
+  if(!m || m.g !== g || g.paused || g._travelling) return;
+  const dt = Math.min(delta, 0.25);
+  m.clock += dt;
+  if(m.phase === 'idle') bbStartRound(m);
+  const pl = m.me.plot;
+  if(m.phase === 'count' || m.phase === 'build'){
+    const lim = BB_CFG.half + 5;   // stay near your plot: neighbours start 14 blocks from your centre
+    g.pos.x = bbClamp(g.pos.x, pl.cx - lim, pl.cx + lim); g.pos.z = bbClamp(g.pos.z, pl.cz - lim, pl.cz + lim);
+  }
+  if(m.phase === 'count'){
+    m.t -= dt;
+    if(m.t <= 0){ m.phase = 'build'; m.t = BB_CFG.buildSec; g.showCenterMsg('Build!', 1500); }
+  } else if(m.phase === 'build'){
+    m.t -= dt;
+    for(const p of m.players) if(p.bot) bbBotStep(m, p, dt);
+    if(m.t <= 0){ g.showCenterMsg('Time is up!', 1800); bbBeginVote(m); }
+  } else if(m.phase === 'vote'){
+    const t = m.queue[m.qi];
+    if(t){   // hover on the walkway in front of the plot being rated, looking down at it
+      const vx = t.plot.cx + 0.5, vy = HUB_FLOOR_Y + 13, vz = t.plot.cz + BB_CFG.half + 4.5;
+      teleport(g, vx, vy, vz);
+      g.yaw = Math.atan2(-(t.plot.cx + 0.5 - vx), -(t.plot.cz + 0.5 - vz));
+      g.pitch = Math.atan2((HUB_FLOOR_Y + 6) - (vy + g.eyeHeight), Math.hypot(t.plot.cx + 0.5 - vx, t.plot.cz + 0.5 - vz));
+    }
+    if(m.voted){ m.afterVote -= dt; if(m.afterVote <= 0) bbNextVote(m); }
+    else { m.t -= dt; if(m.t <= 0) bbNextVote(m); }   // no vote: that plot simply gets no rating from you
+  }
+  if(m.phase !== 'build') for(const p of m.players) if(p.bot) bbBotStep(m, p, dt);   // keep them moving (admiring) outside the build phase
+  m.netT -= dt;
+  if(m.netT <= 0){ m.netT = 0.05; for(const p of m.players) if(p.bot) bbBotAvatar(m, p); }
+  m.hudT -= dt;
+  if(m.hudT <= 0 && m.phase !== 'idle'){ m.hudT = 0.2; bbHud(m); }
+}
+
+/* ---- hooks ---- */
+const bbArchBase = P.checkArchCrossing;
+P.checkArchCrossing = function(delta){
+  bbArchBase.call(this, delta);
+  if(WORLD_TYPE !== 'buildbattle') return;
+  try{ bbTick(this, delta); if(this._bb) this._bb.fails = 0; }
+  catch(e){   // never let the match take the frame loop down with it
+    console.error('Build Battle tick failed', e);
+    const m = this._bb;
+    if(m && ++m.fails >= 3){ bbStop(this); this._say('Build Battle stopped after an error (see the console). Use /hub to leave.'); }
+  }
+};
+const bbStartBase = P.start;
+P.start = function(){
+  const r = bbStartBase.apply(this, arguments);
+  if(WORLD_TYPE === 'buildbattle') bbBegin(this); else bbStop(this);
+  return r;
+};
+const bbQuitBase = P.saveAndQuit;
+P.saveAndQuit = function(){ bbStop(this); return bbQuitBase.apply(this, arguments); };
+
+// the hub pad: opens a fresh Build Battle (a new match every time, nothing of the last one is kept)
+function enterBuildBattle(g){
+  if(g._travelling || g._bbLatch) return;
+  g._bbLatch = true;
+  g.showCenterMsg('Starting Build Battle...', 4000);
+  vfTravel(g, () => startBuildBattle());
+}
+async function startBuildBattle(){
+  try{
+    await WorldStore.ready;
+    BB_HUMAN_SLOT = Math.floor(Math.random() * BB_PLOTS.length);
+    const sp = bbSpawn();
+    startLoadedWorld({
+      worldId: 'buildbattle_' + PLAYER_ID, worldName: 'Build Battle', seed: BB_CFG.seed, mode: 'creative', worldType: 'buildbattle', keepInventory: true,
+      name: PLAYER_NAME, palette: PLAYER_PALETTE, pos: { x: sp.x, y: sp.y, z: sp.z }, yaw: 0, pitch: 0,
+      hotbar: [8, 11, 42, 31, 211, 9, 196, 6, 3], selectedBlock: 8, inventoryCounts: {}, blockDiffs: {}, carvings: {}, savedAt: Date.now(),
+    });
+  }catch(e){
+    console.warn('could not start Build Battle', e);
+    islandSay('Could not start Build Battle.', '#d1495b');
+  }
+}
+window.__bb = { BBG, BB_CFG, BB_PLOTS, bbJudge, bbMakePlan, bbRank };   // console access: __bb.BBG.m is the running match
 
 })();
 </script>
