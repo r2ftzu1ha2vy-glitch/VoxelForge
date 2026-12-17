@@ -15500,13 +15500,19 @@ class Game{
   _removeOtherPlayer(uid){
     const p = this.otherPlayers.get(uid);
     if(!p) return;
-    if(p.heldObj) disposeHeldObject(p.heldObj);
+    // forget the record first: if cleanup ever fails, the player can still be added again
+    this.otherPlayers.delete(uid);
     this.scene.remove(p.group);
+    if(p.heldObj) disposeHeldObject(p.heldObj);
     p.group.traverse(o=>{
       if(o.geometry) o.geometry.dispose();
-      if(o.material){ if(o.material.map) o.material.map.dispose(); o.material.dispose(); }
+      if(o.userData && o.userData.armor && Array.isArray(o.material)) return; // armor material sets are cached and shared between players
+      for(const m of (Array.isArray(o.material) ? o.material : [o.material])){
+        if(!m) continue;
+        if(m.map) m.map.dispose();
+        m.dispose();
+      }
     });
-    this.otherPlayers.delete(uid);
   }
 
   /* ---------------- Player vs player + seeing others mine ---------------- */
