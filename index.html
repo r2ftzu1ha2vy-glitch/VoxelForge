@@ -2552,6 +2552,23 @@ const BLOCKS = {
   267: {name:'dark_oak_leaves', tex:{all:'leaves_dark_oak'}, transparent:true, leafy:true, hardness:0.15},
   268: {name:'jungle_planks', tex:{all:'jungle_planks'}, hardness:1.0, tool:'axe'},
   269: {name:'sapling', tex:{all:'sapling'}, transparent:true, boxes:[[0.15,0,0.15,0.85,0.75,0.85]], hardness:0.05},   // plant on grass or dirt: grows into an oak tree
+  // ---- cushions 4000-4015 (above the hidden variant ids). Placed as free objects by CushionManager, never as voxels ----
+  4000: {name:'cushion_white', tex:{all:'wool_white'}, texFrom:31, cushion:0, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4001: {name:'cushion_red', tex:{all:'wool_red'}, texFrom:32, cushion:1, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4002: {name:'cushion_blue', tex:{all:'wool_blue'}, texFrom:33, cushion:2, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4003: {name:'cushion_yellow', tex:{all:'wool_yellow'}, texFrom:34, cushion:3, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4004: {name:'cushion_green', tex:{all:'wool_green'}, texFrom:35, cushion:4, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4005: {name:'cushion_black', tex:{all:'wool_black'}, texFrom:36, cushion:5, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4006: {name:'cushion_orange', tex:{all:'wool_orange'}, texFrom:160, cushion:6, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4007: {name:'cushion_magenta', tex:{all:'wool_magenta'}, texFrom:161, cushion:7, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4008: {name:'cushion_light_blue', tex:{all:'wool_light_blue'}, texFrom:162, cushion:8, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4009: {name:'cushion_lime', tex:{all:'wool_lime'}, texFrom:163, cushion:9, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4010: {name:'cushion_pink', tex:{all:'wool_pink'}, texFrom:164, cushion:10, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4011: {name:'cushion_gray', tex:{all:'wool_gray'}, texFrom:165, cushion:11, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4012: {name:'cushion_light_gray', tex:{all:'wool_light_gray'}, texFrom:166, cushion:12, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4013: {name:'cushion_cyan', tex:{all:'wool_cyan'}, texFrom:167, cushion:13, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4014: {name:'cushion_purple', tex:{all:'wool_purple'}, texFrom:168, cushion:14, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
+  4015: {name:'cushion_brown', tex:{all:'wool_brown'}, texFrom:169, cushion:15, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
 };
 const LOG_IDS = new Set([6,258,259,260,261,262]);
 const LEAF_IDS = new Set([7,263,264,265,266,267]);
@@ -2566,13 +2583,7 @@ const stackSizes = (total)=>{ const out = []; for(let left = total; left > 0; le
 // Non-block hand items (tools, sticks) — id space 100+ so they never collide
 // with placeable block ids. These live in the same inventory/hotbar system
 // but can't be placed in the world (isItem:true).
-// ---- cushions 600-615: listed as blocks for inventory/icons, but placed as free objects (CushionManager), never as voxels ----
-const CUSHION_BASE = 600;
-CONCRETE_COLORS.forEach(([c],i)=>{
-  const wool = i<6 ? 31+i : 154+i;
-  BLOCKS[CUSHION_BASE+i] = {name:'cushion_'+c, tex:{all:'wool_'+c}, texFrom:wool, cushion:i, transparent:true, noCollide:true,
-    boxes:[[1/16,0,1/16,15/16,6/16,15/16]], hardness:0.1};
-});
+const CUSHION_BASE = 4000; // first cushion id in BLOCKS
 
 const ITEMS = {
   100: { name:'stick', isItem:true, icon:'stick' },
@@ -2666,7 +2677,7 @@ const INV_TAB_META = {
 };
 const INV_TAB_ORDER = ['blocks','nature','items'];
 const INV_GROUP_ORDER = {
-  blocks: ['Building','Wood','Stairs & Slabs','Doors & Trapdoors','Glass','Wool & Carpet','Concrete','Light & Utility','Creative only'],
+  blocks: ['Cushions', 'Building','Wood','Stairs & Slabs','Doors & Trapdoors','Glass','Wool & Carpet','Concrete','Light & Utility','Creative only'],
   nature: ['Terrain','Ores','Wood & Plants'],
   items:  ['Tools','Armor','Food','Materials','Buckets','Spawn eggs','Utility'],
 };
@@ -2692,7 +2703,8 @@ function invCategoryOf(id){
   if(INV_NATURE_PLANTS.has(id)) return { tab:'nature', group:'Wood & Plants' };
   if(INV_NATURE_TERRAIN.has(id)) return { tab:'nature', group:'Terrain' };
   const n = def.name || '';
-  if(/^(wool_|carpet_|cushion_)/.test(n)) return { tab:'blocks', group:'Wool & Carpet' };
+  if(def.cushion!==undefined) return { tab:'blocks', group:'Cushions' };
+  if(/^(wool_|carpet_)/.test(n)) return { tab:'blocks', group:'Wool & Carpet' };
   if(/^concrete_/.test(n)) return { tab:'blocks', group:'Concrete' };
   if(/glass/.test(n)) return { tab:'blocks', group:'Glass' };
   if(/(stairs|slab)/.test(n)) return { tab:'blocks', group:'Stairs & Slabs' };
@@ -8886,7 +8898,13 @@ function cushionRayBox(o, d, min, max){
   return (near<=far && near>=0) ? {t:near, n:normal} : null;
 }
 
-const CUSHION_HALF = 7/16, CUSHION_HEIGHT = 6/16, CUSHION_REACH = 6;
+// camera height above the feet position while seated / lying in bed
+const SIT_EYE = 0.85, SLEEP_EYE = 0.25;
+const easeEye = (cur, target, delta) => cur + (target-cur) * Math.min(1, delta*7);
+
+// sliver above the true height, so a cushion flush inside a block still shows and takes the click
+const CUSHION_LIFT = 1/256;
+const CUSHION_HALF = 0.5, CUSHION_HEIGHT = 0.25, CUSHION_REACH = 6;
 
 class CushionManager{
   constructor(game){ this.game = game; this.entries = new Map(); this.seat = null; }
@@ -8897,10 +8915,9 @@ class CushionManager{
     if(this.entries.has(key)) return false;
     const mat = new THREE.MeshLambertMaterial({ color: CONCRETE_COLORS[def.cushion][1] });
     const group = new THREE.Group();
-    const part = (w,h,d,py,m=mat) => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), m); mesh.position.y = py; group.add(mesh); };
-    part(14/16, 3/16, 14/16, 1.5/16);   // body
-    part(12/16, 2/16, 12/16, 4/16);     // puffy top
-    part(8/16, 1/16, 8/16, 5.5/16);
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(0.998, CUSHION_HEIGHT+CUSHION_LIFT, 0.998), mat); // hair inset: no z-fighting on walls
+    slab.position.y = (CUSHION_HEIGHT+CUSHION_LIFT)/2;
+    group.add(slab);
     group.position.set(x,y,z);
     this.game.scene.add(group);
     this.entries.set(key, {x,y,z,id,group,mat});
@@ -8935,7 +8952,7 @@ class CushionManager{
       for(const b of def.boxes || [[0,0,0,1,1,1]]) test([x+b[0],y+b[1],z+b[2]], [x+b[3],y+b[4],z+b[5]], null);
     }
     for(const [key,e] of this.entries)
-      test([e.x-CUSHION_HALF, e.y, e.z-CUSHION_HALF], [e.x+CUSHION_HALF, e.y+CUSHION_HEIGHT, e.z+CUSHION_HALF], key);
+      test([e.x-CUSHION_HALF, e.y, e.z-CUSHION_HALF], [e.x+CUSHION_HALF, e.y+CUSHION_HEIGHT+CUSHION_LIFT, e.z+CUSHION_HALF], key);
     if(best) best.p = [o[0]+d[0]*best.t, o[1]+d[1]*best.t, o[2]+d[2]*best.t];
     return best;
   }
@@ -8948,12 +8965,15 @@ class CushionManager{
       if(!hit.key || ITEMS[held]) return false;
       this.sit(hit.key); return true;
     }
-    const snap = v => Math.round(v*32)/32;   // half-pixel grid
-    const p = hit.p.slice(), n = hit.n;
-    if(n[0]) p[0] += n[0]*CUSHION_HALF;      // flush against a side face
-    if(n[2]) p[2] += n[2]*CUSHION_HALF;
-    if(n[1]<0) p[1] -= CUSHION_HEIGHT;       // hanging under a block
-    const [x,y,z] = p.map(snap);
+    // x and z lock to the block grid; only the height is free, in half pixels (1/32)
+    const n = hit.n, p = hit.p;
+    const x = Math.floor(p[0] + n[0]*0.01) + 0.5, z = Math.floor(p[2] + n[2]*0.01) + 0.5;
+    let y = Math.round(p[1]*32)/32;           // wall: bottom edge at the aimed height
+    if(n[1]<0) y -= CUSHION_HEIGHT;           // hanging under something
+    const other = hit.key && this.entries.get(hit.key);
+    if(other && !n[1]) y = other.y;           // side of a cushion: continue the row level
+    for(const e of this.entries.values())
+      if(e.x===x && e.z===z && Math.abs(e.y-y) < CUSHION_HEIGHT) return true;   // would overlap
     if(y<MIN_Y || y>MAX_Y || !this._add(x,y,z,held)) return true;
     if(GAME_MODE!=='creative' && g.inventoryCounts[held] < INF_COUNT && --g.inventoryCounts[held] <= 0){
       delete g.inventoryCounts[held];
@@ -8987,11 +9007,10 @@ class CushionManager{
     if(!this.seat) return;
     this.game.pos.copy(this.seat.back);
     this.game.vel.set(0,0,0);
-    this.game.eyeHeight = 1.62;
     this.seat = null;
   }
   // Called from updateMovement; true while seated.
-  tickSeat(){
+  tickSeat(delta){
     if(!this.seat) return false;
     const g = this.game, mm = g.mobileMove;
     const up = performance.now()-this.seat.since > 400 &&
@@ -9002,13 +9021,13 @@ class CushionManager{
     if(Math.hypot(g.pos.x-e.x, g.pos.y-e.y-CUSHION_HEIGHT, g.pos.z-e.z) > 1){ this.seat = null; g.eyeHeight = 1.62; return false; }
     g.pos.set(e.x, e.y+CUSHION_HEIGHT, e.z);
     g.vel.set(0,0,0);
-    g.eyeHeight = 0.75;
+    g.eyeHeight = easeEye(g.eyeHeight, SIT_EYE, delta);
     return true;
   }
   serialize(){ return [...this.entries.values()].map(e=>[e.x,e.y,e.z,e.id]); }
   load(list){
     for(const key of [...this.entries.keys()]) this._remove(key);
-    if(Array.isArray(list)) for(const c of list.slice(0,5000)) if(Array.isArray(c)) this._add(c[0],c[1],c[2],c[3]);
+    if(Array.isArray(list)) for(const c of list.slice(0,5000)) if(Array.isArray(c)) this._add(Math.floor(c[0])+0.5, c[1], Math.floor(c[2])+0.5, c[3]);
   }
 }
 
@@ -13917,13 +13936,13 @@ class Game{
   }
 
   updateMovement(delta){
-    if(this.cushions.tickSeat()) return;
+    if(this.cushions.tickSeat(delta)) return;
     if(this.sleeping){
       // lying in bed: no walking, no falling. A move key (after a short grace so the click that got you in does not count) gets you up.
       const grace = performance.now() - (this._sleepStart || 0) < 700;
       const wake = !grace && (KEY['KeyW'] || KEY['KeyA'] || KEY['KeyS'] || KEY['KeyD'] || KEY['Space'] || (this.mobileMove && (this.mobileMove.x || this.mobileMove.y)));
       if(wake) this._wakeUp('getup');
-      else { const a = this._sleepPos; if(a) this.pos.set(a.x, a.y, a.z); this.vel.set(0,0,0); return; }
+      else { const a = this._sleepPos; if(a) this.pos.set(a.x, a.y, a.z); this.vel.set(0,0,0); this.eyeHeight = easeEye(this.eyeHeight, SLEEP_EYE, delta); return; }
     }
     const px = this.pos.x, py = this.pos.y, pz = this.pos.z;
     // ---- water state ----
@@ -14396,6 +14415,14 @@ class Game{
     if(speed > 0.4) this._selfSwing += delta*(swimming ? 6 : 4 + 1.2*Math.min(speed, 8));
     ANIM.humanoid(P, this._pose || (this._pose = {}), delta, { phase:this._selfSwing, speed, crouch:kc, swim:swimming,
       air: !this.onGround && !this.flying && !this.inWater, swing: this._swingAmt || 0, hair: m.hair });
+    // sit pose: hips drop to the seat, legs swing forward, hands come to the lap; eased in and out
+    const ks = this._sitPose = (this._sitPose||0) + ((this.cushions.seat?1:0) - (this._sitPose||0)) * Math.min(1, delta*9);
+    if(ks > 0.001){
+      const mix = (part, x) => { part.rotation.x += (x - part.rotation.x) * ks; };
+      mix(P.legL, 1.5); mix(P.legR, 1.5);
+      mix(P.armL, 0.55); mix(P.armR, 0.55);
+      g.position.y -= P.legR.position.y * (5/6) * g.scale.y * ks;   // keep the thighs resting on the seat
+    }
     m.update(delta, this.vel.y, speed, this._selfSwing, { crouch: this._crouchPose, swim: swimming });   // hair sway + bust jiggle (girl model)
   }
 
