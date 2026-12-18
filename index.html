@@ -3124,6 +3124,19 @@ const LEVER = (function(){
   };
 })();
 
+/* ---- atlas key plumbing for variant blocks (pistons, dust, repeaters, ...) ----
+   A tile key is normally "<id>_<face>". Variants that differ only by state or orientation point at ONE shared key through def.slotMap
+   (render role -> key), so the atlas holds each piece of art once instead of once per id. Redstone alone used to ask for ~870 tiles in a
+   196-tile atlas; every key past the end fell back to slot 0 (the grass top) and a skin loaded for such a key was painted over it.
+   SLOT_PAINT    key -> procedural painter, for keys that are not "<id>_<face>" of a block drawing that painter on that face
+   SLOT_DERIVED  key -> { bases:[skin keys], tint }: a tile built from another key's art (skin PNG, else painter) times a colour
+   SLOT_FILES    keys a player can skin: each loads assets/blocks/<key>.png at boot */
+const SLOT_PAINT = {}, SLOT_DERIVED = {}, SLOT_FILES = [];
+function slotKeyOf(blockId, face){ // the key a PLAYER means by (block, face): a registered skin key wins over the render role
+  const k = blockId + '_' + face;
+  return SLOT_PAINT[k] ? k : faceSlotKey(blockId, face);
+}
+
 /* ---- REDSTONE (defs): ids, shapes, textures, hidden state variants ----
    Every state lives in the block id, like the lever: the ids are stored in saves, so they must never change.
    5000-6295  dust: 5000 + shape*16 + power (shape = 4 horizontal links, 0 none / 1 side / 2 climbs a wall, base 3, 81 shapes)
@@ -3153,12 +3166,26 @@ const REDSTONE = (function(){
   const TP = TexturePainters;
   const hex2 = n => (n < 16 ? '0' : '') + Math.max(0, Math.min(255, n|0)).toString(16);
   const dustHex = lvl => '#' + hex2(74 + lvl*12) + hex2(lvl*lvl*0.06) + '00';
-  for(let l = 0; l < 16; l++){
-    TP['rs_dust_' + l] = (ctx, seed)=>{
-      paintNoise(ctx, dustHex(l), seed, {variance:10});
-      ctx.fillStyle = shade(dustHex(l), 26); for(let i = 2; i < 15; i += 3) ctx.fillRect(7, i, 2, 1);
-    };
-  }
+  // Dust art: one tile per connection shape, drawn as seen from above with north at the top. Arms drawn: end N, line N+S, corner N+E,
+  // tee N+E+W (missing S), cross all four. The game turns the tile to fit the placed shape. The painters are grey on purpose: the atlas
+  // multiplies the tile by the power colour (see SLOT_DERIVED), and a skin PNG is tinted the same way (white/grey art gives dustHex exactly).
+  const DUST_ARMS = { dot:[0,0,0,0], end:[1,0,0,0], line:[1,0,1,0], corner:[1,1,0,0], tee:[1,1,0,1], cross:[1,1,1,1] };
+  const DUST_FOOT = [[5,0,6,5],[11,5,5,6],[5,11,6,5],[0,5,5,6]];   // arm footprints N E S W as x, y, w, h in texels
+  const DUST_WIRE = [[7,0,2,8],[8,7,8,2],[7,8,2,8],[0,7,8,2]];     // the brighter wire inside each arm
+  const dustPainter = (cls)=> (ctx, seed)=>{
+    const arms = DUST_ARMS[cls], dot = cls === 'dot';
+    paintNoise(ctx, '#b4b4b4', seed, {variance:10});
+    ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = '#000';   // one path, one fill: destination-in clears everything outside what is filled
+    ctx.beginPath();
+    if(dot) ctx.rect(4, 4, 8, 8);
+    else { ctx.rect(5, 5, 6, 6); arms.forEach((a, i)=>{ if(a) ctx.rect(DUST_FOOT[i][0], DUST_FOOT[i][1], DUST_FOOT[i][2], DUST_FOOT[i][3]); }); }
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#ffffff';
+    if(dot){ ctx.fillRect(6, 6, 4, 4); ctx.fillStyle = '#d8d8d8'; ctx.fillRect(7, 7, 2, 2); }
+    else { ctx.fillRect(7, 7, 2, 2); arms.forEach((a, i)=>{ if(a) ctx.fillRect(DUST_WIRE[i][0], DUST_WIRE[i][1], DUST_WIRE[i][2], DUST_WIRE[i][3]); }); }
+  };
+  for(const cls in DUST_ARMS) TP['rs_dust_' + cls] = dustPainter(cls);
   const torchTile = (tip, glow)=> (ctx)=>{
     ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
     ctx.fillStyle = '#7d5924'; ctx.fillRect(6, 4, 4, 12);
@@ -3257,7 +3284,26 @@ const REDSTONE = (function(){
     [y0,x0,z0,y1,x1,z1], [1-y1,x0,z0,1-y0,x1,z1],
     [x0,z0,y0,x1,z1,y1], [x0,z0,1-y1,x1,z1,1-y0],
   ][s];
-  const register = (id, def, vis)=> vis ? base(id, def) : hidden(id, def);
+  // ---------- shared atlas keys ----------
+  // Pistons are skinned by role, named for an upright piston: _top the pushing face, _side the body, _bottom the back,
+  // _inner the hollow of an extended piston, _arm the head's shaft. 6640_top is the sticky face.
+  const PRESET = {};
+  const preset = (painter, key)=>{ PRESET[painter] = key; SLOT_PAINT[key] = painter; SLOT_FILES.push(key); };
+  preset('rs_piston_face', '6620_top'); preset('rs_piston_face_sticky', '6640_top'); preset('rs_piston_side', '6620_side');
+  preset('rs_piston_back', '6620_bottom'); preset('rs_piston_inner', '6620_inner'); preset('rs_piston_arm', '6620_arm');
+  // every other state variant shares, inside its own family (same block name), one key per painter: the first id that draws it owns the key
+  const FAMILY = {};
+  const canonize = (id, def, vis)=>{
+    if(!def.tex || def.texFrom || def.slotMap) return;
+    def.slotMap = {};
+    for(const f in def.tex){
+      const p = def.tex[f], fk = def.name + '|' + p;
+      let key = PRESET[p] || FAMILY[fk];
+      if(!key){ key = id + '_' + f; FAMILY[fk] = key; SLOT_PAINT[key] = p; if(vis) SLOT_FILES.push(key); }
+      def.slotMap[f] = key;
+    }
+  };
+  const register = (id, def, vis)=>{ canonize(id, def, vis); return vis ? base(id, def) : hidden(id, def); };
 
   // ---------- dust ----------
   const S16 = 1/16;
@@ -3275,13 +3321,36 @@ const REDSTONE = (function(){
   const dustShape = (cs)=> cs[0] + 3*cs[1] + 9*cs[2] + 27*cs[3];
   const dustCs = (shape)=> [shape % 3, Math.floor(shape/3) % 3, Math.floor(shape/9) % 3, Math.floor(shape/27)];
   const dustPick = [[0, 0, 0, 1, 3*S16, 1]];
+  // Skin keys: 5000_dot 5000_end 5000_line 5000_corner 5000_tee 5000_cross (assets/blocks/<key>.png). 5000_all is the old single skin and is
+  // still used for any shape that has no skin of its own. Each shape x power level is its own derived atlas tile: skin (or painter) x power colour.
+  for(const cls in DUST_ARMS){ SLOT_PAINT[ID.DUST + '_' + cls] = 'rs_dust_' + cls; SLOT_FILES.push(ID.DUST + '_' + cls); }
+  SLOT_FILES.push(ID.DUST + '_all');
+  const dustKey = (cls, l)=>{
+    const k = 'dust:' + cls + ':' + l;
+    if(!SLOT_DERIVED[k]){ SLOT_DERIVED[k] = { bases:[ID.DUST + '_' + cls, ID.DUST + '_all'], tint:dustHex(l) }; SLOT_PAINT[k] = 'rs_dust_' + cls; }
+    return k;
+  };
+  // [class, a]: a = the direction (0 N, 1 E, 2 S, 3 W) the skin's TOP edge ends up pointing at: end -> its arm, line -> N or E,
+  // corner -> arms are the skin's top and right edges, tee -> opposite the missing arm.
+  const dustClass = (cs)=>{
+    const arms = []; for(let f = 0; f < 4; f++) if(cs[f] > 0) arms.push(f);
+    if(arms.length === 0) return ['dot', 0];
+    if(arms.length === 1) return ['end', arms[0]];
+    if(arms.length === 2){ const d = arms[1] - arms[0]; return d === 2 ? ['line', arms[0]] : ['corner', d === 1 ? arms[0] : 3]; }
+    if(arms.length === 3){ let m = 0; while(cs[m] > 0) m++; return ['tee', (m + 2) % 4]; }
+    return ['cross', 0];
+  };
+  // topUp is where the TILE's up points (the mesher's texture rows run toward +z), and the atlas flips dust tiles upside down: so it is
+  // the opposite of the direction the skin's top edge should face.
+  const DUST_UP = [[0,1],[-1,0],[0,-1],[1,0]];
   for(let shape = 0; shape < 81; shape++){
-    const cs = dustCs(shape), boxes = dustBoxes(cs);
+    const cs = dustCs(shape), boxes = dustBoxes(cs), dc = dustClass(cs), cls = dc[0];
     for(let l = 0; l < 16; l++){
-      const id = ID.DUST + shape*16 + l;
-      const def = mk(id, { name:'redstone_dust', tex:{all:'rs_dust_' + l}, meshBoxes:boxes, boxes:dustPick, dropId:ID.DUST,
-                           rs:{ k:'dust', lvl:l, cs }, flatIcon:true });
-      if(id !== ID.DUST + l) def.texFrom = ID.DUST + l;
+      const id = ID.DUST + shape*16 + l, top = dustKey(cls, l);
+      const def = mk(id, { name:'redstone_dust', tex:{ top:'rs_dust_' + cls, bottom:'rs_dust_' + cls, side:'rs_dust_line' },
+                           slotMap:{ top, bottom:top, side:dustKey('line', l) }, topUp:DUST_UP[dc[1]],
+                           meshBoxes:boxes, boxes:dustPick, dropId:ID.DUST, rs:{ k:'dust', lvl:l, cs }, flatIcon:true });
+      if(id === ID.DUST) def.texRoles = ['dot', 'end', 'line', 'corner', 'tee', 'cross'];
       register(id, def, id === ID.DUST);
     }
   }
@@ -3348,7 +3417,6 @@ const REDSTONE = (function(){
     const d = mk(id, { name:'repeater', tex:{top:'rs_rep_' + dl + '_' + p, bottom:'rs_stone_plain', side:'rs_stone_plain'}, topUp:topUpOf(f),
                        meshBoxes:[[0,0,0,1,2*S16,1]], boxes:[[0,0,0,1,3*S16,1]], hardness:0, dropId:ID.REPEATER,
                        rs:{ k:'repeater', f, delay:dl, powered:!!p } });
-    if(id !== grp + 0 && !(p === 0)) d.texFrom = grp + 1 - 1 + 1;   // placeholder, fixed below
     register(id, d, id === ID.REPEATER);
     if(id === ID.REPEATER) d.rsGroup = true;
   }
@@ -3395,7 +3463,7 @@ const REDSTONE = (function(){
     if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
     if(ext) d.boxes = [orient(PBODY, back), orient(PARM_IN, back)];
     register(id, d, ext === 0 && s === 0);
-    if(ext === 0 && s === 0) d.rsGroup = true;
+    if(ext === 0 && s === 0){ d.rsGroup = true; d.texRoles = sticky ? ['top'] : ['top', 'side', 'bottom', 'inner', 'arm']; }
   }
   for(let sticky = 0; sticky < 2; sticky++) for(let s = 0; s < 6; s++){
     const id = ID.HEAD + s*2 + sticky, back = OPP[s];
@@ -3523,6 +3591,7 @@ const HARDCODED_BLOCK_TEXTURES = {};
     const b = BLOCKS[id];
     if(!b.tex || b.name==='air' || b.renderInvisible) continue;
     if(b.texFrom) continue; // carpets reuse their wool block's texture (and image file)
+    if(b.slotMap) continue; // state variants (redstone): their files come from SLOT_FILES below, one per shared key
     // Flowing liquid variants share their source block's texture via
     // faceSlotKey's paint_<family> redirect — skip generating duplicate
     // entries for them (45-51 mirror 10, 53-58 mirror 52).
@@ -3537,6 +3606,11 @@ const HARDCODED_BLOCK_TEXTURES = {};
     }
     HARDCODED_BLOCK_TEXTURES[id] = entry;
   }
+  // redstone skins: assets/blocks/<key>.png for every key in SLOT_FILES (6620_top.png, 5000_line.png, ...)
+  for(const key of SLOT_FILES){
+    const cut = key.lastIndexOf('_'), id = +key.slice(0, cut), face = key.slice(cut + 1);
+    (HARDCODED_BLOCK_TEXTURES[id] = HARDCODED_BLOCK_TEXTURES[id] || {})[face] = ASSET_DIR + key + '.png';
+  }
   // upper half of the door is a hidden block, so give it its own file: assets/blocks/21_top.png
   if(SHAPE.doorTopId) HARDCODED_BLOCK_TEXTURES[SHAPE.doorTopId] = { all: ASSET_DIR + '21_top.png' };
   // pillow half of the bed: hidden ids, so give it its own files: assets/blocks/150_head_{top,bottom,side}.png
@@ -3546,7 +3620,7 @@ function applyHardcodedBlockTextures(){
   for(const blockIdStr in HARDCODED_BLOCK_TEXTURES){
     const faces = HARDCODED_BLOCK_TEXTURES[blockIdStr];
     for(const face in faces){
-      const key = faceSlotKey(+blockIdStr, face);
+      const key = slotKeyOf(+blockIdStr, face);
       BLOCK_SIDE_TEXTURES[key] = faces[face];
       // Actually load & apply the texture to the material, not just record
       // the URL — otherwise any material already built/cached for this slot
@@ -3575,8 +3649,9 @@ const PENDING_TEXTURE_LOADS = [];
 // every flow-level variant, not just the still/source block id.
 function faceSlotKey(blockId, face){
   let b = BLOCKS[blockId];
+  if(b && b.slotMap && b.slotMap[face]) return b.slotMap[face]; // state variants point at one shared key (see SLOT_PAINT)
   if(b && b.litOf) return face==='front' ? '4100_front' : faceSlotKey(b.litOf, face);
-  if(b && b.texFrom){ blockId = b.texFrom; b = BLOCKS[blockId]; } // shaped variants share their base block's art
+  if(b && b.texFrom){ blockId = b.texFrom; b = BLOCKS[blockId]; if(b && b.slotMap && b.slotMap[face]) return b.slotMap[face]; } // shaped variants share their base block's art
   if(b && b.liquid && b.tex && b.tex.all) return 'paint_'+b.tex.all;
   return blockId+'_'+face;
 }
@@ -3619,7 +3694,7 @@ function faceMaterialKey(blockId, face){
 const ATLAS_TILE = 64;
 const ATLAS_PAD = 4;
 const ATLAS_CELL = ATLAS_TILE + ATLAS_PAD*2;
-const ATLAS_SIZE = 1024;
+const ATLAS_SIZE = 2048;   // 28 x 28 = 784 tiles (was 1024 -> 196: the redstone variants alone overflowed it)
 const ATLAS_COLS = Math.floor(ATLAS_SIZE / ATLAS_CELL);
 const LAYER_SOLID = 0, LAYER_CUTOUT = 1, LAYER_TRANSPARENT = 2;
 const MESH_FACE_KEYS = ['top','bottom','side']; // order must match T.faces[].kind in buildMesherTables()
@@ -3627,6 +3702,7 @@ const TORCH_LIGHT_RADIUS = 11;                   // blocks; same reach the old P
 
 // Painter name behind a material key ("3_all", "6_side", "paint_water", ...)
 function paintNameForKey(key){
+  if(SLOT_PAINT[key]) return SLOT_PAINT[key];
   if(key.startsWith('paint_')) return key.slice('paint_'.length);
   const parts = key.split('_');
   const face = parts.pop();
@@ -3637,6 +3713,7 @@ function paintNameForKey(key){
 const EXTRA_CUTOUT_PAINTS = new Set(['bed_top_foot','bed_top_head','bed_side','torch']);
 function layerForPaint(paintName){
   if(EXTRA_CUTOUT_PAINTS.has(paintName)) return LAYER_CUTOUT;
+  if(paintName.startsWith('rs_dust_')) return LAYER_CUTOUT;   // dust skins may have see-through gaps
   // cut-out: pixels with alpha 0 are see-through (leaves, and doors so PNG windows can be transparent)
   if(paintName === 'sapling' || paintName === 'leaves' || paintName.startsWith('leaves_') || paintName === 'door_wood' || paintName === 'door_wood_top') return LAYER_CUTOUT;
   if(paintName === 'glass' || paintName === 'water' || paintName.startsWith('stained_glass_')) return LAYER_TRANSPARENT;
@@ -3752,7 +3829,45 @@ const BlockAtlas = (function(){
   }
   const retintAll = ()=>{ for(const k of TINTED.keys()) paintTinted(k, slotFor(k)); };
 
+  // Power-tinted tiles (redstone dust). The art is the first of d.bases that has a skin loaded, else the painter of bases[0]. It is drawn
+  // upside down (the mesher puts a top tile's first row toward +z, south, while dust art is authored as seen from above, north at the top),
+  // multiplied by the tint, and keeps its own alpha so a skin can have see-through gaps.
+  const derivedOf = {};   // skin key -> derived keys that show it
+  for(const k in SLOT_DERIVED) for(const b of SLOT_DERIVED[k].bases) (derivedOf[b] = derivedOf[b] || []).push(k);
+  const dustWork = document.createElement('canvas');
+  dustWork.width = dustWork.height = ATLAS_TILE;
+  const dctx = dustWork.getContext('2d');
+  function paintDerived(key, slot){
+    const d = SLOT_DERIVED[key];
+    let src = null;
+    for(const b of d.bases){ if(sources.has(b)){ src = sources.get(b); break; } }
+    if(!src){
+      const name = SLOT_PAINT[d.bases[0]];
+      src = makeCanvas(TEX_SIZE);
+      (TexturePainters[name] || TexturePainters.stone)(src.getContext('2d'), hashStr(name));
+    }
+    const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height, smooth = (sw > ATLAS_TILE || sh > ATLAS_TILE);
+    const draw = ()=>{
+      dctx.save();
+      dctx.imageSmoothingEnabled = smooth; if(smooth) dctx.imageSmoothingQuality = 'high';
+      dctx.translate(0, ATLAS_TILE); dctx.scale(1, -1);
+      dctx.drawImage(src, 0, 0, sw, sh, 0, 0, ATLAS_TILE, ATLAS_TILE);
+      dctx.restore();
+    };
+    dctx.globalCompositeOperation = 'source-over';
+    dctx.clearRect(0, 0, ATLAS_TILE, ATLAS_TILE);
+    draw();
+    dctx.globalCompositeOperation = 'multiply'; dctx.fillStyle = d.tint; dctx.fillRect(0, 0, ATLAS_TILE, ATLAS_TILE);
+    dctx.globalCompositeOperation = 'destination-in'; draw();   // multiply filled the gaps too: give the art's own alpha back
+    dctx.globalCompositeOperation = 'source-over';
+    paintCell(slot, dustWork);
+  }
+  function repaintDerived(baseKey){
+    for(const k of derivedOf[baseKey]){ const s = slots.get(k); if(s !== undefined) paintDerived(k, s); }
+  }
+
   function paintProcedural(key, slot){
+    if(SLOT_DERIVED[key]){ paintDerived(key, slot); return; }
     if(TINTED.has(key)){ paintTinted(key, slot); return; }
     const name = paintNameForKey(key);
     const c = makeCanvas(TEX_SIZE);
@@ -3802,12 +3917,20 @@ const BlockAtlas = (function(){
     applyFilterPolicy,
     setImage(key, img){
       if(TINTED.has(key)) return;   // stained glass follows the plain glass tile
-      sources.set(key, img); paintCell(slotFor(key), img);
+      sources.set(key, img);
+      if(derivedOf[key]){ repaintDerived(key); return; }   // a dust skin has no tile of its own, only the tinted tiles built from it
+      const s = slotFor(key);
+      if(keyList[s] !== key) return;   // atlas full: slotFor fell back to slot 0, never paint over another key's tile
+      paintCell(s, img);
       if(key === GLASS_BASE_KEY) retintAll();
     },
     reset(key){
       if(TINTED.has(key)) return;
-      sources.delete(key); paintProcedural(key, slotFor(key));
+      sources.delete(key);
+      if(derivedOf[key]){ repaintDerived(key); return; }
+      const s = slotFor(key);
+      if(keyList[s] !== key) return;
+      paintProcedural(key, s);
       if(key === GLASS_BASE_KEY) retintAll();
     },
     repaintAll,
@@ -4255,7 +4378,7 @@ function loadImageElement(url, tries = 4){
   });
 }
 function loadCustomTexture(blockId, face, url, persist=true){
-  const key = faceSlotKey(blockId, face);
+  const key = slotKeyOf(blockId, face);
   const p = loadImageElement(url).then((img)=>{
     BlockAtlas.setImage(key, img);
     BLOCK_SIDE_TEXTURES[key] = url;
@@ -4281,7 +4404,7 @@ function waitForAllTexturesToLoad(){
 }
 
 function resetCustomTexture(blockId, face){
-  const key = faceSlotKey(blockId, face);
+  const key = slotKeyOf(blockId, face);
   delete BLOCK_SIDE_TEXTURES[key];
   try{ localStorage.setItem('vf_blocksidetex', JSON.stringify(BLOCK_SIDE_TEXTURES)); }catch(e){}
   BlockAtlas.reset(key);
@@ -4290,10 +4413,10 @@ function resetCustomTexture(blockId, face){
 
 // small standalone preview swatch (16x16 painted texture, or custom image if set)
 function swatchDataUrl(blockId, face){
-  const key = faceSlotKey(blockId, face);
+  const key = slotKeyOf(blockId, face);
   const url = BLOCK_SIDE_TEXTURES[key];
   if(url) return url;
-  const paintName = faceTexName(blockId, face);
+  const paintName = SLOT_PAINT[key] || faceTexName(blockId, face);
   const c = makeCanvas(32);
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled=false;
@@ -4336,7 +4459,7 @@ function buildTextureSlots(){
     // the panel doesn't show 7 duplicate "water" rows that all edit the
     // same underlying slot.
     if(b.liquid && !b.isSource) continue;
-    const faces = (b.tex && b.tex.all) ? ['all'] : ['top','side','bottom'];
+    const faces = b.texRoles || ((b.tex && b.tex.all) ? ['all'] : ['top','side','bottom']);   // texRoles: skin keys named for what the art is (dust shapes, piston parts)
     faces.forEach(face=>{
       slots.push({ blockId:b.id, face, label:b.name, sideLabel:face });
     });
@@ -12670,7 +12793,7 @@ class Game{
 
       const input = document.createElement('input');
       input.placeholder = 'https://example.com/texture.png';
-      input.value = BLOCK_SIDE_TEXTURES[faceSlotKey(slot.blockId, slot.face)] || '';
+      input.value = BLOCK_SIDE_TEXTURES[slotKeyOf(slot.blockId, slot.face)] || '';
 
       const applyBtn = document.createElement('button');
       applyBtn.className='texBtn'; applyBtn.textContent='Apply';
