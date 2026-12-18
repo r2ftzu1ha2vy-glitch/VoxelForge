@@ -10338,6 +10338,12 @@ class CushionManager{
   }
 }
 
+// creative may break bedrock (17); every other unbreakable stays unbreakable
+const CREATIVE_MINE_COOLDOWN = 0.25; // seconds between blocks while held; untuned, adjust to taste
+function cantBreakBlock(id){
+  const d = BLOCKS[id];
+  return !!(d && d.unbreakable && !(GAME_MODE === 'creative' && id === 17));
+}
 class Game{
   constructor(){
     RENDER_DISTANCE = SETTINGS.renderDistance;
@@ -13305,7 +13311,7 @@ class Game{
     if(plHit){ this.mining = null; this.attackPlayer(plHit); return; }
     if(this.cushions.breakAimed()){ this.mineHeld = false; return; }
     const hit = this.raycastBlock(6);
-    if(!hit || BLOCKS[hit.id].unbreakable) return;
+    if(!hit || cantBreakBlock(hit.id)) return;
     this.mining = { x:hit.x, y:hit.y, z:hit.z, id:hit.id, t:0 };
   }
   startMineLoop(blockName, key){
@@ -13367,7 +13373,7 @@ class Game{
     const plHit = this.raycastPlayer(5);
     if(plHit){ this.stopMineLoop(); this.mining = null; this.attackPlayer(plHit); return; }
     const hit = this.raycastBlock(6);
-    if(!hit || BLOCKS[hit.id].unbreakable){
+    if(!hit || cantBreakBlock(hit.id)){
       // nothing minable under the crosshair right now, but button is still
       // held — clear progress and wait, don't fully stop
       this.mining = null;
@@ -13418,7 +13424,7 @@ class Game{
     if(bar) bar.style.opacity = '0';
     const def = BLOCKS[m.id];
     this._burst(m.x+0.5, m.y+0.5, m.z+0.5, m.id, 16, 1.0);
-    if(GAME_MODE !== 'creative') this._mineCooldown = 0.1;
+    this._mineCooldown = (GAME_MODE === 'creative') ? CREATIVE_MINE_COOLDOWN : 0.1;
     if(!this._swingActive) this._swingOnce();
     this.world.setBlock(m.x,m.y,m.z,0);
     this.markChunkRebuildsAround(m.x,m.y,m.z);
@@ -15690,7 +15696,7 @@ class Game{
     this._fxTick++;
     if(this._fxTick % 2 === 0 && !this.paused && !this.dead){
       const hit = this.raycastBlock(6);
-      if(hit && !BLOCKS[hit.id].unbreakable){
+      if(hit && !cantBreakBlock(hit.id)){
         this._outline.position.set(hit.x+0.5, hit.y+0.5, hit.z+0.5); this._outline.visible = true;
       } else this._outline.visible = false;
     }
