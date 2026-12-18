@@ -21169,7 +21169,7 @@ function openUpgrades(g){
                repeater / comparator / observer   weak + strong, only out of their back (output) face
                daylight sensor weak level to all sides, never strong
                dust            weak + strong into the block below and into whatever each connected arm points at
-   DUST      a connected group of dust is solved as one network (instant, no quasi-connectivity): every dust takes the best of
+   DUST      a connected group of dust is solved as one network (instant, none of the update-order quirks): every dust takes the best of
              its outside inputs and its neighbours' level minus one. Neighbours are: dust at the same height, dust one up over
              a solid block (when the cell above this dust is free), dust one down past a non-solid block. Those pull rules are
              one-directional like vanilla, so a network is discovered through both directions. A dust with one arm also points
@@ -21180,6 +21180,7 @@ function openUpgrades(g){
              circuits settle. Work per frame is capped; the rest waits for the next frame.
    ONLINE    the client that causes a change simulates it and syncs the results (same rule as sand / leaf decay). Blocks that
              arrive from other players (_noFall set) never start a simulation here.
+   QUASI     pistons are also powered by whatever would power the block above them (QUASI = false turns it off).
    LIMITS    no container reading for comparators, no entity pushing except the player, pistons move 12 blocks, TNT does not break
              chests / furnaces / beds / doors. Sticky piston, comparator, observer, TNT and sensor recipes use stand-in items
              (this game has no slime, quartz or gunpowder): see RS_RECIPES below, one line each. ---- */
@@ -21194,6 +21195,7 @@ function openUpgrades(g){
   const FRAME_MS = 7;              // soft time cap for all redstone work in one frame
   const PUSH_LIMIT = 12;           // blocks one piston moves
   const SCAN_PER_TICK = 2;         // new chunks scanned per game tick
+  const QUASI = true;              // pistons also feel power aimed at the block above them (vanilla quasi-connectivity)
   const PISTON_FACES_PLAYER = true;// like vanilla: the pad of a placed piston / observer eye points at you
   const STICKY_STAND_IN = 114;     // gold ingot stands in for the slimeball
   const QUARTZ_STAND_IN = 190;     // quartz_block stands in for nether quartz
@@ -21202,11 +21204,11 @@ function openUpgrades(g){
   // ---------- state ----------
   const E = { g:null, w:null, gt:0, acc:0, live:false, applying:false, rebuilds:0, warned:false,
               evals:new Set(), sched:new Map(), dirtyDust:new Set(), pollers:new Set(), waiting:new Set(),
-              memo:new Map(), sens:new Map(), scanned:new WeakSet() };
+              memo:new Map(), sens:new Map(), scanned:new WeakSet(), pistons:false };
   const bindWorld = (w)=>{
     E.w = w; E.live = false; E.gt = 0; E.acc = 0; E.applying = false;
     E.evals = new Set(); E.sched = new Map(); E.dirtyDust = new Set(); E.pollers = new Set(); E.waiting = new Set();
-    E.memo = new Map(); E.sens = new Map(); E.scanned = new WeakSet();
+    E.memo = new Map(); E.sens = new Map(); E.scanned = new WeakSet(); E.pistons = false;
   };
 
   // ---------- cell keys: one finite number per cell ----------
@@ -21318,6 +21320,13 @@ function openUpgrades(g){
       const v = D6[d];
       if(sigTo(x+v[0], y+v[1], z+v[2], OPP[d], false) > 0) return true;
     }
+    return false;
+  }
+  // a piston is powered by anything that would power it, or (quasi-connectivity) the block above it
+  function pistonPowered(x,y,z, s){
+    if(hasNeighborSignal(x,y,z,s)) return true;
+    if(!QUASI) return false;
+    for(let d = 1; d < 6; d++){ const v = D6[d]; if(sigTo(x+v[0], y+1+v[1], z+v[2], OPP[d], false) > 0) return true; }
     return false;
   }
   function diodeInput(x,y,z, f){   // signal arriving at the back of a repeater / comparator that outputs toward H4[f]
@@ -21460,7 +21469,13 @@ function openUpgrades(g){
   // ---------- change notification (called by the World.setBlock patch) ----------
   const OCT2 = [];
   for(let x = -2; x <= 2; x++) for(let y = -2; y <= 2; y++) for(let z = -2; z <= 2; z++) if(Math.abs(x)+Math.abs(y)+Math.abs(z) <= 2) OCT2.push([x,y,z]);
+  const SHELL3 = [];
+  for(let x = -3; x <= 3; x++) for(let y = -3; y <= 3; y++) for(let z = -3; z <= 3; z++) if(Math.abs(x)+Math.abs(y)+Math.abs(z) === 3) SHELL3.push([x,y,z]);
   function notify(x,y,z){
+    if(QUASI && E.pistons) for(const o of SHELL3){
+      const nx = x+o[0], ny = y+o[1], nz = z+o[2], id = at(nx,ny,nz);
+      if(MASK[id] && R_(id).k === 'piston') E.evals.add(key(nx,ny,nz));
+    }
     for(const o of OCT2){
       const nx = x+o[0], ny = y+o[1], nz = z+o[2], id = at(nx,ny,nz);
       if(!MASK[id]) continue;
@@ -21473,6 +21488,7 @@ function openUpgrades(g){
     if(!E.live){ if(!(MASK[prev] || MASK[id])) return; E.live = true; }
     const rn = id ? R_(id) : null, rp = prev ? R_(prev) : null;
     if(rn && (rn.k === 'plate' || rn.k === 'sensor')) E.pollers.add(key(x,y,z));
+    if(rn && rn.k === 'piston') E.pistons = true;
     // observers watching this cell
     for(let d = 0; d < 6; d++){
       const v = D6[d], nx = x+v[0], ny = y+v[1], nz = z+v[2], nr = R_(at(nx,ny,nz));
@@ -21658,7 +21674,7 @@ function openUpgrades(g){
       }
       case 'button': if(r.pressed) sched(k, E.gt + r.ticks * 2); break;
       case 'piston': {
-        const want = hasNeighborSignal(x,y,z,r.s);
+        const want = pistonPowered(x,y,z,r.s);
         if(want !== r.ext) sched(k, E.gt + (want ? 1 : 2));
         break;
       }
@@ -21727,7 +21743,7 @@ function openUpgrades(g){
         else rsSet(x,y,z, RS.observer(r.s, false));
         break;
       case 'piston': {
-        const want = hasNeighborSignal(x,y,z,r.s);
+        const want = pistonPowered(x,y,z,r.s);
         if(want && !r.ext) pistonExtend(x,y,z,r);
         else if(!want && r.ext) pistonRetract(x,y,z,r);
         break;
@@ -21747,7 +21763,7 @@ function openUpgrades(g){
         const id = b[i]; if(!MASK[id]) continue;
         const x = ox + (i % S), z = oz + (Math.floor(i / S) % S), y = oy + Math.floor(i / (S*S)), k = key(x,y,z);
         E.live = true; E.evals.add(k);
-        const r = R_(id); if(r.k === 'plate' || r.k === 'sensor') E.pollers.add(k);
+        const r = R_(id); if(r.k === 'plate' || r.k === 'sensor') E.pollers.add(k); else if(r.k === 'piston') E.pistons = true;
       }
       if(++n >= SCAN_PER_TICK) break;
     }
