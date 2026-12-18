@@ -4351,10 +4351,11 @@ function hubColumnAt(wx, wz) {
    BUILD BATTLE  (pure layout, themes, AI build plans and judging: no THREE, no DOM, no world state)
    WORLD_TYPE 'buildbattle': flat ground with BB_CFG.players plots in a grid centred on world (0,0). +x east, +z south.
    A plot is a 15x15 build square (|dx|,|dz| <= half) inside a 17x17 floor whose outer ring is coloured.
+   A solid privacy wall (BB_CFG.wallH high) stands on that ring, so nobody sees another plot while building; the +z wall of the plot being rated opens during voting.
    Floor layer y = HUB_FLOOR_Y. Build volume y = HUB_FLOOR_Y+1 .. HUB_FLOOR_Y+height.
    Plan cells are plot-relative: x,z in -6..6 (0 = plot centre), y in 1..height (1 = first block above the floor).
    ========================================================================= */
-const BB_CFG = { players: 8, half: 7, pitch: 21, height: 28, countSec: 6, buildSec: 180, voteSec: 12, seed: 424242 };
+const BB_CFG = { players: 8, half: 7, pitch: 21, height: 28, wallH: 30, countSec: 6, buildSec: 180, voteSec: 12, seed: 424242 };
 const BB_RANGE = 6;                                            // plan cells stay inside +-6 so a 1-block margin is left
 const BB_ACCENTS = [212, 217, 214, 215, 219, 213, 225, 221];   // concrete: red, orange, yellow, green, light blue, blue, purple, pink
 function bbLayout(n, pitch){
@@ -4378,51 +4379,84 @@ function bbSpawn(){ const p = BB_PLOTS[BB_HUMAN_SLOT] || BB_PLOTS[0]; return { x
 function bbInVolume(p, x, y, z){
   return Math.abs(x - p.cx) <= BB_CFG.half && Math.abs(z - p.cz) <= BB_CFG.half && y > HUB_FLOOR_Y && y <= HUB_FLOOR_Y + BB_CFG.height;
 }
+// Privacy wall: stands on the coloured rim of every plot (|dx| or |dz| = half + 1), y = 1 .. wallH above the floor layer. Solid and opaque, so a
+// builder inside cannot see a neighbour's plot, and it is taller than the build limit so flying cannot peek over it (the player is also capped below its top).
+function bbWallId(p, dx, dz, y){
+  const E = BB_CFG.half + 1;
+  if(Math.abs(dx) === E && Math.abs(dz) === E) return 190;                 // quartz corner pillars
+  if(y <= 1 || y >= BB_CFG.wallH - 1) return p.accent;                    // coloured base and cap, matches the plot rim
+  return (y % 8 === 0) ? 191 : 42;                                         // stone bricks with a smooth-stone band every 8 rows
+}
 // Packed terrain override for one column (same contract as hubColumnAt: { lo, ids }), or null for plain flat ground.
 function bbColumnAt(wx, wz){
   const E = BB_CFG.half + 1;
   for(const p of BB_PLOTS){
     const dx = wx - p.cx, dz = wz - p.cz;
     if(Math.abs(dx) > E || Math.abs(dz) > E) continue;
-    const edge = Math.abs(dx) === E || Math.abs(dz) === E;
-    return { lo: HUB_FLOOR_Y, ids: [edge ? p.accent : (((dx + dz) & 1) ? 211 : 223)] };   // coloured rim, white/grey checker inside
+    if(Math.abs(dx) === E || Math.abs(dz) === E){
+      const ids = [p.accent];
+      for(let y = 1; y <= BB_CFG.wallH; y++) ids.push(bbWallId(p, dx, dz, y));
+      return { lo: HUB_FLOOR_Y, ids };
+    }
+    return { lo: HUB_FLOOR_Y, ids: [((dx + dz) & 1) ? 211 : 223] };      // white/grey checker inside
   }
   if(wx >= BB_BOUNDS.x0 && wx <= BB_BOUNDS.x1 && wz >= BB_BOUNDS.z0 && wz <= BB_BOUNDS.z1) return { lo: HUB_FLOOR_Y, ids: [191] };   // smooth stone walkways
   return null;
 }
 
-/* ---- themes and palettes (block ids are from BLOCKS; no stairs, doors or other shaped blocks, nothing that falls) ---- */
-const BB_THEMES = [
-  { name: 'Castle', gen: 'castle' }, { name: 'Medieval Fortress', gen: 'castle' },
-  { name: 'Cozy Cottage', gen: 'house' }, { name: 'Haunted House', gen: 'house' }, { name: 'Farm House', gen: 'house' },
-  { name: 'Lighthouse', gen: 'lighthouse' }, { name: 'Wizard Tower', gen: 'lighthouse' },
-  { name: 'Pyramid', gen: 'pyramid' }, { name: 'Desert Temple', gen: 'pyramid' },
-  { name: 'Treehouse', gen: 'tree' }, { name: 'Magic Tree', gen: 'tree' },
-  { name: 'Rocket', gen: 'rocket' }, { name: 'Space Mission', gen: 'rocket' },
-  { name: 'Robot', gen: 'robot' }, { name: 'Giant Mech', gen: 'robot' },
-  { name: 'Pirate Ship', gen: 'ship' }, { name: 'Sea Adventure', gen: 'ship' },
-  { name: 'Snowman', gen: 'snowman' }, { name: 'Winter Wonderland', gen: 'snowman' },
-  { name: 'Giant Mushroom', gen: 'mushroom' }, { name: 'Fairy Garden', gen: 'mushroom' },
-  { name: 'Windmill', gen: 'windmill' }, { name: 'Volcano', gen: 'volcano' }, { name: 'Modern Art', gen: 'sculpture' },
-];
+/* ---- palettes: every id is a plain full cube from BLOCKS (no stairs, doors, slabs or anything that falls) ---- */
 const BB_PALS = [
-  { wall: 8,   roof: 11,  trim: 6,   accent: 212, glass: 9,   light: 196, stone: 4   },   // timber cottage
-  { wall: 42,  roof: 222, trim: 4,   accent: 213, glass: 9,   light: 195, stone: 3   },   // stone keep
-  { wall: 190, roof: 213, trim: 216, accent: 214, glass: 9,   light: 196, stone: 191 },   // modern
-  { wall: 27,  roof: 236, trim: 189, accent: 217, glass: 9,   light: 195, stone: 42  },   // sandy
-  { wall: 187, roof: 189, trim: 262, accent: 215, glass: 9,   light: 195, stone: 223 },   // dark oak
-  { wall: 211, roof: 225, trim: 222, accent: 221, glass: 233, light: 196, stone: 223 },   // candy
+  /* 0 cottage  */ { wall: 8,   roof: 11,  trim: 6,   accent: 212, glass: 9,   light: 195, stone: 4,   floor: 187, ground: 1 },
+  /* 1 keep     */ { wall: 42,  roof: 222, trim: 4,   accent: 213, glass: 9,   light: 195, stone: 3,   floor: 3,   ground: 1 },
+  /* 2 modern   */ { wall: 190, roof: 216, trim: 222, accent: 214, glass: 9,   light: 196, stone: 191, floor: 211, ground: 1 },
+  /* 3 sandy    */ { wall: 27,  roof: 236, trim: 190, accent: 217, glass: 9,   light: 195, stone: 42,  floor: 27,  ground: 27 },
+  /* 4 birch    */ { wall: 187, roof: 189, trim: 262, accent: 215, glass: 9,   light: 195, stone: 223, floor: 8,   ground: 1 },
+  /* 5 candy    */ { wall: 211, roof: 225, trim: 221, accent: 214, glass: 233, light: 196, stone: 223, floor: 211, ground: 1 },
+  /* 6 haunted  */ { wall: 28,  roof: 216, trim: 262, accent: 39,  glass: 9,   light: 39,  stone: 44,  floor: 189, ground: 2 },
+];
+const BB_THEMES = [
+  { name: 'Castle',            gen: 'castle',     pal: [1, 4] },
+  { name: 'Medieval Fortress', gen: 'castle',     pal: [1, 0], o: { wide: 1 } },
+  { name: 'Cozy Cottage',      gen: 'house',      pal: [0, 5, 3] },
+  { name: 'Haunted House',     gen: 'house',      pal: [6],    o: { haunt: 1 } },
+  { name: 'Farm House',        gen: 'house',      pal: [0, 3], o: { farm: 1 } },
+  { name: 'Lighthouse',        gen: 'lighthouse', pal: [2, 0] },
+  { name: 'Wizard Tower',      gen: 'lighthouse', pal: [5, 1], o: { wizard: 1 } },
+  { name: 'Pyramid',           gen: 'pyramid',    pal: [3] },
+  { name: 'Desert Temple',     gen: 'pyramid',    pal: [3],    o: { temple: 1 } },
+  { name: 'Treehouse',         gen: 'tree',       pal: [0, 4], o: { house: 1 } },
+  { name: 'Magic Tree',        gen: 'tree',       pal: [5],    o: { magic: 1 } },
+  { name: 'Rocket',            gen: 'rocket',     pal: [2, 1] },
+  { name: 'Space Mission',     gen: 'rocket',     pal: [2],    o: { mission: 1 } },
+  { name: 'Robot',             gen: 'robot',      pal: [2, 5, 3] },
+  { name: 'Giant Mech',        gen: 'robot',      pal: [1, 4], o: { mech: 1 } },
+  { name: 'Pirate Ship',       gen: 'ship',       pal: [4, 0] },
+  { name: 'Sea Adventure',     gen: 'ship',       pal: [2, 5], o: { yacht: 1 } },
+  { name: 'Snowman',           gen: 'snowman',    pal: [2, 5] },
+  { name: 'Winter Wonderland', gen: 'snowman',    pal: [2],    o: { tree: 1 } },
+  { name: 'Giant Mushroom',    gen: 'mushroom',   pal: [0, 5] },
+  { name: 'Fairy Garden',      gen: 'mushroom',   pal: [5],    o: { fairy: 1 } },
+  { name: 'Windmill',          gen: 'windmill',   pal: [0, 3, 4] },
+  { name: 'Volcano',           gen: 'volcano',    pal: [1] },
+  { name: 'Modern Art',        gen: 'sculpture',  pal: [2, 5, 4] },
 ];
 
+// A plan is a map of plot-relative cells. Flags: 1 = ground layer (placed for free while the round counts down, never judged),
+// 2 = optional decoration (a weaker builder may skip some of it). The structure itself is never skipped.
 class BBPlan {
-  constructor(){ this.m = new Map(); }
+  constructor(){ this.m = new Map(); this.f = 0; }
   set(x, y, z, id){
     x = Math.round(x); y = Math.round(y); z = Math.round(z);
     if(Math.abs(x) > BB_RANGE || Math.abs(z) > BB_RANGE || y < 1 || y > BB_CFG.height) return;
-    this.m.set(x + ',' + y + ',' + z, id);
+    const k = x + ',' + y + ',' + z;
+    if((this.f & 1) && this.m.has(k)) return;          // ground never covers a real block
+    this.m.set(k, { id, f: this.f });
   }
   del(x, y, z){ this.m.delete(Math.round(x) + ',' + Math.round(y) + ',' + Math.round(z)); }
   has(x, y, z){ return this.m.has(Math.round(x) + ',' + Math.round(y) + ',' + Math.round(z)); }
+  flagged(f, fn){ const o = this.f; this.f = f; try{ fn(); } finally { this.f = o; } }
+  ground(fn){ this.flagged(1, fn); }
+  extra(fn){ this.flagged(2, fn); }
   box(x1, y1, z1, x2, y2, z2, id){
     for(let y = Math.min(y1, y2); y <= Math.max(y1, y2); y++) for(let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++) for(let z = Math.min(z1, z2); z <= Math.max(z1, z2); z++) this.set(x, y, z, id);
   }
@@ -4431,202 +4465,557 @@ class BBPlan {
     for(let y = ay; y <= by; y++) for(let x = ax; x <= bx; x++) for(let z = az; z <= bz; z++)
       if(x === ax || x === bx || y === ay || y === by || z === az || z === bz) this.set(x, y, z, id);
   }
-  cyl(cx, cz, r, y1, y2, id, hollow){   // round column; hollow = ring only
-    for(let y = y1; y <= y2; y++) for(let x = cx - r; x <= cx + r; x++) for(let z = cz - r; z <= cz + r; z++){
+  ring(x1, z1, x2, z2, y, id){         // one-block-thick rectangle outline at height y
+    const ax = Math.min(x1, x2), bx = Math.max(x1, x2), az = Math.min(z1, z2), bz = Math.max(z1, z2);
+    for(let x = ax; x <= bx; x++) for(let z = az; z <= bz; z++) if(x === ax || x === bx || z === az || z === bz) this.set(x, y, z, id);
+  }
+  walls(x1, y1, z1, x2, y2, z2, id){   // four vertical walls, open top and bottom
+    for(let y = y1; y <= y2; y++) this.ring(x1, z1, x2, z2, y, id);
+  }
+  cyl(cx, cz, r, y1, y2, id, hollow){  // round column; hollow = ring only
+    const R = Math.ceil(r);
+    for(let y = y1; y <= y2; y++) for(let x = cx - R; x <= cx + R; x++) for(let z = cz - R; z <= cz + R; z++){
       const d2 = (x - cx) * (x - cx) + (z - cz) * (z - cz);
       if(d2 <= r * r + 1 && (!hollow || d2 > (r - 1) * (r - 1) + 1)) this.set(x, y, z, id);
     }
   }
-  sphere(cx, cy, cz, r, id){
+  sphere(cx, cy, cz, r, id, hollow){
     const R = Math.ceil(r);
-    for(let y = cy - R; y <= cy + R; y++) for(let x = cx - R; x <= cx + R; x++) for(let z = cz - R; z <= cz + R; z++)
-      if((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2 <= r * r + 0.5) this.set(x, y, z, id);
+    for(let y = cy - R; y <= cy + R; y++) for(let x = cx - R; x <= cx + R; x++) for(let z = cz - R; z <= cz + R; z++){
+      const d2 = (x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2;
+      if(d2 <= r * r + 0.5 && (!hollow || d2 > (r - 1) * (r - 1) + 0.5)) this.set(x, y, z, id);
+    }
   }
-  // build order: bottom-up, each layer swept round the centre so a builder looks like it walks round the build
+  line(x1, y1, z1, x2, y2, z2, id){
+    const n = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1), Math.abs(z2 - z1));
+    for(let i = 0; i <= n; i++){ const t = n ? i / n : 0; this.set(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, z1 + (z2 - z1) * t, id); }
+  }
+  shift(dx, dz){                        // slide everything built so far; cells pushed outside the plot are dropped
+    const old = this.m; this.m = new Map();
+    for(const [k, v] of old){
+      const [x, y, z] = k.split(',').map(Number), nx = x + dx, nz = z + dz;
+      if(Math.abs(nx) <= BB_RANGE && Math.abs(nz) <= BB_RANGE) this.m.set(nx + ',' + y + ',' + nz, v);
+    }
+  }
+  get(x, y, z){ const c = this.m.get(Math.round(x) + ',' + Math.round(y) + ',' + Math.round(z)); return c ? c.id : 0; }
+  // build order: ground first, then bottom-up, each layer swept round the centre so a builder looks like it walks round the build
   list(){
     const out = [];
-    for(const [k, id] of this.m){ const [x, y, z] = k.split(',').map(Number); out.push({ x, y, z, id }); }
+    for(const [k, v] of this.m){ const [x, y, z] = k.split(',').map(Number); out.push({ x, y, z, id: v.id, f: v.f }); }
     return out.sort((a, b) => a.y - b.y || Math.atan2(a.z, a.x) - Math.atan2(b.z, b.x));
   }
 }
 
-const BB_GEN = {
-  house(b, ri, P){
-    const hw = ri(3, 4), hd = ri(3, 4), wh = ri(4, 5);
-    b.box(-hw, 1, -hd, hw, 1, hd, P.trim);
-    b.shell(-hw, 2, -hd, hw, wh, hd, P.wall);
-    for(const sx of [-hw, hw]) for(const sz of [-hd, hd]) b.box(sx, 1, sz, sx, wh, sz, P.trim);   // corner posts
-    b.del(0, 2, hd); b.del(0, 3, hd);                                                          // doorway
-    for(const s of [-2, 2]){ b.set(s, 3, hd, P.glass); b.set(s, 3, -hd, P.glass); }
-    for(const s of [-1, 1]){ b.set(-hw, 3, s, P.glass); b.set(hw, 3, s, P.glass); }
-    for(let k = 0; k <= Math.min(hw, hd) + 1; k++){                                            // stepped roof
-      const x1 = -hw - 1 + k, z1 = -hd - 1 + k, x2 = hw + 1 - k, z2 = hd + 1 - k;
-      if(x1 > x2 || z1 > z2) break;
-      b.box(x1, wh + 1 + k, z1, x2, wh + 1 + k, z2, P.roof);
+const bbHash = (x, y, z) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const bbAxisR = r => Math.floor(Math.sqrt(r * r + 1));             // distance of the ring cell on an axis for cyl(r, hollow)
+function bbRingPath(R){                                              // cells of the square ring of half-size R, clockwise from (R,0)
+  const out = [];
+  for(let z = 0; z <= R; z++) out.push([R, z]);
+  for(let x = R - 1; x >= -R; x--) out.push([x, R]);
+  for(let z = R - 1; z >= -R; z--) out.push([-R, z]);
+  for(let x = -R + 1; x <= R; x++) out.push([x, -R]);
+  for(let z = -R + 1; z < 0; z++) out.push([R, z]);
+  return out;
+}
+function bbPine(b, x, z, h, snow){
+  b.box(x, 2, z, x, 1 + h, z, 259);
+  for(let y = 3; y <= h + 3; y++){
+    const t = h + 3 - y, r = t === 0 ? 0 : t <= 2 ? 1 : 2;
+    for(let dx = -r; dx <= r; dx++) for(let dz = -r; dz <= r; dz++) if(Math.abs(dx) + Math.abs(dz) <= r + (r === 2 ? 0 : 0) && !(r === 2 && Math.abs(dx) === 2 && Math.abs(dz) === 2)) b.set(x + dx, y, z + dz, (snow && t === 0) ? 12 : 264);
+  }
+}
+function bbPalm(b, x, z, h){
+  b.box(x, 2, z, x, 1 + h, z, 260);
+  for(const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]){ b.set(x + dx, h + 2, z + dz, 265); b.set(x + dx * 2, h + 1, z + dz * 2, 265); }
+  b.set(x, h + 2, z, 265); b.set(x, h + 3, z, 265);
+}
+// Lawn, stone path to the front and (optional) bushes, flowers and lamp posts. Ground is free and never judged; bushes and lamps are optional extras.
+function bbGarden(b, P, ri, o){
+  o = o || {};
+  const g = o.ground == null ? P.ground : o.ground;
+  b.ground(() => {
+    if(o.path !== false) b.box(-1, 1, o.pz == null ? 4 : o.pz, 1, 1, 6, P.stone);
+    b.box(-6, 1, -6, 6, 1, 6, g);
+  });
+  b.extra(() => {
+    const cols = [212, 214, 221, 225, 213, 217];
+    if(o.corners !== false) for(const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]){
+      if(ri(0, 3) === 0) continue;
+      const x = sx * 5, z = sz * 5;
+      b.box(x, 2, z, x + sx, 2, z + sz, 7); b.set(x, 3, z, cols[ri(0, cols.length - 1)]); b.set(x + sx, 3, z + sz, 7);
     }
-    b.box(hw - 1, wh + 1, -hd + 1, hw - 1, wh + 4, -hd + 1, P.stone);                          // chimney
-    b.set(-1, 2, hd + 1, P.light); b.set(1, 2, hd + 1, P.light);
-    b.box(0, 1, hd + 1, 0, 1, BB_RANGE, P.stone);                                               // path
+    if(o.lamps !== false) for(const sx of [-2, 2]){ b.set(sx, 2, 6, 6); b.set(sx, 3, 6, 6); b.set(sx, 4, 6, P.light); }
+  });
+}
+
+const BB_GEN = {
+  house(b, ri, P, o){
+    const farm = !!o.farm, haunt = !!o.haunt;
+    const hw = farm ? 2 : ri(3, 4), hd = farm ? 2 : ri(3, 4), wh = ri(4, 5);
+    if(!farm) bbGarden(b, P, ri, { ground: o.ground });
+    b.box(-hw - 1, 1, -hd - 1, hw + 1, 1, hd + 1, P.stone);                                   // foundation and porch step
+    b.box(-hw, 1, -hd, hw, 1, hd, P.floor);                                                   // interior floor
+    b.walls(-hw, 2, -hd, hw, wh, hd, P.wall);
+    for(const sx of [-hw, hw]) for(const sz of [-hd, hd]) b.box(sx, 2, sz, sx, wh, sz, P.trim);   // corner posts
+    b.ring(-hw, -hd, hw, hd, wh + 1, P.trim); b.box(-hw + 1, wh + 1, -hd + 1, hw - 1, wh + 1, hd - 1, P.floor);   // ceiling beam and ceiling
+    b.del(0, 2, hd); b.del(0, 3, hd);                                                         // doorway
+    b.box(-1, 2, hd, -1, 3, hd, P.trim); b.box(1, 2, hd, 1, 3, hd, P.trim); b.set(0, 4, hd, P.trim);   // door frame
+    const gl = haunt ? P.light : P.glass;
+    for(const s of [-2, 2]){ if(Math.abs(s) < hw){ b.set(s, 3, hd, gl); b.set(s, 3, -hd, gl); } }
+    for(const s of [-1, 1]){ b.set(-hw, 3, s, gl); b.set(hw, 3, s, gl); }
+    // gabled roof, ridge along x, two blocks thick so the steps join face to face; gable ends filled with wall
+    const base = wh + 2;
+    for(let k = 0; k <= hd + 1; k++){
+      const zr = hd + 1 - k, y = base + k;
+      for(const yy of (k ? [y, y - 1] : [y])){ b.box(-hw - 1, yy, zr, hw + 1, yy, zr, P.roof); b.box(-hw - 1, yy, -zr, hw + 1, yy, -zr, P.roof); }
+      if(zr - 1 >= 0) for(const sx of [-hw, hw]) b.box(sx, wh + 1 + k, -(zr - 1), sx, wh + 1 + k, zr - 1, P.wall);
+    }
+    b.box(-hw - 1, base + hd + 1, 0, hw + 1, base + hd + 1, 0, P.trim);                      // ridge cap
+    b.box(hw - 1, wh + 1, -hd + 1, hw - 1, wh + 5, -hd + 1, P.stone);                         // chimney
+    b.set(hw - 1, wh + 6, -hd + 1, P.stone); b.extra(() => { b.set(hw - 1, wh + 7, -hd + 1, 166); b.set(hw - 1, wh + 9, -hd + 2, 31); });
+    b.box(-2, 2, hd + 2, -2, 3, hd + 2, P.trim); b.box(2, 2, hd + 2, 2, 3, hd + 2, P.trim);  // porch posts and roof
+    b.box(-2, 4, hd + 1, 2, 4, hd + 2, P.trim);
+    b.extra(() => {
+      b.set(-hw + 1, 2, -hd + 1, 30); b.set(-hw + 1, 3, -hd + 1, 30); b.set(-hw + 2, 2, -hd + 1, 18); b.set(hw - 2, 2, -hd + 1, 19);   // bookshelf, table, furnace
+      b.set(0, wh, 0, P.light);                                                                  // ceiling lamp
+      for(const s of [-2, 2]) if(Math.abs(s) < hw) b.set(s, 2, hd + 1, P.accent);              // window flowers
+    });
+    if(haunt){
+      b.walls(-hw, 2, -hd, -hw + 2, wh + 3, -hd + 2, P.wall);                                    // crooked turret
+      b.box(-hw - 1, wh + 4, -hd - 1, -hw + 3, wh + 4, -hd + 3, P.roof); b.box(-hw, wh + 5, -hd, -hw + 2, wh + 5, -hd + 2, P.roof); b.box(-hw + 1, wh + 6, -hd + 1, -hw + 1, wh + 7, -hd + 1, P.roof);
+      b.extra(() => {
+        for(const [x, z] of [[-2, 5], [2, 5], [3, 6], [-3, 6]]) b.set(x, 2, z, 39);               // pumpkins along the path
+        b.box(5, 2, -5, 5, 5, -5, 262); b.line(5, 4, -5, 3, 6, -5, 262); b.line(5, 5, -5, 6, 7, -5, 262);   // dead tree
+        for(const x of [-5, -3]){ b.box(x, 2, 3, x, 3, 3, 222); b.set(x, 4, 3, 223); }            // tombstones
+      });
+    }
+    if(farm){
+      b.shift(-2, -2);
+      bbGarden(b, P, ri, { ground: o.ground, pz: 99, lamps: false });
+      b.ground(() => { for(let x = 2; x <= 6; x++) for(let z = -6; z <= 3; z++) b.set(x, 1, z, 2); });   // tilled soil
+      b.extra(() => {
+        for(let x = 2; x <= 6; x += 2) for(let z = -5; z <= 2; z++) b.set(x, 2, z, ((x / 2 + z) & 1) ? 163 : 35);    // crop rows
+        b.box(-4, 2, 4, -3, 3, 5, 229); b.box(-4, 4, 4, -4, 4, 4, 229);                       // hay bales
+        b.box(4, 2, 5, 4, 4, 5, 6); b.box(3, 4, 5, 5, 4, 5, 8); b.set(4, 5, 5, 39); b.set(3, 5, 5, 229);   // scarecrow
+        for(const z of [-6, 3]) for(const x of [1, 7]) if(x <= 6) b.set(x, 2, z, 6);
+      });
+    }
   },
-  castle(b, ri, P){
+  castle(b, ri, P, o){
+    bbGarden(b, P, ri, { corners: false, lamps: false, pz: 5 });
     const th = ri(11, 14), wh = ri(6, 7), kh = th + 3;
-    b.shell(-4, 1, -4, 4, wh, 4, P.wall);
+    b.box(-3, 1, -3, 3, 1, 3, P.stone);                                                       // courtyard
+    b.walls(-4, 2, -4, 4, wh, 4, P.wall);
+    b.ring(-3, -3, 3, 3, wh, P.stone);                                                       // wall walk
     for(let i = -4; i <= 4; i += 2){ b.set(i, wh + 1, -4, P.trim); b.set(i, wh + 1, 4, P.trim); b.set(-4, wh + 1, i, P.trim); b.set(4, wh + 1, i, P.trim); }
-    for(let x = -1; x <= 1; x++) for(let y = 1; y <= 3; y++) b.del(x, y, 4);                  // gate
+    for(let x = -1; x <= 1; x++) for(let y = 2; y <= 4; y++) b.del(x, y, 4);                  // gate
+    b.box(-2, 2, 4, -2, 5, 4, P.trim); b.box(2, 2, 4, 2, 5, 4, P.trim); b.box(-2, 5, 4, 2, 5, 4, P.trim);
+    for(let x = -1; x <= 1; x++) b.set(x, 4, 4, 216);                                         // raised portcullis
+    b.box(-1, 1, 5, 1, 1, 6, 8);                                                              // drawbridge
+    b.extra(() => {
+      for(const sx of [-2, 2]){ b.box(sx, 3, 5, sx, 5, 5, P.accent); b.box(sx, 2, 6, sx, 3, 6, 6); b.set(sx, 4, 6, P.light); }   // banners and gate lamps
+      b.set(-3, 2, 2, P.light); b.set(3, 2, 2, P.light);
+    });
     for(const sx of [-4, 4]) for(const sz of [-4, 4]){
-      b.cyl(sx, sz, 2, 1, th, P.wall, true);
+      b.cyl(sx, sz, 2, 2, th, P.wall, true);
       b.cyl(sx, sz, 2, th + 1, th + 1, P.trim, true);
       b.cyl(sx, sz, 2, th + 2, th + 2, P.roof, false); b.cyl(sx, sz, 1, th + 3, th + 3, P.roof, false);
-      b.set(sx, th + 4, sz, P.accent);
-      b.set(sx + (sx > 0 ? 2 : -2), th - 2, sz, P.glass);
+      b.box(sx, th + 4, sz, sx, th + 5, sz, P.trim); b.set(sx, th + 6, sz, P.accent);
+      for(const y of [5, th - 3]){ b.set(sx + (sx > 0 ? 2 : -2), y, sz, P.glass); b.set(sx, y, sz + (sz > 0 ? 2 : -2), P.glass); }
     }
-    b.box(-3, 1, -3, 3, 1, 3, P.stone);
-    b.cyl(0, 0, 2, 2, kh, P.stone, true);
+    b.cyl(0, 0, 2, 2, kh, P.stone, true); b.del(0, 2, 2); b.del(0, 3, 2);                     // keep with its own door
+    for(const y of [kh - 6, kh - 2]) for(const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) if(!(dx === 0 && dz === 2 && y < 5)) b.set(dx, y, dz, P.glass);
     b.cyl(0, 0, 2, kh + 1, kh + 1, P.roof, false); b.cyl(0, 0, 1, kh + 2, kh + 2, P.roof, false);
-    b.box(0, kh + 3, 0, 0, kh + 6, 0, P.trim); b.box(1, kh + 5, 0, 2, kh + 6, 0, P.accent);   // flagpole and flag
-    b.set(0, 2, 2, P.light);
+    b.box(0, kh + 3, 0, 0, kh + 7, 0, P.trim); b.box(1, kh + 6, 0, 3, kh + 7, 0, P.accent);   // flagpole and flag
+    b.extra(() => b.set(0, 2, 0, P.light));
+    if(o.wide){                                                                               // fortress: low outer wall with its own gate
+      b.walls(-6, 2, -6, 6, 4, 6, P.stone);
+      for(let i = -6; i <= 6; i += 2){ b.set(i, 5, -6, P.stone); b.set(i, 5, 6, P.stone); b.set(-6, 5, i, P.stone); b.set(6, 5, i, P.stone); }
+      for(let x = -1; x <= 1; x++) for(let y = 2; y <= 3; y++) b.del(x, y, 6);
+      for(const sx of [-4, 4]) for(const sz of [-4, 4]){ b.cyl(sx, sz, 2, 2, th, P.wall, true); }
+    }
   },
-  lighthouse(b, ri, P){
+  lighthouse(b, ri, P, o){
+    if(o.wizard){
+      b.ground(() => { b.cyl(0, 0, 5, 1, 1, 59, false); b.box(-6, 1, -6, 6, 1, 6, P.ground); });
+      b.cyl(0, 0, 4, 2, 2, 3, false);                                                          // rocky base
+      for(let y = 3; y <= 10; y++) b.cyl(0, 0, 3, y, y, (y % 4 === 3) ? 44 : P.wall, true);   // lower tower
+      b.del(0, 3, 3); b.del(0, 4, 3); b.set(0, 5, 3, P.trim);
+      b.cyl(0, 0, 5, 11, 11, 8, false); b.cyl(0, 0, 5, 12, 12, 8, true);                       // balcony and rail
+      for(let y = 12; y <= 18; y++) b.cyl(0, 0, 2, y, y, (y === 15) ? P.accent : P.wall, true);
+      for(const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]){ b.set(dx, 15, dz, P.glass); b.set(dx, 16, dz, P.glass); }
+      for(const y of [6, 8]) for(const [dx, dz] of [[3, 0], [-3, 0], [0, -3]]) b.set(dx, y, dz, P.glass);
+      b.cyl(0, 0, 5, 19, 19, 225, false);                                                      // hat brim
+      b.cyl(0, 0, 3, 20, 20, 214, false); b.cyl(0, 0, 3, 21, 22, 225, false); b.cyl(0, 0, 2, 23, 24, 225, false); b.cyl(0, 0, 1, 25, 26, 225, false); b.set(0, 27, 0, 214);
+      b.extra(() => {
+        b.box(5, 2, 5, 5, 7, 5, 6); b.sphere(5, 9, 5, 1.5, P.light);                          // glowing staff
+        for(const [x, y, z] of [[2, 22, 1], [-2, 23, -1], [1, 24, -2], [-1, 21, 2]]) b.set(x, y, z, 214);   // stars on the hat
+        b.set(0, 13, 0, P.light); b.set(0, 6, 0, P.light);
+      });
+      return;
+    }
     const h = ri(14, 18);
-    for(let y = 1; y <= h; y++) b.cyl(0, 0, 3, y, y, (Math.floor((y - 1) / 3) & 1) ? P.accent : 211, true);
-    b.del(0, 1, 3); b.del(0, 2, 3);
-    b.cyl(0, 0, 4, h + 1, h + 1, P.trim, false);
-    b.cyl(0, 0, 4, h + 2, h + 2, P.trim, true);
-    b.sphere(0, h + 3, 0, 1.6, P.light);
-    b.cyl(0, 0, 2, h + 5, h + 5, P.accent, false); b.cyl(0, 0, 1, h + 6, h + 6, P.accent, false); b.set(0, h + 7, 0, P.accent);
-    b.box(-6, 1, -1, -4, 1, 1, P.stone);
+    b.ground(() => {
+      b.cyl(0, 0, 5, 1, 1, 3, false);
+      b.box(-6, 1, -6, 6, 1, 6, 219);                                                          // sea
+      for(let i = 0; i < 10; i++){ const x = ri(-6, 6), z = ri(-6, 6); if(Math.hypot(x, z) > 5) b.set(x, 1, z, 213); }
+    });
+    b.cyl(0, 0, 4, 2, 2, 4, false);                                                            // rocky island
+    b.extra(() => { b.box(-5, 2, 3, -5, 2, 3, 3); b.sphere(4, 2, -3, 1.5, 3); b.sphere(-4, 2, -4, 1.2, 4); });
+    for(let y = 3; y <= h; y++){
+      const r = 3 - ((y - 3) / h) * 1.2;
+      b.cyl(0, 0, r, y, y, (Math.floor((y - 3) / 3) & 1) ? P.accent : 211, true);
+    }
+    b.del(0, 3, 3); b.del(0, 4, 3); b.set(0, 5, 3, P.trim);
+    for(let y = 7, i = 0; y < h - 1; y += 4, i++){ const r = 3 - ((y - 3) / h) * 1.2, d = bbAxisR(r); const [dx, dz] = [[d, 0], [0, d], [-d, 0], [0, -d]][i % 4]; b.set(dx, y, dz, P.glass); b.set(dx, y + 1, dz, P.glass); }
+    b.cyl(0, 0, 4, h + 1, h + 1, P.trim, false); b.cyl(0, 0, 4, h + 2, h + 2, P.glass, true);   // gallery and glass rail
+    b.cyl(0, 0, 2, h + 2, h + 4, P.glass, true); b.box(0, h + 2, 0, 0, h + 3, 0, P.light); b.set(0, h + 4, 0, P.light);
+    b.cyl(0, 0, 3, h + 5, h + 5, P.accent, false); b.cyl(0, 0, 2, h + 6, h + 6, P.accent, false); b.cyl(0, 0, 1, h + 7, h + 7, P.accent, false); b.set(0, h + 8, 0, 197);
+    b.box(-1, 2, 4, 1, 2, 6, 8);                                                               // pier
+    b.extra(() => { b.set(-1, 3, 6, 6); b.set(1, 3, 6, 6); b.set(-1, 4, 6, P.light); b.set(1, 4, 6, P.light); });
   },
-  pyramid(b, ri, P){
-    for(let k = 0; k <= 6; k++) b.box(-6 + k, 1 + k, -6 + k, 6 - k, 1 + k, 6 - k, (k % 3 === 2) ? P.accent : P.wall);
-    b.set(0, 8, 0, 197); b.set(0, 9, 0, 196);
-    b.del(0, 1, 6); b.del(0, 2, 6);
+  pyramid(b, ri, P, o){
+    b.ground(() => { b.box(-6, 1, -6, 6, 1, 6, P.ground); });
+    if(o.temple){
+      const tiers = [[5, 2, 3], [4, 4, 5], [3, 6, 7]];                                          // half-size, first y, last y
+      for(const [r, y0, y1] of tiers) for(let y = y0; y <= y1; y++){ const id = (y === y1) ? P.accent : P.wall; b.ring(-r, -r, r, r, y, id); b.ring(-r + 1, -r + 1, r - 1, r - 1, y, id); }
+      b.box(-2, 7, -2, 2, 7, 2, P.wall);
+      for(let z = 6; z >= 1; z--) b.box(-1, 2, z, 1, 2 + (6 - z), z, P.trim);                  // front staircase wedge
+      for(const sx of [-2, 2]) for(const sz of [-2, 2]) b.box(sx, 8, sz, sx, 11, sz, 190);   // shrine pillars
+      b.box(-3, 12, -3, 3, 12, 3, P.roof); b.box(-2, 13, -2, 2, 13, 2, P.accent); b.box(0, 14, 0, 0, 15, 0, 197); b.set(0, 16, 0, P.light);
+      b.set(0, 8, 0, 197); b.set(0, 9, 0, P.light);
+      for(const sx of [-5, 5]) for(const sz of [-5, 5]){ b.box(sx, 4, sz, sx, 4, sz, 190); b.set(sx, 5, sz, 160); b.set(sx, 6, sz, P.light); }   // corner braziers
+      b.extra(() => { for(const sx of [-1, 1]){ b.box(sx * 3, 2, 6, sx * 3, 5, 6, 190); b.set(sx * 3, 6, 6, P.accent); } for(const x of [-4, 4]) bbPalm(b, x, -6 + 1, 5); });
+      return;
+    }
+    for(let k = 0; k <= 5; k++){
+      const r = 6 - k, y = 2 + k, id = (k % 3 === 2) ? P.accent : P.wall;
+      if(r <= 1){ b.box(-r, y, -r, r, y, r, id); continue; }
+      b.ring(-r, -r, r, r, y, id); b.ring(-r + 1, -r + 1, r - 1, r - 1, y, id);
+    }
+    b.set(0, 8, 0, 197); b.set(0, 9, 0, 197); b.set(0, 10, 0, P.light);
+    b.box(-1, 1, 4, 1, 1, 6, P.stone);                                                         // entrance path
+    b.box(-3, 1, -3, 3, 1, 3, P.stone); b.extra(() => { b.set(0, 2, 0, 197); b.set(-2, 2, 0, 197); b.set(2, 2, 0, 197); b.set(0, 3, 0, P.light); });
+    for(let z = 4; z <= 6; z++){ b.del(0, 2, z); b.del(0, 3, z); }                              // doorway through the wall
+    b.extra(() => { for(const sx of [-1, 1]){ b.box(sx * 3, 2, 6, sx * 3, 4, 6, 190); b.set(sx * 3, 5, 6, 197); } });
   },
-  tree(b, ri, P){
-    const h = ri(9, 13);
-    b.sphere(0, h + 2, 0, 4.2, 7);
-    b.sphere(4, h - 2, 0, 2, 7); b.sphere(-4, h - 1, 1, 2, 7);
-    for(let n = 0; n < 8; n++){ const x = ri(-3, 3), z = ri(-3, 3); if(b.has(x, h - 1, z) && !b.has(x, h - 2, z)) b.set(x, h - 2, z, 38); }   // melons hanging below the canopy
-    b.box(0, 1, 0, 0, h + 1, 0, 6);
-    b.set(-1, 1, 0, 6); b.set(1, 1, 0, 6); b.set(0, 1, -1, 6); b.set(0, 1, 1, 6);              // roots
-    b.box(1, h - 3, 0, 3, h - 3, 0, 6); b.box(-3, h - 2, 0, -1, h - 2, 1, 6);                   // branches
-    b.box(-3, 5, -3, 3, 5, 3, P.trim);                                                         // platform round the trunk
-    b.shell(-3, 6, -3, 3, 6, 3, P.wall); b.set(0, 6, 0, 6);
+  tree(b, ri, P, o){
+    const house = !!o.house, magic = !!o.magic;
+    const h = house ? ri(15, 17) : ri(10, 13);
+    const leaf = magic ? 168 : 7, leaf2 = magic ? 225 : 263, log = magic ? 262 : 6;
+    b.ground(() => b.box(-6, 1, -6, 6, 1, 6, P.ground));
+    b.box(-1, 1, 0, 1, h + 1, 0, log); b.box(0, 1, -1, 0, h + 1, 1, log);                      // plus-shaped trunk
+    b.box(-1, 1, -1, 1, 2, 1, log);                                                            // flared base
+    for(const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) b.set(dx, 1, dz, log);           // roots
+    const blobs = [[0, h + 2, 0, 4.3], [3, h, 1, 3], [-3, h - 1, -1, 3], [1, h - 1, -3, 2.6], [-1, h, 3, 2.6]];
+    for(const [x, y, z, r] of blobs){
+      const R = Math.ceil(r);
+      for(let yy = y - R; yy <= y + R; yy++) for(let xx = x - R; xx <= x + R; xx++) for(let zz = z - R; zz <= z + R; zz++)
+        if((xx - x) ** 2 + (yy - y) ** 2 + (zz - z) ** 2 <= r * r + 0.5) b.set(xx, yy, zz, bbHash(xx, yy, zz) < 0.15 ? leaf2 : leaf);
+    }
+    b.line(1, h - 3, 0, 3, h - 1, 0, log); b.line(-1, h - 3, 0, -3, h - 2, -1, log);           // branches
+    if(house) b.box(0, 1, 0, 0, h + 1, 0, log);
+    b.extra(() => {
+      for(let n = 0; n < 9; n++){ const x = ri(-3, 3), z = ri(-3, 3); for(let y = h + 1; y >= h - 3; y--) if(b.has(x, y, z) && !b.has(x, y - 1, z)){ b.set(x, y - 1, z, magic ? P.light : 38); break; } }
+      for(const [x, z] of [[-4, 3], [4, -4], [5, 4]]){ b.box(x, 2, z, x, 3, z, 31); b.box(x - 1, 4, z - 1, x + 1, 4, z + 1, magic ? 164 : 32); b.set(x, 5, z, 31); }
+    });
+    if(house){
+      const path = bbRingPath(4);
+      for(let i = 0; i < 12; i++){ const [x, z] = path[i]; b.set(x, 2 + Math.floor(i / 2), z, 8); }   // stairs spiralling up round the trunk
+      b.box(-3, 7, -3, 3, 7, 3, 8); b.ring(-3, -3, 3, 3, 8, P.trim); b.del(0, 8, 3);            // platform with railing
+      b.walls(-2, 8, -2, 2, 10, 2, P.wall);
+      b.box(-1, 8, 0, 1, 10, 0, log); b.box(0, 8, -1, 0, 10, 1, log);
+      b.del(0, 8, 2); b.del(0, 9, 2); b.set(0, 10, 2, P.trim);
+      for(const [dx, dz] of [[2, 0], [-2, 0], [0, -2], [1, 2], [-1, 2]]) b.set(dx, 9, dz, P.glass);
+      b.ring(-3, -3, 3, 3, 11, P.roof); b.ring(-2, -2, 2, 2, 12, P.roof); b.box(-1, 13, -1, 1, 13, 1, P.roof); b.set(0, 14, 0, P.accent);
+      b.extra(() => { b.set(-2, 8, 2, P.light); b.set(2, 8, 2, P.light); b.set(-2, 9, -1, 30); b.set(1, 8, -1, 18); });
+    }
+    if(magic) b.extra(() => { for(let i = 0; i < 7; i++){ const x = ri(-4, 4), z = ri(-4, 4); b.set(x, 2, z, [164, 221, 214, 225][i % 4]); } });
   },
-  rocket(b, ri, P){
-    const bh = ri(11, 14);
-    b.box(-5, 1, -5, 5, 1, 5, 222);
-    for(let y = 2; y <= bh; y++) b.cyl(0, 0, 2, y, y, (y % 5 === 0) ? 212 : 211, false);
-    b.cyl(0, 0, 2, bh + 1, bh + 1, 212, false); b.cyl(0, 0, 1, bh + 2, bh + 2, 212, false); b.set(0, bh + 3, 0, 212); b.set(0, bh + 4, 0, 196);
-    for(const [wx, wz] of [[0, 2], [0, -2], [2, 0], [-2, 0]]) b.set(wx, bh - 4, wz, P.glass);
+  rocket(b, ri, P, o){
+    const bh = ri(11, 14), mis = !!o.mission;
+    b.ground(() => { b.cyl(0, 0, 3, 1, 1, 216, false); b.cyl(0, 0, 5, 1, 1, 214, false); b.box(-6, 1, -6, 6, 1, 6, mis ? 166 : 222); });
+    const body = 211, band = mis ? 214 : P.accent;
+    b.cyl(0, 0, 1, 2, 2, 198, false); b.cyl(0, 0, 2, 2, 2, 216, true);                         // engine bell
+    for(let y = 3; y <= bh; y++) b.cyl(0, 0, 2, y, y, (y % 5 === 0) ? band : body, true);
+    b.cyl(0, 0, 2, bh + 1, bh + 1, band, false); b.cyl(0, 0, 1, bh + 2, bh + 2, band, false); b.box(0, bh + 3, 0, 0, bh + 4, 0, band); b.set(0, bh + 5, 0, 196);
+    for(const y of [bh - 3, bh - 7]) for(const [wx, wz] of [[0, 2], [0, -2], [2, 0], [-2, 0]]) b.set(wx, y, wz, 9);
     for(const [ax, az] of [[1, 0], [-1, 0], [0, 1], [0, -1]]){
-      for(let k = 0; k < 5; k++) b.set(ax * 3, 2 + k, az * 3, 212);
-      for(let k = 0; k < 2; k++) b.set(ax * 4, 2 + k, az * 4, 212);
+      for(let k = 0; k < 6; k++) b.set(ax * 3, 3 + k, az * 3, band);
+      for(let k = 0; k < 3; k++) b.set(ax * 4, 3 + k, az * 4, band);
+      b.set(ax * 5, 2, az * 5, band);
     }
-    b.cyl(0, 0, 1, 1, 1, 195, false);
+    b.box(-5, 2, -1, -4, 2, 1, 222);                                                           // launch tower
+    for(const [x, z] of [[-5, -1], [-5, 1], [-4, -1], [-4, 1]]) b.box(x, 2, z, x, bh - 2, z, 198);
+    for(let y = 4; y <= bh - 2; y += 3) b.box(-5, y, -1, -4, y, 1, 222);
+    b.box(-3, bh - 5, 0, -3, bh - 5, 0, 222);
+    b.extra(() => {
+      for(const [x, z, r, id] of [[3, 3, 1.6, 31], [-3, 3, 1.4, 166], [3, -3, 1.4, 31], [0, 4, 1.2, 166]]) b.sphere(x, 2, z, r, id);
+      if(mis){
+        b.sphere(4, 1, -4, 2.6, 9, true); b.set(4, 2, -4, 196);                                // moon-base dome
+        b.box(-4, 2, 4, -4, 6, 4, 6); b.box(-3, 5, 4, -2, 6, 4, 32);                           // flag
+        b.set(5, 2, 2, 165); b.set(-5, 2, -4, 165);
+      }
+    });
   },
-  robot(b, ri, P){
-    b.box(-3, 1, -2, -1, 1, 2, 223); b.box(1, 1, -2, 3, 1, 2, 223);                           // feet
-    b.box(-2, 2, -1, -1, 3, 1, 222); b.box(1, 2, -1, 2, 3, 1, 222);                           // legs
-    b.box(-3, 4, -2, 3, 9, 2, 222);                                                            // torso
-    b.box(-1, 6, 2, 1, 8, 2, P.accent); b.set(-2, 8, 2, 196); b.set(2, 8, 2, 196);            // chest panel and lights
-    b.box(-5, 5, -1, -4, 9, 1, 223); b.box(4, 5, -1, 5, 9, 1, 223);                           // arms
-    b.box(-5, 4, -1, -4, 4, 1, P.accent); b.box(4, 4, -1, 5, 4, 1, P.accent);                 // hands
-    b.box(-2, 10, -2, 2, 13, 2, 223);                                                          // head
-    b.set(-1, 12, 3, 212); b.set(1, 12, 3, 212); b.box(-1, 11, 3, 1, 11, 3, 216);            // eyes and mouth stand proud of the face
-    b.box(0, 14, 0, 0, 16, 0, 222); b.set(0, 17, 0, 196);                                      // antenna
-  },
-  ship(b, ri, P){
-    b.box(-6, 1, -6, 6, 1, 6, 33);
-    b.box(-1, 2, -4, 1, 2, 4, 189);
-    b.shell(-2, 3, -5, 2, 4, 5, 189); b.box(-1, 3, -4, 1, 3, 4, 8);
-    b.box(-1, 3, 6, 1, 4, 6, 189); b.shell(-2, 5, -5, 2, 6, -3, 189);
-    b.box(0, 3, 0, 0, 15, 0, 262);
-    b.box(-4, 6, 0, 4, 6, 0, 262); b.box(-4, 12, 0, 4, 12, 0, 262);
-    b.box(-3, 7, 1, 3, 11, 1, 31); b.box(-2, 13, 1, 2, 15, 1, 31);
-    b.box(1, 15, 0, 3, 15, 0, 212);
-    b.set(0, 5, -4, 196);
-  },
-  snowman(b, ri, P){
-    b.sphere(0, 4, 0, 4, 12); b.sphere(0, 9, 0, 3, 12); b.sphere(0, 13, 0, 2.2, 12);
-    b.set(-1, 13, 2, 36); b.set(1, 13, 2, 36); b.set(0, 13, 3, 160);                          // eyes, carrot nose
-    b.set(0, 9, 3, 36); b.set(0, 4, 4, 36);                                                    // coal buttons
-    b.cyl(0, 0, 2, 11, 11, 32, true); b.set(2, 10, 2, 32); b.set(2, 9, 2, 32);                 // scarf
-    b.box(-2, 16, -2, 2, 16, 2, 216); b.box(-1, 17, -1, 1, 19, 1, 216);                       // top hat
-    for(let k = 1; k <= 3; k++){ b.set(3 + k, 9 + k, 0, 6); b.set(-3 - k, 9 + k, 0, 6); }     // stick arms
-  },
-  mushroom(b, ri, P){
-    const h = ri(5, 7);
-    b.box(-1, 1, -1, 1, h, 1, 211);
-    for(let y = h; y <= h + 5; y++) for(let x = -5; x <= 5; x++) for(let z = -5; z <= 5; z++){
-      const dy = y - h, d2 = x * x + z * z + dy * dy * 1.6;
-      if(d2 <= 30) b.set(x, y, z, (d2 >= 24 && ((x * 3 + z * 5 + y * 7) % 4 === 0)) ? 31 : 32);
+  robot(b, ri, P, o){
+    const mech = !!o.mech, body = mech ? 222 : 223, dark = 216, acc = P.accent, lamp = P.light;
+    b.ground(() => { b.box(-6, 1, -6, 6, 1, 6, 222); b.cyl(0, 0, 5, 1, 1, 223, false); });
+    b.box(-3, 2, -2, -1, 2, 2, dark); b.box(1, 2, -2, 3, 2, 2, dark);                          // feet
+    b.box(-2, 3, -1, -1, 5, 1, body); b.box(1, 3, -1, 2, 5, 1, body);                          // legs
+    b.set(-2, 4, 2, acc); b.set(2, 4, 2, acc);                                                 // knee lights
+    b.box(-2, 6, -1, 2, 6, 1, dark);                                                           // hips
+    b.box(-3, 7, -2, 3, 12, 2, body);                                                          // torso
+    b.box(-2, 9, 3, 2, 11, 3, acc); b.set(-1, 10, 3, lamp); b.set(1, 10, 3, lamp); b.set(0, 10, 3, dark);
+    for(let x = -2; x <= 2; x++) b.set(x, 8, 3, (x & 1) ? dark : body);                        // vents
+    b.box(-2, 8, -3, 2, 11, -3, dark); b.set(0, 10, -3, lamp);                                 // backpack core
+    b.box(-5, 11, -1, -4, 12, 1, acc); b.box(4, 11, -1, 5, 12, 1, acc);                        // shoulder pads
+    b.box(-5, 8, -1, -4, 10, 1, body); b.box(4, 8, -1, 5, 10, 1, body);                        // upper arms
+    if(mech){
+      b.box(-6, 5, -1, -5, 8, 1, dark); b.box(5, 5, -1, 6, 8, 1, dark);
+      b.line(-5, 6, 2, -5, 6, 6, dark); b.line(5, 6, 2, 5, 6, 6, dark);                        // arm cannons
+      b.set(-5, 6, 6, lamp); b.set(5, 6, 6, lamp);
+      b.set(-3, 13, 0, acc); b.set(3, 13, 0, acc); b.box(-1, 13, -3, 1, 14, -3, dark);
+    } else {
+      b.box(-5, 5, -1, -5, 7, 1, body); b.box(5, 5, -1, 5, 7, 1, body);                        // forearms
+      b.box(-5, 4, -1, -5, 4, 1, acc); b.box(5, 4, -1, 5, 4, 1, acc);                          // hands
+      b.set(-5, 3, -1, dark); b.set(-5, 3, 1, dark); b.set(5, 3, -1, dark); b.set(5, 3, 1, dark);
     }
-    b.set(0, h + 6, 0, 31);
+    b.box(-1, 13, -1, 1, 13, 1, dark);                                                         // neck
+    b.box(-2, 14, -2, 2, 17, 2, body);                                                         // head
+    b.box(-2, 15, 3, 2, 16, 3, mech ? 9 : acc); b.set(-1, 16, 3, lamp); b.set(1, 16, 3, lamp); b.box(-1, 14, 3, 1, 14, 3, dark);   // visor, eyes, mouth
+    b.set(-3, 15, 0, acc); b.set(-3, 16, 0, acc); b.set(3, 15, 0, acc); b.set(3, 16, 0, acc);  // ears
+    b.box(0, 18, 0, 0, 20, 0, dark); b.set(0, 21, 0, lamp);                                    // antenna
+    if(mech){ b.set(-2, 18, 0, acc); b.set(2, 18, 0, acc); b.set(-2, 19, 0, acc); b.set(2, 19, 0, acc); }
+    b.extra(() => { for(const [x, z] of [[-5, 4], [5, 4], [-5, -5], [5, -5]]) b.set(x, 2, z, lamp); });
   },
-  windmill(b, ri, P){
-    const th = ri(10, 12), hy = th - 1;
-    for(let y = 1; y <= th; y++) b.cyl(0, 0, y <= 6 ? 3 : 2, y, y, (y % 4 === 0) ? P.accent : P.wall, true);
-    b.del(0, 1, 3); b.del(0, 2, 3);
-    b.cyl(0, 0, 3, th + 1, th + 1, P.roof, false); b.cyl(0, 0, 2, th + 2, th + 2, P.roof, false); b.cyl(0, 0, 1, th + 3, th + 3, P.roof, false); b.set(0, th + 4, 0, P.roof);
-    b.set(0, hy, 2, 6); b.box(0, hy - 5, 3, 0, hy + 5, 3, 8); b.box(-5, hy, 3, 5, hy, 3, 8);   // shaft and the four spokes
-    for(let k = 2; k <= 5; k++){ b.set(1, hy + k, 3, 31); b.set(-1, hy - k, 3, 31); b.set(k, hy - 1, 3, 31); b.set(-k, hy + 1, 3, 31); }
-    b.box(-3, 1, 5, 3, 1, 6, P.stone);
-  },
-  volcano(b, ri, P){
-    const rr = y => 6 - Math.floor((y - 1) / 2);
-    for(let y = 1; y <= 8; y++) b.cyl(0, 0, rr(y), y, y, y > 5 ? 222 : 3, false);
-    for(let y = 9; y <= 10; y++) b.cyl(0, 0, 2, y, y, 222, true);
-    b.cyl(0, 0, 1, 8, 8, 217, false); b.cyl(0, 0, 1, 9, 9, 195, false);
-    for(const a of [0.3, 1.7, 3.4, 5.0]){ const stop = ri(2, 5); for(let y = 8; y >= stop; y--) b.set(rr(y) * Math.cos(a), y, rr(y) * Math.sin(a), (y % 2) ? 217 : 212); }
-    b.sphere(0, 13, 0, 1.6, 165); b.sphere(1, 16, 0, 1.8, 166);
-  },
-  sculpture(b, ri, P){
-    const cols = [P.wall, P.roof, P.accent, P.trim, P.light], n = ri(4, 6);
-    for(let k = 0; k < n; k++){
-      const x = ri(-5, 5), z = ri(-5, 5), h = ri(4, 14), id = cols[ri(0, cols.length - 1)];
-      if(ri(0, 1)) b.box(x, 1, z, x + ri(0, 1), h, z + ri(0, 1), id); else b.sphere(x, ri(3, h), z, ri(1, 3), id);
+  ship(b, ri, P, o){
+    const yacht = !!o.yacht;
+    const W = z => z >= 6 ? 0 : z >= 5 ? 1 : z >= 3 ? 2 : z <= -6 ? 2 : 3;
+    const hull = yacht ? 211 : 189, deck = 8, rail = yacht ? 213 : 262;
+    b.ground(() => { b.box(-6, 1, -6, 6, 1, 6, 219); for(let i = 0; i < 12; i++){ const x = ri(-6, 6), z = ri(-6, 6); if(Math.abs(x) > 3 || Math.abs(z) > 5) b.set(x, 1, z, 213); } });
+    for(let z = -6; z <= 6; z++){
+      const w = W(z);
+      b.box(-Math.max(0, w - 1), 2, z, Math.max(0, w - 1), 2, z, hull);                       // keel
+      b.box(-w, 3, z, w, 3, z, deck);                                                          // deck
+      b.set(-w, 3, z, hull); b.set(w, 3, z, hull);
+      b.set(-w, 4, z, hull); b.set(w, 4, z, hull);
+      if(z & 1){ b.set(-w, 5, z, rail); b.set(w, 5, z, rail); }                                // railing
     }
-    b.box(-1, 1, -1, 1, 2, 1, P.stone);
+    b.set(0, 4, 6, hull); b.line(0, 4, 5, 0, 6, 6, rail);                                       // bow and bowsprit
+    if(yacht){
+      b.box(0, 4, 0, 0, 15, 0, 31); b.line(0, 4, -5, 0, 4, -1, 213);
+      for(let y = 5; y <= 14; y++){ const len = Math.round((14 - y) * 0.45) + 1; for(let z = -len; z <= -1; z++) b.set(1, y, z, 31); }
+      for(let y = 5; y <= 11; y++){ const len = Math.round((12 - y) * 0.35) + 1; for(let z = 1; z <= len; z++) b.set(1, y, z, 213); }
+      b.box(-1, 4, -3, 1, 5, -2, 211); b.box(-1, 4, -3, 1, 4, -3, 9); b.set(0, 16, 0, 214); b.box(0, 15, 0, 1, 16, 0, 212);
+      b.extra(() => { b.set(2, 4, 1, 212); b.set(-2, 4, 1, 212); b.set(0, 4, 4, P.light); });
+    } else {
+      b.box(-W(-5), 4, -6, W(-5), 4, -3, deck);                                                // raised stern deck
+      b.walls(-2, 5, -6, 2, 6, -4, 189); b.box(-2, 7, -6, 2, 7, -3, 189);                       // captain's cabin
+      b.set(-1, 6, -6, 9); b.set(1, 6, -6, 9); b.set(0, 5, -6, 0); b.ring(-W(-5), -6, W(-5), -3, 5, rail);
+      b.box(0, 4, 0, 0, 16, 0, 262); b.box(0, 4, 3, 0, 12, 3, 262);                             // masts
+      for(const [y, hw] of [[14, 4], [9, 4], [10, 3], [6, 3]]) b.box(-hw, y, 0, hw, y, 0, 262);
+      b.box(-3, 10, 3, 3, 10, 3, 262); b.box(-2, 6, 3, 2, 6, 3, 262);
+      const sail = (z0, y1, y2, hw, id) => { for(let y = y1; y <= y2; y++) for(let x = -hw; x <= hw; x++){ b.set(x, y, z0 + (Math.abs(x) <= 1 ? 1 : 0), id); if(Math.abs(x) === 1) b.set(x, y, z0, id); } };
+      sail(1, 10, 13, 3, 31); sail(1, 7, 8, 3, 31); sail(4, 7, 9, 2, 31);
+      b.ring(-1, -1, 1, 1, 17, 262); b.box(0, 18, 0, 0, 19, 0, 262); b.box(1, 18, 0, 3, 19, 0, 36); b.set(2, 19, 0, 31);   // crow's nest and pirate flag
+      b.extra(() => {
+        for(const z of [-1, 2]){ b.set(2, 4, z, 228); b.set(-2, 4, z, 228); }                  // cannons
+        b.set(-1, 4, -4, 197); b.set(0, 4, -4, 197); b.set(0, 5, -4, 197);                    // treasure
+        b.set(0, 4, 5, P.light); b.set(1, 4, -2, 38); b.set(-1, 4, -2, 38);
+        for(let z = -4; z <= 4; z += 2){ b.set(-W(z) - 1, 1, z, 31); b.set(W(z) + 1, 1, z, 31); }   // foam along the hull
+      });
+    }
+  },
+  snowman(b, ri, P, o){
+    b.ground(() => b.box(-6, 1, -6, 6, 1, 6, 12));
+    if(o.tree){
+      b.box(0, 2, 0, 0, 4, 0, 6);
+      for(let y = 4; y <= 17; y++){
+        const tier = Math.floor((y - 4) / 3), t = (y - 4) % 3, r = Math.max(0, 5 - tier - (t >= 1 ? 1 : 0));
+        const R = Math.ceil(r);
+        for(let x = -R; x <= R; x++) for(let z = -R; z <= R; z++) if(x * x + z * z <= r * r + 1) b.set(x, y, z, bbHash(x, y, z) < 0.1 ? [32, 34, 33, 214][Math.floor(bbHash(z, y, x) * 4)] : 264);
+      }
+      b.box(0, 18, 0, 0, 19, 0, 197); b.set(1, 18, 0, 197); b.set(-1, 18, 0, 197); b.set(0, 18, 1, 197); b.set(0, 18, -1, 197); b.set(0, 20, 0, 195);
+      b.extra(() => {
+        for(const [x, z, id] of [[3, 4, 32], [-4, 3, 33], [4, -3, 34], [-3, -5, 160]]){ b.box(x, 2, z, x + 1, 3, z + 1, id); b.box(x, 4, z, x + 1, 4, z + 1, 31); }
+        for(const [x, z] of [[-5, -2], [5, 2]]) bbPine(b, x, z, 6, true);
+        for(const x of [-2, 2]){ b.box(x, 2, 6, x, 4, 6, 31); b.set(x, 5, 6, 212); b.set(x, 4, 5, 212); }
+      });
+      return;
+    }
+    b.sphere(0, 4, 0, 4, 12, true); b.sphere(0, 9, 0, 3, 12, true); b.sphere(0, 13, 0, 2.2, 12, true);
+    b.set(-1, 14, 2, 36); b.set(1, 14, 2, 36); b.line(0, 13, 3, 0, 13, 4, 217);                // eyes, carrot nose
+    b.set(-1, 12, 2, 36); b.set(0, 11, 2, 36); b.set(1, 12, 2, 36);                            // smile
+    b.set(0, 10, 3, 36); b.set(0, 9, 3, 36); b.set(0, 8, 3, 36);                               // buttons
+    b.cyl(0, 0, 2, 11, 11, 32, true); b.box(2, 8, 1, 2, 10, 1, 32);                            // scarf and tail
+    b.box(-2, 16, -2, 2, 16, 2, 216); b.box(-1, 17, -1, 1, 19, 1, 216); b.ring(-1, -1, 1, 1, 17, P.accent);   // top hat
+    for(let k = 1; k <= 3; k++){ b.set(3 + k, 9 + k, 0, 6); b.set(-3 - k, 9 + k, 0, 6); }
+    b.set(6, 13, 0, 6); b.set(6, 12, 1, 6); b.set(-6, 13, 0, 6); b.set(-6, 12, -1, 6);        // twig fingers
+    b.extra(() => {
+      for(const [x, z] of [[-5, -4], [5, -5]]) bbPine(b, x, z, ri(5, 7), true);
+      b.box(4, 2, 3, 5, 3, 4, 32); b.box(4, 4, 3, 5, 4, 4, 31); b.set(4, 5, 3, 214);          // present
+      b.sphere(-4, 2, 4, 1.2, 12); b.sphere(2, 2, 5, 1, 12);
+    });
+  },
+  mushroom(b, ri, P, o){
+    const fairy = !!o.fairy, h = ri(6, 8);
+    const capA = fairy ? 164 : 32, capB = fairy ? 168 : 31;
+    b.ground(() => { if(fairy) b.cyl(-3, 3, 2, 1, 1, 219, false); b.box(-6, 1, -6, 6, 1, 6, 1); b.cyl(0, 0, 3, 1, 1, P.stone, true); });
+    b.cyl(0, 0, 3, 2, 2, 211, true);                                                            // flared stalk foot
+    b.cyl(0, 0, 2, 2, h, 211, true);
+    b.del(0, 2, 2); b.del(0, 3, 2); b.set(0, 4, 2, P.trim);                                    // little door
+    b.set(2, 4, 0, 9); b.set(-2, 4, 0, 9); b.set(0, 5, -2, 9);
+    for(let y = h + 1; y <= h + 6; y++) for(let x = -6; x <= 6; x++) for(let z = -6; z <= 6; z++){
+      const dy = y - (h + 1), outer = (x * x + z * z) / 33 + (dy * dy) / 25, inner = (x * x + z * z) / 17 + (dy * dy) / 12;
+      if(outer <= 1 && (inner > 1 || dy === 0 && outer > 0.15)) b.set(x, y, z, (outer >= 0.78 && ((x * 3 + z * 5 + y * 7) % 4 === 0)) ? capB : capA);
+    }
+    b.cyl(0, 0, 2, h + 1, h + 1, 211, false);
+    b.extra(() => {
+      for(const [x, z] of [[-5, 3], [4, -5], [5, 4], [-4, -4]]){ b.box(x, 2, z, x, 3, z, 31); b.box(x - 1, 4, z - 1, x + 1, 4, z + 1, capA); b.set(x, 5, z, capB); }
+      for(let i = 0; i < 6; i++){ const a = i / 6 * 6.28; b.set(Math.cos(a) * 5, h, Math.sin(a) * 5, P.light); }   // hanging lights under the cap
+      if(fairy) for(let i = 0; i < 12; i++){ const x = ri(-5, 5), z = ri(-5, 5); if(Math.hypot(x, z) > 3) b.set(x, 2, z, [221, 214, 225, 162, 164][i % 5]); }
+      b.box(0, 2, 3, 0, 2, 5, P.stone);
+    });
+  },
+  windmill(b, ri, P, o){
+    const hy = ri(8, 10), th = hy + 3;
+    const rAt = y => 4 - ((y - 2) / (th - 2)) * 2;
+    b.ground(() => {
+      b.box(-1, 1, 4, 1, 1, 6, P.stone);
+      for(let x = -6; x <= 6; x++) for(let z = -6; z <= 6; z++) b.set(x, 1, z, (Math.abs(x) >= 3 || z <= -4) ? ((x & 1) ? 34 : 2) : 1);
+    });
+    for(let y = 2; y <= th; y++){ const r = rAt(y); b.cyl(0, 0, r, y, y, y <= 3 ? 4 : ((y % 4 === 0) ? P.accent : P.wall), true); }
+    const d0 = bbAxisR(rAt(2));
+    b.del(0, 2, d0); b.del(0, 3, d0); b.set(0, 4, d0, P.trim);
+    for(const y of [6, 9]) if(y < hy){ const d = bbAxisR(rAt(y)); b.set(d, y, 0, P.glass); b.set(-d, y, 0, P.glass); b.set(0, y, -d, P.glass); }
+    const rt = rAt(th);
+    b.cyl(0, 0, rt + 1, th + 1, th + 1, P.roof, false); b.cyl(0, 0, Math.max(1, rt), th + 2, th + 2, P.roof, false); b.cyl(0, 0, 1, th + 3, th + 3, P.roof, false); b.box(0, th + 4, 0, 0, th + 5, 0, P.trim);
+    const zf = bbAxisR(rAt(hy)) + 1;
+    b.box(0, hy, zf - 1, 0, hy, zf, 262); b.box(0, hy - 1, zf, 0, hy + 1, zf, 262);          // shaft and hub
+    const arm = (dx, dy, sx, sy) => { for(let k = 2; k <= 5; k++){ b.set(dx * k, hy + dy * k, zf + 1, 8); if(k >= 2) for(const s of [1, 2]) b.set(dx * k + sx * s, hy + dy * k + sy * s, zf + 1, 31); } };
+    arm(1, 0, 0, 1); arm(0, 1, -1, 0); arm(-1, 0, 0, -1); arm(0, -1, 1, 0);                   // four sail arms
+    b.set(0, hy, zf + 1, 262); b.set(0, hy + 1, zf + 1, 8); b.set(0, hy - 1, zf + 1, 8); b.set(1, hy, zf + 1, 8); b.set(-1, hy, zf + 1, 8);
+    b.extra(() => {
+      b.box(-5, 2, 3, -4, 3, 4, 229); b.box(-5, 4, 3, -5, 4, 3, 229); b.box(4, 2, 4, 4, 2, 4, 31); b.set(5, 2, 4, 31);
+      for(const x of [-2, 2]){ b.set(x, 2, 6, 6); b.set(x, 3, 6, 6); b.set(x, 4, 6, P.light); }
+      for(let x = -6; x <= 6; x += 3) for(const z of [-6]) { b.box(x, 2, z, x, 2, z, 6); }
+    });
+  },
+  volcano(b, ri, P, o){
+    b.ground(() => b.box(-6, 1, -6, 6, 1, 6, 60));
+    const rr = y => 6 - (y - 2) * 0.45;
+    for(let y = 2; y <= 12; y++){
+      const r = rr(y), R = Math.ceil(r);
+      for(let x = -R; x <= R; x++) for(let z = -R; z <= R; z++){
+        const d2 = x * x + z * z;
+        if(d2 <= r * r + 1 && d2 > (r - 1.4) * (r - 1.4) + 1) b.set(x, y, z, y <= 5 ? (bbHash(x, y, z) < 0.3 ? 4 : 3) : y <= 9 ? (bbHash(x, y, z) < 0.3 ? 59 : 61) : (bbHash(x, y, z) < 0.35 ? 222 : 59));
+      }
+    }
+    b.cyl(0, 0, 1.6, 11, 11, 217, false); b.cyl(0, 0, 0.8, 11, 11, 195, false);                  // crater lava
+    for(const a of [0.3, 1.7, 3.4, 5.0]){
+      const stop = ri(2, 5);
+      for(let y = 12; y >= stop; y--){ const r = rr(y) - 0.4; for(const w of [0, 1]) b.set(r * Math.cos(a + w * 0.18), y, r * Math.sin(a + w * 0.18), (y % 2) ? 217 : 212); }
+    }
+    b.cyl(0, 0, 1, 12, 15, 165, false); b.sphere(0, 17, 0, 2.2, 165); b.sphere(1, 20, 0, 2.6, 166); b.sphere(-1, 23, 1, 2, 165);
+    b.extra(() => {
+      for(const [x, z] of [[-5, 5], [5, 5], [5, -5], [-5, -5]]) b.sphere(x, 2, z, 1.3, 61);
+      b.box(-6, 2, 0, -6, 4, 0, 262); b.line(-6, 3, 0, -5, 5, 0, 262);                         // burnt tree
+      b.set(3, 2, 5, 217); b.set(-3, 2, 5, 195);
+    });
+  },
+  sculpture(b, ri, P, o){
+    const cols = [P.wall, P.roof, P.accent, P.trim, P.light];
+    b.ground(() => { b.cyl(0, 0, 5, 1, 1, 190, false); b.box(-6, 1, -6, 6, 1, 6, 223); });
+    b.cyl(0, 0, 4, 2, 2, 190, false); b.cyl(0, 0, 3, 3, 3, 222, false);                       // stepped plinth
+    b.box(0, 3, 0, 0, 17, 0, 190);                                                             // spine
+    const c1 = cols[ri(0, 2)], c2 = cols[ri(2, 4)];
+    for(let i = 0; i <= 140; i++){
+      const t = i / 140, y = 4 + t * 13, ang = t * Math.PI * 4;
+      b.set(3 * Math.cos(ang), y, 3 * Math.sin(ang), c1); b.set(3 * Math.cos(ang), y + 1, 3 * Math.sin(ang), c1);
+      b.set(3 * Math.cos(ang + Math.PI), y, 3 * Math.sin(ang + Math.PI), c2); b.set(3 * Math.cos(ang + Math.PI), y + 1, 3 * Math.sin(ang + Math.PI), c2);
+    }
+    for(const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) b.line(0, 12, 0, dx * 5, 12, dz * 5, 190);   // spokes
+    for(let i = 0; i < 40; i++){ const a = i / 40 * Math.PI * 2; b.set(5 * Math.cos(a), 12, 5 * Math.sin(a), P.accent); b.set(5 * Math.cos(a), 13, 5 * Math.sin(a), P.accent); }
+    b.sphere(0, 19, 0, 2.4, 9, true); b.sphere(0, 19, 0, 1, P.light);
+    for(const [sx, sz, k] of [[-5, -5, 0], [5, -5, 1], [-5, 5, 2], [5, 5, 3]]){ const h = 5 + k * 2; b.box(sx, 2, sz, sx, h, sz, cols[k]); b.sphere(sx, h + 2, sz, 1.4, cols[(k + 2) % 5]); }
   },
 };
 
-// A full build for one bot: ordered plot-relative cells [{x,y,z,id}]. rnd is a 0..1 generator (e.g. mulberry32), so the same seed gives the same build.
-function bbMakePlan(gen, rnd){
+// A full build for one bot: ordered plot-relative cells [{x,y,z,id,f}]. rnd is a 0..1 generator (e.g. mulberry32), so the same seed gives the same build.
+function bbMakePlan(theme, rnd){
+  if(typeof theme === 'string') theme = BB_THEMES.find(t => t.gen === theme) || { gen: theme };
   const ri = (a, c) => a + Math.floor(rnd() * (c - a + 1));
+  const pals = theme.pal && theme.pal.length ? theme.pal : [0, 1, 2, 3, 4, 5];
+  const P = BB_PALS[pals[ri(0, pals.length - 1)]];
   const b = new BBPlan();
-  (BB_GEN[gen] || BB_GEN.sculpture)(b, ri, BB_PALS[ri(0, BB_PALS.length - 1)]);
-  return b.list();
+  (BB_GEN[theme.gen] || BB_GEN.sculpture)(b, ri, P, theme.o || {});
+  const rot = ri(0, 3), flip = rnd() < 0.5;                                                     // same design, different facing
+  return b.list().map(c => {
+    let x = flip ? -c.x : c.x, z = c.z;
+    for(let k = 0; k < rot; k++){ const t = x; x = -z; z = t; }
+    return { x, y: c.y, z, id: c.id, f: c.f };
+  }).sort((a, c) => a.y - c.y || Math.atan2(a.z, a.x) - Math.atan2(c.z, c.x));
 }
 
 /* ---- judging ---- */
-// cells: [{x,y,z,id}] plot-relative. Returns 0..1: size, height, colour variety, footprint spread and symmetry. It cannot see the theme.
-function bbJudge(cells){
+// cells: [{x,y,z,id}] plot-relative (ground the bots get for free is left out). Returns { total 0..1, parts{size,height,colour,detail,structure,shape,symmetry}, n }.
+const BB_JUDGE_LABELS = { size: 'Size', height: 'Height', colour: 'Colours', detail: 'Detail', structure: 'Structure', shape: 'Shape', symmetry: 'Balance' };
+function bbJudgeDetail(cells){
+  const clamp = (v, a = 0, c = 1) => Math.max(a, Math.min(c, v));
   const n = cells.length;
-  if(n < 12) return 0.02 * n / 12;
-  let minY = 1e9, maxY = -1e9, mx = 0, mz = 0;
-  const ids = new Set(), set = new Set(), sectors = new Set();
-  for(const c of cells) set.add(c.x + ',' + c.y + ',' + c.z);
+  const parts = { size: 0, height: 0, colour: 0, detail: 0, structure: 0, shape: 0, symmetry: 0 };
+  if(n < 12) return { total: 0.02 * n / 12, parts, n };
+  const key = (x, y, z) => x + ',' + y + ',' + z, set = new Set(), idCount = new Map(), colTop = new Map();
+  let minY = 1e9, maxY = -1e9;
   for(const c of cells){
-    minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y); ids.add(c.id);
-    sectors.add(Math.floor((c.x + 7) / 5) + ',' + Math.floor((c.z + 7) / 5));
-    if(set.has((-c.x) + ',' + c.y + ',' + c.z)) mx++;
-    if(set.has(c.x + ',' + c.y + ',' + (-c.z))) mz++;
+    set.add(key(c.x, c.y, c.z)); idCount.set(c.id, (idCount.get(c.id) || 0) + 1);
+    minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y);
+    const ck = c.x + ',' + c.z; if(!(colTop.get(ck) >= c.y)) colTop.set(ck, c.y);
   }
-  const vol = Math.min(1, Math.pow(n / 700, 0.7));
-  const height = Math.min(1, (maxY - minY + 1) / 18);
-  const d = ids.size, variety = d <= 1 ? 0.15 : d === 2 ? 0.5 : d <= 9 ? 1 : 0.75;
-  const spread = Math.min(1, sectors.size / 6);
-  const sym = Math.max(mx, mz) / n;
-  return 0.35 * vol + 0.20 * height + 0.15 * variety + 0.10 * spread + 0.20 * sym;
+  let exposed = 0, interior = 0, mx = 0, mz = 0;
+  const D = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  for(const c of cells){
+    let open = 0;
+    for(const [dx, dy, dz] of D) if(!set.has(key(c.x + dx, c.y + dy, c.z + dz))) open++;
+    exposed += open; if(open === 0) interior++;
+    if(set.has(key(-c.x, c.y, c.z))) mx++;
+    if(set.has(key(c.x, c.y, -c.z))) mz++;
+  }
+  // connectivity: how much of the build is attached (through touching faces) to blocks that sit on the floor
+  const seen = new Set(), queue = [];
+  for(const c of cells) if(c.y === 1){ const k = key(c.x, c.y, c.z); seen.add(k); queue.push([c.x, c.y, c.z]); }
+  const groundN = queue.length;
+  while(queue.length){
+    const [x, y, z] = queue.pop();
+    for(const [dx, dy, dz] of D){ const k = key(x + dx, y + dy, z + dz); if(set.has(k) && !seen.has(k)){ seen.add(k); queue.push([x + dx, y + dy, z + dz]); } }
+  }
+  const heights = [...colTop.values()], meanH = heights.reduce((a, c) => a + c, 0) / heights.length;
+  const sd = Math.sqrt(heights.reduce((a, c) => a + (c - meanH) ** 2, 0) / heights.length), distinctH = new Set(heights).size;
+  const d = idCount.size, dom = Math.max(...idCount.values()) / n;
+  let colour = d <= 1 ? 0.1 : d === 2 ? 0.45 : d === 3 ? 0.7 : d <= 10 ? 1 : d <= 14 ? 0.85 : 0.65;
+  if(dom > 0.8) colour *= 0.7; else if(dom > 0.65) colour *= 0.88;
+  parts.size = clamp(Math.pow(n / 450, 0.6));
+  parts.height = clamp((maxY - minY + 1) / 14);
+  parts.colour = clamp(colour);
+  parts.detail = clamp((exposed / n - 1.3) / 1.7) * (1 - 0.6 * clamp((interior / n - 0.15) / 0.5));
+  parts.structure = groundN >= 4 ? seen.size / n : groundN > 0 ? 0.3 * seen.size / n : 0;
+  parts.shape = 0.6 * clamp(sd / 3.5) + 0.4 * clamp(distinctH / 7);
+  parts.symmetry = 0.35 + 0.65 * (Math.max(mx, mz) / n);
+  const total = 0.20 * parts.size + 0.12 * parts.height + 0.15 * parts.colour + 0.18 * parts.detail + 0.15 * parts.structure + 0.10 * parts.shape + 0.10 * parts.symmetry;
+  const gate = (0.35 + 0.65 * Math.min(1, n / 80)) * (parts.height < 0.15 ? 0.75 : 1);   // a pile of a few blocks, or a flat floor, cannot score well
+  return { total: clamp(total * gate), parts, n };
 }
-// Judges only see the plots of one round, so blend the absolute score with where each plot stands between the worst and the best of that round.
+const bbJudge = cells => bbJudgeDetail(cells).total;
+// Judges only see the plots of one round, so mix the absolute score with where each plot stands between the worst and the best of that round.
 function bbRelative(scores){
   const lo = Math.min(...scores), hi = Math.max(...scores);
-  return scores.map(s => 0.4 * s + 0.6 * (hi > lo ? (s - lo) / (hi - lo) : 0.5));
+  return scores.map(s => 0.75 * s + 0.25 * (hi > lo ? (s - lo) / (hi - lo) : 0.5));
 }
-// One bot's 1..5 rating of a build. bias is that bot's taste (about -0.1..0.1).
+// One bot's 1..5 rating of a build. bias is that bot's taste (about -0.06..0.06). 0.30 scores 1 star, 0.92 scores 5.
 function bbRating(score, rnd, bias){
-  const s = Math.max(0, Math.min(1, score + (rnd() - 0.5) * 0.24 + (bias || 0)));
+  const base = Math.max(0, Math.min(1, (score - 0.30) / 0.62));
+  const s = Math.max(0, Math.min(1, base + (rnd() - 0.5) * 0.16 + (bias || 0)));
   return 1 + Math.round(4 * s);
 }
 // entries: [{ name, ratings:[1..5], score }] -> same entries with avg and rank, best first (ties: judge score, then name)
@@ -21146,6 +21535,27 @@ function bbScan(g, p){
   return out;
 }
 function bbClearPlot(g, p){ for(const c of bbScan(g, p)) bbPut(g, p.cx + c.x, HUB_FLOOR_Y + c.y, p.cz + c.z, 0); }
+// The +z privacy wall of the plot being rated is opened during voting so the camera can look in, and put back afterwards.
+function bbGate(g, p, open){
+  const w = g.world, E = BB_CFG.half + 1, z = p.cz + E;
+  BBG.sys = true; w._noFall = true;
+  try{
+    for(let dx = -(E - 1); dx <= E - 1; dx++) for(let y = 1; y <= BB_CFG.wallH; y++) w.setBlock(p.cx + dx, HUB_FLOOR_Y + y, z, open ? 0 : bbWallId(p, dx, E, y));
+  } finally { w._noFall = false; BBG.sys = false; }
+}
+function bbOpenGate(m, plot){ if(m.gate === plot) return; bbCloseGate(m); bbGate(m.g, plot, true); m.gate = plot; }
+function bbCloseGate(m){ if(m.gate){ const p = m.gate; m.gate = null; bbGate(m.g, p, false); } }
+// Whatever a bot has not placed yet is placed now, so nobody is ever judged half-built.
+function bbFlushBots(m){
+  for(const b of m.players) if(b.bot) while(b.i < b.plan.length){ const c = b.plan[b.i++]; bbPut(m.g, b.plot.cx + c.x, HUB_FLOOR_Y + c.y, b.plot.cz + c.z, c.id); }
+  while(m.groundQ.length){ const c = m.groundQ.pop(); bbPut(m.g, c[0], c[1], c[2], c[3]); }
+}
+const BB_JUDGE_TIPS = {
+  size: 'Add more blocks: bigger, fuller builds score higher.', height: 'Build taller and use the vertical space.',
+  colour: 'Use roughly 4 to 10 different block types.', detail: 'Add detail: windows, trim, roofs and hollow insides instead of solid blobs.',
+  structure: 'Attach everything to the ground; floating pieces count for less.', shape: 'Vary the skyline: towers, slopes and steps beat flat tops.',
+  symmetry: 'Balance the build: mirrored halves look tidy.',
+};
 
 /* ---- HUD ---- */
 const bbBox = (id, css) => { const d = el('div', { id }); Object.assign(d.style, { display: 'none', position: 'fixed', zIndex: '25', fontFamily: 'var(--vf-font)', textShadow: '2px 2px 0 #000', ...css }); document.body.appendChild(d); return d; };
@@ -21164,7 +21574,7 @@ const bbVoteHint = el('div', { textContent: 'Click a rating or press 1 to 5' });
 bbVote.append(bbVoteTitle, bbVoteBtns, bbVoteHint);
 const bbResults = el('div', { id: 'bbResults' });
 Object.assign(bbResults.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
-bbResults.innerHTML = '<div class="panel-box" style="max-width:480px;width:92%;max-height:86vh;overflow:auto"><h2 id="bbResTitle">Results</h2><div id="bbResSub" style="font-size:12px;color:#9aa4c0;margin-bottom:10px"></div><div id="bbResList"></div>'
+bbResults.innerHTML = '<div class="panel-box" style="max-width:480px;width:92%;max-height:86vh;overflow:auto"><h2 id="bbResTitle">Results</h2><div id="bbResSub" style="font-size:12px;color:#9aa4c0;margin-bottom:8px"></div><div id="bbResWhy" style="font-size:11px;color:#c9d2ea;margin-bottom:10px;text-align:left;line-height:1.6"></div><div id="bbResList"></div>'
   + '<div class="menu-row" style="margin-top:12px"><button class="vf-btn green" id="bbNext" type="button">Next round</button><button class="vf-btn" id="bbHub" type="button">Back to hub</button></div></div>';
 document.body.appendChild(bbResults);
 document.addEventListener('keydown', e => {   // 1-5 rate the plot you are looking at; capture phase so the hotbar keys do not also fire
@@ -21203,26 +21613,26 @@ function bbBegin(g){
   const humans = 1;   // offline: only you. When rooms are synced, put the real head-count here and the AI builders fill the rest.
   const bots = bbBotsNeeded(humans);
   const names = BB_BOT_NAMES.slice().sort(() => rnd() - 0.5);
-  const m = { g, rnd, phase: 'idle', t: 0, round: 0, theme: null, used: [], players: [], me: null, queue: [], qi: 0, voted: false, afterVote: 0, humanVotes: {}, clock: 0, hudT: 0, netT: 0, fails: 0 };
+  const m = { g, rnd, gate: null, groundQ: [], phase: 'idle', t: 0, round: 0, theme: null, used: [], players: [], me: null, queue: [], qi: 0, voted: false, afterVote: 0, humanVotes: {}, clock: 0, hudT: 0, netT: 0, fails: 0 };
   let bi = 0;
   for(const plot of BB_PLOTS){
     if(plot.i === BB_HUMAN_SLOT){ m.me = { id: 'me', name: PLAYER_NAME, human: true, plot }; m.players.push(m.me); }
     else if(bi < bots){
       m.players.push({
         id: 'bot' + plot.i, uid: 'bb_bot_' + plot.i, name: '[AI] ' + names[bi % names.length], bot: true, plot,
-        skill: 0.55 + rnd() * 0.45, bias: (rnd() - 0.5) * 0.2, phase: rnd() * 6.28,
+        skill: 0.55 + rnd() * 0.45, bias: (rnd() - 0.5) * 0.12, phase: rnd() * 6.28, think: 3 + rnd() * 8, pre: new Map(),
         model: rnd() < 0.5 ? 'girl' : 'boy', palette: SKIN_PALETTES[Math.floor(rnd() * SKIN_PALETTES.length)],
-        plan: [], i: 0, acc: 0, pause: 0, rate: 1, held: 8, swing: 0, x: plot.cx + 0.5, y: HUB_FLOOR_Y + 1, z: plot.cz + 9.5, yaw: Math.PI, pitch: 0,
+        plan: [], i: 0, acc: 0, pause: 0, rate: 1, held: 8, swing: 0, x: plot.cx + 0.5, y: HUB_FLOOR_Y + 1, z: plot.cz + 6.5, yaw: Math.PI, pitch: 0,
       });
       bi++;
     }
   }
   g._bb = m; BBG.m = m;
-  g._say('Build Battle: ' + (m.players.length - 1) + ' AI builders fill the empty plots. Build inside your plot (the coloured border) when the round starts.');
+  g._say('Build Battle: ' + (m.players.length - 1) + ' AI builders fill the empty plots. Tall walls hide every plot while you build; they open one plot at a time for voting.');
 }
 function bbStop(g){
   const m = BBG.m;
-  if(m && m.g === g) for(const p of m.players) if(p.bot){ try{ g._removeOtherPlayer(p.uid); }catch(e){} }
+  if(m && m.g === g){ try{ bbCloseGate(m); }catch(e){} for(const p of m.players) if(p.bot){ try{ g._removeOtherPlayer(p.uid); }catch(e){} } }
   if(!m || m.g === g) BBG.m = null;
   if(g) g._bb = null;
   bbBanner.style.display = 'none'; bbVote.style.display = 'none'; bbResults.style.display = 'none';
@@ -21234,12 +21644,16 @@ function bbStartRound(m){
   if(!pool.length){ m.used.length = 0; pool = BB_THEMES.slice(); }
   m.theme = pool[Math.floor(m.rnd() * pool.length)]; m.used.push(m.theme.name);
   m.humanVotes = {};
+  bbCloseGate(m);
+  m.groundQ = [];
   for(const p of m.players) bbClearPlot(g, p.plot);
   for(const p of m.players) if(p.bot){
-    const full = bbMakePlan(m.theme.gen, m.rnd);
-    p.plan = full.slice(0, Math.max(20, Math.floor(full.length * (0.35 + 0.65 * p.skill))));   // a weaker builder runs out of time before the roof is on
-    p.rate = Math.min(7, p.plan.length / (BB_CFG.buildSec * (0.5 + 0.4 * p.skill)));          // blocks per second, capped so seven bots do not flood the mesher
-    p.i = 0; p.acc = 0; p.pause = 0;
+    const full = bbMakePlan(m.theme, m.rnd);
+    p.pre = new Map();                                                                         // lawn / sea / pad: laid during the countdown, never judged
+    for(const c of full) if(c.f & 1){ p.pre.set(c.x + ',' + c.y + ',' + c.z, c.id); m.groundQ.push([p.plot.cx + c.x, HUB_FLOOR_Y + c.y, p.plot.cz + c.z, c.id]); }
+    p.plan = full.filter(c => !(c.f & 1) && (!(c.f & 2) || m.rnd() < 0.45 + 0.55 * p.skill));   // skill only drops optional decoration, never the structure
+    p.rate = Math.min(14, p.plan.length / (BB_CFG.buildSec * (0.55 + 0.25 * p.skill)));        // base pace; the deadline governor in bbBotStep speeds up if behind
+    p.i = 0; p.acc = 0; p.pause = 0; p.think = 3 + m.rnd() * 8;
   }
   const pl = m.me.plot;
   teleport(g, pl.cx + 0.5, HUB_FLOOR_Y + 1.2, pl.cz + 0.5); g.respawnPos.set(pl.cx + 0.5, HUB_FLOOR_Y + 1.2, pl.cz + 0.5);
@@ -21251,7 +21665,13 @@ function bbStartRound(m){
 function bbNextRound(m){ bbResults.style.display = 'none'; bbStartRound(m); if(m.g.canvas) m.g.canvas.focus(); }
 function bbBeginVote(m){
   const g = m.g;
-  const raw = m.players.map(p => bbJudge(bbScan(g, p.plot))), rel = bbRelative(raw);
+  bbFlushBots(m);
+  const raw = m.players.map(p => {
+    const cells = bbScan(g, p.plot).filter(c => !(p.pre && p.pre.get(c.x + ',' + c.y + ',' + c.z) === c.id));   // free ground is not judged
+    p.top = cells.reduce((a, c) => Math.max(a, c.y), 0);
+    p.detail = bbJudgeDetail(cells);
+    return p.detail.total;
+  }), rel = bbRelative(raw);
   m.players.forEach((p, i) => { p.score = raw[i]; p.rel = rel[i]; p.ratings = []; });
   for(const v of m.players) if(v.bot) for(const p of m.players) if(p !== v) p.ratings.push(bbRating(p.rel, m.rnd, v.bias));
   m.queue = m.players.filter(p => p !== m.me).sort(() => m.rnd() - 0.5);   // your own plot is never on your list
@@ -21260,8 +21680,10 @@ function bbBeginVote(m){
   bbNextVote(m);
 }
 function bbNextVote(m){
+  bbCloseGate(m);
   m.qi++;
   if(m.qi >= m.queue.length){ bbBeginResults(m); return; }
+  bbOpenGate(m, m.queue[m.qi].plot);
   m.t = BB_CFG.voteSec; m.voted = false; m.afterVote = 0;
   bbShowVote(m);
 }
@@ -21272,8 +21694,9 @@ function bbCastVote(m, n){
   bbVoteBtns.querySelectorAll('button').forEach(b => { b.disabled = true; b.style.outline = (+b.dataset.n === n) ? '2px solid #ffd84a' : ''; });
 }
 function bbBeginResults(m){
+  bbCloseGate(m);
   m.phase = 'result'; bbVote.style.display = 'none';
-  const ranked = bbRank(m.players.map(p => ({ name: p.name, ratings: p.ratings, score: p.score, human: !!p.human })));
+  const ranked = bbRank(m.players.map(p => ({ name: p.name, ratings: p.ratings, score: p.score, human: !!p.human, detail: p.detail })));
   const list = $('bbResList'); list.innerHTML = '';
   for(const e of ranked){
     const row = el('div'); row.style.cssText = `display:flex;gap:8px;align-items:center;padding:6px 8px;margin-bottom:4px;border-radius:4px;background:${e.human ? 'rgba(224,116,42,.25)' : 'rgba(20,26,44,.85)'};border:1px solid ${e.rank === 1 ? '#ffd84a' : '#2c3550'}`;
@@ -21284,7 +21707,12 @@ function bbBeginResults(m){
   }
   const mine = ranked.find(e => e.human);
   $('bbResTitle').textContent = mine && mine.rank === 1 ? 'You won!' : 'Results';
-  $('bbResSub').textContent = `Round ${m.round}, theme: ${m.theme.name}. You placed #${mine ? mine.rank : '?'} of ${ranked.length}. AI builders judge size, height, colour variety, spread and symmetry, not the theme.`;
+  $('bbResSub').textContent = `Round ${m.round}, theme: ${m.theme.name}. You placed #${mine ? mine.rank : '?'} of ${ranked.length}. AI builders judge size, height, colours, detail, structure, shape and balance, not the theme.`;
+  const why = $('bbResWhy');
+  if(mine && mine.detail && mine.detail.n >= 12){
+    const pr = mine.detail.parts, low = Object.keys(pr).sort((a, c) => pr[a] - pr[c])[0];
+    why.textContent = 'Your build: ' + Object.keys(pr).map(k => BB_JUDGE_LABELS[k] + ' ' + Math.round(pr[k] * 100) + '%').join(' | ') + '. Tip: ' + BB_JUDGE_TIPS[low];
+  } else why.textContent = 'Your plot was almost empty, so the judges had little to rate. Place at least a few dozen blocks.';
   bbResults.style.display = 'flex';
   if(m.g.locked) document.exitPointerLock();
 }
@@ -21295,24 +21723,27 @@ function bbBotStep(m, b, dt){
   const building = m.phase === 'build';
   if(building && b.pause > 0) b.pause -= dt;
   else if(building && b.i < b.plan.length){
-    b.acc += dt * b.rate;
+    const need = (b.plan.length - b.i) / Math.max(1, m.t - 10);   // blocks per second still needed to be done 10 s before the bell
+    b.acc += dt * Math.min(40, Math.max(b.rate, need));
     let n = 0;
-    while(b.acc >= 1 && b.i < b.plan.length && n++ < 12){
+    while(b.acc >= 1 && b.i < b.plan.length && n++ < 24){
       b.acc -= 1;
       const c = b.plan[b.i++];
       bbPut(g, p.cx + c.x, fy + c.y, p.cz + c.z, c.id);
       b.held = c.id; b.swing = (b.swing + 1) % 1000;
-      if(m.rnd() < 0.05){ b.pause = 0.3 + m.rnd() * 1.2; b.acc = 0; break; }   // stop to look at the build
     }
+    b.think -= dt;
+    if(b.think <= 0){ b.think = 6 + m.rnd() * 10; if(need < b.rate * 0.8) b.pause = 0.4 + m.rnd() * 0.9; }   // stop to look at the build, only when ahead of schedule
   }
+  const lo = 6.3, hi = 7.3;   // bots stay inside their own walls
   let tx, ty, tz, lx, ly, lz;
   if(building && b.i < b.plan.length){   // stand just outside the block being placed, hovering like a creative builder
     const c = b.plan[b.i];
     lx = p.cx + c.x + 0.5; ly = fy + c.y + 0.5; lz = p.cz + c.z + 0.5;
-    tx = bbClamp(lx + (c.x >= 0 ? 2.5 : -2.5), p.cx - 8.5, p.cx + 8.5); tz = bbClamp(lz + (c.z >= 0 ? 2.5 : -2.5), p.cz - 8.5, p.cz + 8.5); ty = fy + Math.max(1, c.y - 1.2);
-  } else {                   // done: pace in front of the plot and admire it
+    tx = bbClamp(lx + (c.x >= 0 ? 2.5 : -2.5), p.cx + 0.5 - lo, p.cx + 0.5 + hi); tz = bbClamp(lz + (c.z >= 0 ? 2.5 : -2.5), p.cz + 0.5 - lo, p.cz + 0.5 + hi); ty = fy + Math.max(1, c.y - 1.2);
+  } else {                   // done: pace along the front inside the plot and admire it
     lx = p.cx + 0.5; ly = fy + 6; lz = p.cz + 0.5;
-    tx = p.cx + 0.5 + Math.sin(m.clock * 0.5 + b.phase) * 4; tz = p.cz + 9.5; ty = fy + 1;
+    tx = p.cx + 0.5 + Math.sin(m.clock * 0.5 + b.phase) * 5; tz = p.cz + 6.5; ty = fy + 1;
   }
   const dx = tx - b.x, dy = ty - b.y, dz = tz - b.z, dist = Math.hypot(dx, dy, dz) || 1, step = Math.min(dist, 8 * dt);
   b.x += dx / dist * step; b.y += dy / dist * step; b.z += dz / dist * step;
@@ -21333,11 +21764,14 @@ function bbTick(g, delta){
   if(!m || m.g !== g || g.paused || g._travelling) return;
   const dt = Math.min(delta, 0.25);
   m.clock += dt;
+  for(let gn = 0; m.groundQ.length && gn < 160; gn++){ const c = m.groundQ.pop(); bbPut(g, c[0], c[1], c[2], c[3]); }   // lawns and pads appear during the countdown
   if(m.phase === 'idle') bbStartRound(m);
   const pl = m.me.plot;
   if(m.phase === 'count' || m.phase === 'build'){
-    const lim = BB_CFG.half + 5;   // stay near your plot: neighbours start 14 blocks from your centre
-    g.pos.x = bbClamp(g.pos.x, pl.cx - lim, pl.cx + lim); g.pos.z = bbClamp(g.pos.z, pl.cz - lim, pl.cz + lim);
+    const lim = BB_CFG.half + 0.15;   // stay inside your own walls (interior is cx-7 .. cx+8)
+    g.pos.x = bbClamp(g.pos.x, pl.cx + 0.5 - lim, pl.cx + 0.5 + lim); g.pos.z = bbClamp(g.pos.z, pl.cz + 0.5 - lim, pl.cz + 0.5 + lim);
+    const topY = HUB_FLOOR_Y + BB_CFG.wallH - 1;   // eyes stay below the wall top, so nobody can look over it
+    if(g.pos.y > topY){ g.pos.y = topY; if(g.vel.y > 0) g.vel.y = 0; }
   }
   if(m.phase === 'count'){
     m.t -= dt;
@@ -21349,10 +21783,10 @@ function bbTick(g, delta){
   } else if(m.phase === 'vote'){
     const t = m.queue[m.qi];
     if(t){   // hover on the walkway in front of the plot being rated, looking down at it
-      const vx = t.plot.cx + 0.5, vy = HUB_FLOOR_Y + 13, vz = t.plot.cz + BB_CFG.half + 4.5;
+      const top = t.top || 10, vx = t.plot.cx + 0.5, vy = HUB_FLOOR_Y + bbClamp(4 + top * 0.5, 8, 16), vz = t.plot.cz + BB_CFG.half + 4.5;   // the walkway in front of the opened wall
       teleport(g, vx, vy, vz);
       g.yaw = Math.atan2(-(t.plot.cx + 0.5 - vx), -(t.plot.cz + 0.5 - vz));
-      g.pitch = Math.atan2((HUB_FLOOR_Y + 6) - (vy + g.eyeHeight), Math.hypot(t.plot.cx + 0.5 - vx, t.plot.cz + 0.5 - vz));
+      g.pitch = Math.atan2((HUB_FLOOR_Y + Math.max(3, top * 0.5)) - (vy + g.eyeHeight), Math.hypot(t.plot.cx + 0.5 - vx, t.plot.cz + 0.5 - vz));
     }
     if(m.voted){ m.afterVote -= dt; if(m.afterVote <= 0) bbNextVote(m); }
     else { m.t -= dt; if(m.t <= 0) bbNextVote(m); }   // no vote: that plot simply gets no rating from you
@@ -21407,7 +21841,7 @@ async function startBuildBattle(){
     islandSay('Could not start Build Battle.', '#d1495b');
   }
 }
-window.__bb = { BBG, BB_CFG, BB_PLOTS, bbJudge, bbMakePlan, bbRank };   // console access: __bb.BBG.m is the running match
+window.__bb = { BBG, BB_CFG, BB_PLOTS, BB_THEMES, bbJudge, bbJudgeDetail, bbMakePlan, bbRank };   // console access: __bb.BBG.m is the running match
 
 })();
 </script>
