@@ -3123,6 +3123,358 @@ const LEVER = (function(){
   };
 })();
 
+/* ---- REDSTONE (defs): ids, shapes, textures, hidden state variants ----
+   Every state lives in the block id, like the lever: the ids are stored in saves, so they must never change.
+   5000-6295  dust: 5000 + shape*16 + power (shape = 4 horizontal links, 0 none / 1 side / 2 climbs a wall, base 3, 81 shapes)
+   6300 redstone block   6301 redstone ore
+   6310-6319  redstone torch: floor lit/unlit, then 4 wall sides lit/unlit
+   6330-6353  buttons: 6330 + material*12 + pressed*6 + support side (material 0 stone, 1 wood)
+   6360-6363  pressure plates: 6360 + material*2 + pressed
+   6400-6431  repeater: 6400 + facing*8 + delay*2 + powered        (facing = the way it outputs, 0=-z 1=+x 2=+z 3=-x)
+   6440-6567  comparator: 6440 + (facing*2 + mode)*16 + output      (mode 0 compare, 1 subtract)
+   6600-6611  observer: 6600 + side*2 + powered                    (side = the face that watches, D6 order)
+   6620-6631 piston, 6640-6651 sticky piston: base + side*2 + extended;   6660-6671 piston head: 6660 + side*2 + sticky
+   6680-6704  note block: 6680 + pitch (0..24)
+   6710-6711  daylight sensor: normal / inverted
+   6720-6721  tnt: idle / primed (primed is a visual state only)
+   D6 side order everywhere: 0 down, 1 up, 2 -x, 3 +x, 4 -z, 5 +z (same as LEVER.SIDES). ---- */
+const REDSTONE = (function(){
+  const D6 = [[0,-1,0],[0,1,0],[-1,0,0],[1,0,0],[0,0,-1],[0,0,1]];
+  const OPP = [1,0,3,2,5,4];
+  const H4 = [[0,-1],[1,0],[0,1],[-1,0]];     // facing 0..3 as [dx,dz]
+  const H4D = [4,3,5,2];                      // facing -> D6 index
+  const D6H = [-1,-1,3,1,0,2];                // D6 index -> facing (-1 for up/down)
+  const ID = { DUST:5000, BLOCK:6300, ORE:6301, TORCH:6310, BUTTON:6330, PLATE:6360, REPEATER:6400, COMPARATOR:6440,
+               OBSERVER:6600, PISTON:6620, STICKY:6640, HEAD:6660, NOTE:6680, SENSOR:6710, TNT:6720 };
+  const R = { dust:[], torch:[] };
+
+  // ---------- textures ----------
+  const TP = TexturePainters;
+  const hex2 = n => (n < 16 ? '0' : '') + Math.max(0, Math.min(255, n|0)).toString(16);
+  const dustHex = lvl => '#' + hex2(74 + lvl*12) + hex2(lvl*lvl*0.06) + '00';
+  for(let l = 0; l < 16; l++){
+    TP['rs_dust_' + l] = (ctx, seed)=>{
+      paintNoise(ctx, dustHex(l), seed, {variance:10});
+      ctx.fillStyle = shade(dustHex(l), 26); for(let i = 2; i < 15; i += 3) ctx.fillRect(7, i, 2, 1);
+    };
+  }
+  const torchTile = (tip, glow)=> (ctx)=>{
+    ctx.clearRect(0,0,TEX_SIZE,TEX_SIZE);
+    ctx.fillStyle = '#7d5924'; ctx.fillRect(6, 4, 4, 12);
+    ctx.fillStyle = tip;       ctx.fillRect(6, 0, 4, 4);
+    ctx.fillStyle = glow;      ctx.fillRect(6, 0, 4, 2);
+  };
+  TP.rs_torch_on = torchTile('#e0301f', '#ff9a8a');
+  TP.rs_torch_off = torchTile('#4d1f1a', '#6a2e28');
+  TP.redstone_block = (ctx, seed)=>{
+    paintNoise(ctx, '#b8251c', seed, {variance:20, speckleChance:0.22, speckleColor:'#ff5a3c', speckleVariance:30});
+    ctx.fillStyle = '#7a1510'; for(const a of [0,15]){ ctx.fillRect(a,0,1,16); ctx.fillRect(0,a,16,1); }
+  };
+  TP.redstone_ore = (ctx, seed)=>{
+    paintNoise(ctx, '#8a8a8e', seed, {variance:14, speckleChance:0.12, speckleColor:'#6f6f74', speckleVariance:18});
+    const rnd = mulberry32(seed + 5);
+    for(let i = 0; i < 9; i++){ const x = 1 + Math.floor(rnd()*13), y = 1 + Math.floor(rnd()*13); ctx.fillStyle = '#d02a1e'; ctx.fillRect(x, y, 2, 2); ctx.fillStyle = '#ff7a5a'; ctx.fillRect(x, y, 1, 1); }
+  };
+  const dotAt = (ctx, x, y, on)=>{ ctx.fillStyle = on ? '#ff3b2b' : '#5a2420'; ctx.fillRect(x, y, 2, 2); if(on){ ctx.fillStyle = '#ffb3a6'; ctx.fillRect(x, y, 1, 1); } };
+  for(let d = 0; d < 4; d++) for(let p = 0; p < 2; p++){
+    TP['rs_rep_' + d + '_' + p] = (ctx, seed)=>{   // up = the output side
+      paintNoise(ctx, '#9a9a9e', seed, {variance:8});
+      ctx.fillStyle = '#4a4a50'; ctx.fillRect(6, 1, 4, 13);
+      ctx.fillStyle = '#2a2a30'; ctx.fillRect(7, 2, 2, 11);
+      dotAt(ctx, 7, 11, !!p); dotAt(ctx, 7, 2 + d*2, !!p);
+    };
+  }
+  for(let m = 0; m < 2; m++) for(let p = 0; p < 2; p++){
+    TP['rs_cmp_' + m + '_' + p] = (ctx, seed)=>{
+      paintNoise(ctx, '#9a9a9e', seed, {variance:8});
+      ctx.fillStyle = '#4a4a50'; ctx.fillRect(6, 4, 4, 10); ctx.fillRect(3, 2, 10, 3);
+      dotAt(ctx, 7, 11, !!p); dotAt(ctx, 4, 2, !!m); dotAt(ctx, 10, 2, !!m); dotAt(ctx, 7, 6, !!p);
+    };
+  }
+  TP.rs_stone_plain = (ctx, seed)=> paintNoise(ctx, '#8d8d92', seed, {variance:8});
+  TP.rs_obs_face = (ctx, seed)=>{
+    paintNoise(ctx, '#74747a', seed, {variance:10});
+    ctx.fillStyle = '#1c1c20'; ctx.fillRect(3, 5, 3, 3); ctx.fillRect(10, 5, 3, 3); ctx.fillRect(5, 10, 6, 1);
+    ctx.fillStyle = '#c9c9d0'; ctx.fillRect(3, 5, 1, 1); ctx.fillRect(10, 5, 1, 1);
+  };
+  const obsSide = (on)=> (ctx, seed)=>{
+    paintNoise(ctx, on ? '#8a5a58' : '#74747a', seed, {variance:10});
+    ctx.fillStyle = on ? '#4a2020' : '#52525a'; ctx.fillRect(0, 3, 16, 1); ctx.fillRect(0, 12, 16, 1);
+  };
+  TP.rs_obs_side = obsSide(false); TP.rs_obs_side_on = obsSide(true);
+  TP.rs_obs_back = (ctx, seed)=>{ paintNoise(ctx, '#74747a', seed, {variance:10}); dotAt(ctx, 7, 7, false); };
+  TP.rs_obs_back_on = (ctx, seed)=>{ paintNoise(ctx, '#8a5a58', seed, {variance:10}); dotAt(ctx, 7, 7, true); };
+  TP.rs_piston_face = (ctx, seed)=>{
+    paintNoise(ctx, '#b08a52', seed, {variance:10});
+    ctx.fillStyle = '#7a5a30'; for(const a of [0,15]){ ctx.fillRect(a,0,1,16); ctx.fillRect(0,a,16,1); }
+    ctx.fillStyle = '#c9a56c'; ctx.fillRect(2, 2, 12, 12);
+    ctx.fillStyle = '#b08a52'; ctx.fillRect(3, 3, 10, 10);
+  };
+  TP.rs_piston_face_sticky = (ctx, seed)=>{
+    TP.rs_piston_face(ctx, seed);
+    ctx.fillStyle = '#6aa84f'; ctx.fillRect(3, 3, 10, 10); ctx.fillStyle = '#8bc56a'; ctx.fillRect(4, 4, 8, 8);
+  };
+  TP.rs_piston_inner = (ctx, seed)=>{ paintNoise(ctx, '#5a5a60', seed, {variance:8}); ctx.fillStyle = '#2a2a30'; ctx.fillRect(4, 4, 8, 8); };
+  TP.rs_piston_side = (ctx, seed)=>{
+    paintNoise(ctx, '#8a8a8e', seed, {variance:12, speckleChance:0.1, speckleColor:'#6f6f74', speckleVariance:16});
+    ctx.fillStyle = '#6a6a70'; ctx.fillRect(0, 0, 16, 1); ctx.fillRect(0, 15, 16, 1);
+    ctx.fillStyle = '#a4a4a8'; for(let i = 3; i < 14; i += 4) ctx.fillRect(i, 3, 1, 10);
+  };
+  TP.rs_piston_back = (ctx, seed)=> paintNoise(ctx, '#7a7a80', seed, {variance:10});
+  TP.rs_piston_arm = (ctx, seed)=> { paintNoise(ctx, '#a98550', seed, {variance:10}); ctx.fillStyle = '#7a5a30'; ctx.fillRect(0, 7, 16, 2); };
+  TP.rs_note = (ctx, seed)=>{
+    paintNoise(ctx, '#8a6136', seed, {variance:12});
+    ctx.fillStyle = '#5a3f22'; for(const a of [0,15]){ ctx.fillRect(a,0,1,16); ctx.fillRect(0,a,16,1); }
+    ctx.fillStyle = '#e8e0d0'; ctx.fillRect(6, 3, 2, 8); ctx.fillRect(7, 3, 5, 2); ctx.fillRect(4, 10, 4, 3);
+  };
+  TP.rs_sensor_top = (ctx, seed)=>{
+    paintNoise(ctx, '#7aa2c4', seed, {variance:10});
+    ctx.fillStyle = '#e8c84a'; ctx.fillRect(6, 6, 4, 4); ctx.fillStyle = '#fff2a8'; ctx.fillRect(7, 7, 2, 2);
+    ctx.fillStyle = '#e8c84a'; ctx.fillRect(7, 3, 2, 2); ctx.fillRect(7, 11, 2, 2); ctx.fillRect(3, 7, 2, 2); ctx.fillRect(11, 7, 2, 2);
+  };
+  TP.rs_sensor_top_inv = (ctx, seed)=>{
+    paintNoise(ctx, '#2c3a5a', seed, {variance:8});
+    ctx.fillStyle = '#dfe6ff'; ctx.fillRect(5, 5, 5, 6); ctx.fillStyle = '#2c3a5a'; ctx.fillRect(7, 5, 4, 5);
+  };
+  TP.rs_sensor_side = (ctx, seed)=> { paintNoise(ctx, '#a98550', seed, {variance:10}); ctx.fillStyle = '#7a5a30'; ctx.fillRect(0, 0, 16, 2); };
+  TP.rs_tnt_side = (ctx, seed)=>{
+    paintNoise(ctx, '#c4402c', seed, {variance:12});
+    ctx.fillStyle = '#e8e0d0'; ctx.fillRect(0, 5, 16, 6); ctx.fillStyle = '#1c1c20';
+    for(const [x,w] of [[2,2],[5,3],[9,2],[12,2]]) ctx.fillRect(x, 6, w, 4);
+  };
+  TP.rs_tnt_side_hot = (ctx, seed)=>{ TP.rs_tnt_side(ctx, seed); ctx.fillStyle = 'rgba(255,255,255,0.72)'; ctx.fillRect(0, 0, 16, 16); };
+  TP.rs_tnt_top = (ctx, seed)=>{ paintNoise(ctx, '#b0b0b4', seed, {variance:8}); ctx.fillStyle = '#c4402c'; ctx.fillRect(0, 0, 16, 2); ctx.fillRect(0, 14, 16, 2); ctx.fillStyle = '#3a2a1a'; ctx.fillRect(7, 7, 2, 2); };
+  TP.rs_tnt_top_hot = (ctx, seed)=>{ TP.rs_tnt_top(ctx, seed); ctx.fillStyle = 'rgba(255,255,255,0.72)'; ctx.fillRect(0, 0, 16, 16); };
+
+  // ---------- helpers ----------
+  const hidden = (id, def)=>{ Object.defineProperty(BLOCKS, id, { value:def, enumerable:false, writable:true, configurable:true }); return def; };
+  const base = (id, def)=>{ BLOCKS[id] = def; ALL_DEFS[id] = def; return def; };
+  const mk = (id, over)=> Object.assign({ id, transparent:true, solid:false, noCollide:true, rsPick:true, hardness:0 }, over);
+  // a floor box turned so that its bottom faces support side s (same table as LEVER)
+  const orient = ([x0,y0,z0,x1,y1,z1], s)=> [
+    [x0,y0,z0,x1,y1,z1], [x0,1-y1,z0,x1,1-y0,z1],
+    [y0,x0,z0,y1,x1,z1], [1-y1,x0,z0,1-y0,x1,z1],
+    [x0,z0,y0,x1,z1,y1], [x0,z0,1-y1,x1,z1,1-y0],
+  ][s];
+  const register = (id, def, vis)=> vis ? base(id, def) : hidden(id, def);
+
+  // ---------- dust ----------
+  const S16 = 1/16;
+  const dustBoxes = (cs)=>{
+    const n = cs.filter(c => c > 0).length;
+    const out = [];
+    if(n === 0) out.push([4*S16, 0, 4*S16, 12*S16, S16, 12*S16]);
+    else out.push([5*S16, 0, 5*S16, 11*S16, S16, 11*S16]);
+    // facing 0 -z, 1 +x, 2 +z, 3 -x
+    const arm = [[5*S16,0,0, 11*S16,S16,5*S16], [11*S16,0,5*S16, 1,S16,11*S16], [5*S16,0,11*S16, 11*S16,S16,1], [0,0,5*S16, 5*S16,S16,11*S16]];
+    const wall = [[5*S16,0,0, 11*S16,1,S16], [15*S16,0,5*S16, 1,1,11*S16], [5*S16,0,15*S16, 11*S16,1,1], [0,0,5*S16, S16,1,11*S16]];
+    for(let f = 0; f < 4; f++){ if(cs[f] > 0) out.push(arm[f]); if(cs[f] === 2) out.push(wall[f]); }
+    return out;
+  };
+  const dustShape = (cs)=> cs[0] + 3*cs[1] + 9*cs[2] + 27*cs[3];
+  const dustCs = (shape)=> [shape % 3, Math.floor(shape/3) % 3, Math.floor(shape/9) % 3, Math.floor(shape/27)];
+  const dustPick = [[0, 0, 0, 1, 3*S16, 1]];
+  for(let shape = 0; shape < 81; shape++){
+    const cs = dustCs(shape), boxes = dustBoxes(cs);
+    for(let l = 0; l < 16; l++){
+      const id = ID.DUST + shape*16 + l;
+      const def = mk(id, { name:'redstone_dust', tex:{all:'rs_dust_' + l}, meshBoxes:boxes, boxes:dustPick, dropId:ID.DUST,
+                           rs:{ k:'dust', lvl:l, cs }, flatIcon:true });
+      if(id !== ID.DUST + l) def.texFrom = ID.DUST + l;
+      register(id, def, id === ID.DUST);
+    }
+  }
+
+  // ---------- plain blocks ----------
+  base(ID.BLOCK, { id:ID.BLOCK, name:'redstone_block', tex:{all:'redstone_block'}, hardness:5, tool:'pickaxe', transparent:false, solid:true, rs:{ k:'rblock' }, rsGroup:true });
+  base(ID.ORE, { id:ID.ORE, name:'redstone_ore', tex:{all:'redstone_ore'}, hardness:3, tool:'pickaxe', minTier:2, dropId:ID.DUST, dropCount:4, transparent:false, solid:true });
+
+  // ---------- torch ----------
+  const torchDef = (id, lit, s)=>{   // s = support side (0 = floor)
+    const wx = D6[s][0], wz = D6[s][2];
+    const rng = (w, isBase, tip)=> w > 0 ? [isBase ? 0.875 : tip, 1] : w < 0 ? [0, isBase ? 0.125 : 1-tip] : [0.4375, 0.5625];
+    const d = mk(id, { name:'redstone_torch', tex:{all: lit ? 'rs_torch_on' : 'rs_torch_off'}, uvPos:true, uvK:2, topV:0.375, hardness:0.05, dropId:ID.TORCH,
+                       rs:{ k:'torch', lit, s }, torchSide:s });
+    if(s === 0){ d.boxes = [[0.4375, 0, 0.4375, 0.5625, 1, 0.5625]]; }
+    else {
+      const [bx0,bx1] = rng(wx,true,0.45), [bz0,bz1] = rng(wz,true,0.45), [hx0,hx1] = rng(wx,false,0.45), [hz0,hz1] = rng(wz,false,0.45);
+      d.meshBoxes = [[bx0,0.15,bz0,bx1,1,bz1]]; d.boxes = [[hx0,0.15,hz0,hx1,1,hz1]]; d.lean = [-wx*0.5, -wz*0.5, 0.15];
+    }
+    if(lit){ d.light = 7; d.glows = true; }
+    return d;
+  };
+  for(let s = 0; s < 6; s++){
+    if(s === 1) continue;
+    const w = s === 0 ? -1 : s - 2;
+    for(const lit of [true, false]){
+      const id = s === 0 ? ID.TORCH + (lit ? 0 : 1) : ID.TORCH + 2 + w*2 + (lit ? 0 : 1);
+      const d = torchDef(id, lit, s);
+      if(!(s === 0 && lit)) d.texFrom = lit ? ID.TORCH : ID.TORCH + 1;
+      if(s === 0 && !lit) delete d.texFrom;
+      register(id, d, id === ID.TORCH);
+      if(id === ID.TORCH){ d.rsGroup = true; d.flatIcon = true; }
+    }
+  }
+  // texFrom for wall variants must point at a variant that owns the tile: lit -> TORCH, unlit -> TORCH+1 (both defined above)
+
+  // ---------- buttons and pressure plates ----------
+  const MATS = [ { n:'stone_button', tex:'rs_stone_plain', pn:'stone_pressure_plate', ticks:10, sound:'stone' },
+                 { n:'wood_button',  tex:'planks',         pn:'wood_pressure_plate',  ticks:15, sound:'wood' } ];
+  for(let m = 0; m < 2; m++) for(let p = 0; p < 2; p++) for(let s = 0; s < 6; s++){
+    const id = ID.BUTTON + m*12 + p*6 + s;
+    const bx = orient([5*S16, 0, 6*S16, 11*S16, (p ? 1 : 2)*S16, 10*S16], s);
+    const hit = orient([4*S16, 0, 5*S16, 12*S16, 3*S16, 11*S16], s);
+    const d = mk(id, { name:MATS[m].n, tex:{all:MATS[m].tex}, meshBoxes:[bx], boxes:[hit], hardness:0.5, dropId:ID.BUTTON + m*12, rs:{ k:'button', m, pressed:!!p, s, ticks:MATS[m].ticks } });
+    if(id !== ID.BUTTON + m*12) d.texFrom = ID.BUTTON + m*12;
+    register(id, d, p === 0 && s === 0);
+    if(p === 0 && s === 0) d.rsGroup = true;
+  }
+  for(let m = 0; m < 2; m++) for(let p = 0; p < 2; p++){
+    const id = ID.PLATE + m*2 + p;
+    const d = mk(id, { name:MATS[m].pn, tex:{all:MATS[m].tex}, meshBoxes:[[1*S16, 0, 1*S16, 15*S16, (p ? 0.5 : 1)*S16, 15*S16]], boxes:[[1*S16, 0, 1*S16, 15*S16, 3*S16, 15*S16]],
+                       hardness:0.5, dropId:ID.PLATE + m*2, rs:{ k:'plate', m, pressed:!!p } });
+    if(id !== ID.PLATE + m*2) d.texFrom = ID.PLATE + m*2;
+    register(id, d, p === 0);
+    if(p === 0) d.rsGroup = true;
+  }
+
+  // ---------- repeater and comparator ----------
+  const ROT = [0, 1, 2, 3];   // facing -> topUp: the tile's "up" is the output side
+  const topUpOf = f => [H4[f][0], H4[f][1]];
+  for(let f = 0; f < 4; f++) for(let dl = 0; dl < 4; dl++) for(let p = 0; p < 2; p++){
+    const id = ID.REPEATER + f*8 + dl*2 + p;
+    const grp = ID.REPEATER + f*8 + dl*2;
+    const d = mk(id, { name:'repeater', tex:{top:'rs_rep_' + dl + '_' + p, bottom:'rs_stone_plain', side:'rs_stone_plain'}, topUp:topUpOf(f),
+                       meshBoxes:[[0,0,0,1,2*S16,1]], boxes:[[0,0,0,1,3*S16,1]], hardness:0, dropId:ID.REPEATER,
+                       rs:{ k:'repeater', f, delay:dl, powered:!!p } });
+    if(id !== grp + 0 && !(p === 0)) d.texFrom = grp + 1 - 1 + 1;   // placeholder, fixed below
+    register(id, d, id === ID.REPEATER);
+    if(id === ID.REPEATER) d.rsGroup = true;
+  }
+  // every (facing, delay, powered) owns its tile set; variants of one group share through texFrom = the group's first id
+  for(let f = 0; f < 4; f++) for(let dl = 0; dl < 4; dl++) for(let p = 0; p < 2; p++){
+    const id = ID.REPEATER + f*8 + dl*2 + p;
+    delete BLOCKS[id].texFrom;
+  }
+  for(let m = 0; m < 2; m++) for(let f = 0; f < 4; f++) for(let l = 0; l < 16; l++){
+    const id = ID.COMPARATOR + (f*2 + m)*16 + l;
+    const on = l > 0 ? 1 : 0;
+    const d = mk(id, { name:'comparator', tex:{top:'rs_cmp_' + m + '_' + on, bottom:'rs_stone_plain', side:'rs_stone_plain'}, topUp:topUpOf(f),
+                       meshBoxes:[[0,0,0,1,2*S16,1]], boxes:[[0,0,0,1,3*S16,1]], hardness:0, dropId:ID.COMPARATOR,
+                       rs:{ k:'comparator', f, mode:m, out:l } });
+    register(id, d, id === ID.COMPARATOR);
+    if(id === ID.COMPARATOR) d.rsGroup = true;
+  }
+
+  // ---------- observer ----------
+  for(let s = 0; s < 6; s++) for(let p = 0; p < 2; p++){
+    const id = ID.OBSERVER + s*2 + p, back = OPP[s];
+    const sd = p ? 'rs_obs_side_on' : 'rs_obs_side', bk = p ? 'rs_obs_back_on' : 'rs_obs_back';
+    const tex = { top:sd, bottom:sd, side:sd };
+    if(s === 1){ tex.top = 'rs_obs_face'; tex.bottom = bk; }
+    else if(s === 0){ tex.bottom = 'rs_obs_face'; tex.top = bk; }
+    else tex.front = 'rs_obs_face';
+    const d = { id, name:'observer', tex, hardness:3, tool:'pickaxe', transparent:false, solid:true, dropId:ID.OBSERVER, rs:{ k:'observer', s, powered:!!p } };
+    if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
+    register(id, d, id === ID.OBSERVER);
+    if(id === ID.OBSERVER) d.rsGroup = true;
+  }
+
+  // ---------- piston, sticky piston, piston head ----------
+  const PBODY = [0, 0, 0, 1, 12*S16, 1], PARM_IN = [6*S16, 12*S16, 6*S16, 10*S16, 1, 10*S16];
+  for(let sticky = 0; sticky < 2; sticky++) for(let s = 0; s < 6; s++) for(let ext = 0; ext < 2; ext++){
+    const id = (sticky ? ID.STICKY : ID.PISTON) + s*2 + ext, back = OPP[s];
+    const face = ext ? 'rs_piston_inner' : (sticky ? 'rs_piston_face_sticky' : 'rs_piston_face');
+    const tex = { top:'rs_piston_side', bottom:'rs_piston_side', side:'rs_piston_side' };
+    if(s === 1){ tex.top = face; tex.bottom = 'rs_piston_back'; }
+    else if(s === 0){ tex.bottom = face; tex.top = 'rs_piston_back'; }
+    else tex.front = face;
+    const d = { id, name: sticky ? 'sticky_piston' : 'piston', tex, hardness:1.5, tool:'pickaxe', dropId: sticky ? ID.STICKY : ID.PISTON,
+                transparent:ext ? true : false, solid:true, rs:{ k:'piston', s, ext:!!ext, sticky:!!sticky } };
+    if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
+    if(ext) d.boxes = [orient(PBODY, back), orient(PARM_IN, back)];
+    register(id, d, ext === 0 && s === 0);
+    if(ext === 0 && s === 0) d.rsGroup = true;
+  }
+  for(let sticky = 0; sticky < 2; sticky++) for(let s = 0; s < 6; s++){
+    const id = ID.HEAD + s*2 + sticky, back = OPP[s];
+    const face = sticky ? 'rs_piston_face_sticky' : 'rs_piston_face';
+    const tex = { top:'rs_piston_arm', bottom:'rs_piston_arm', side:'rs_piston_arm' };
+    if(s === 1) tex.top = face; else if(s === 0) tex.bottom = face; else tex.front = face;
+    const d = { id, name:'piston_head', tex, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true,
+                boxes:[orient([0, 12*S16, 0, 1, 1, 1], back), orient([6*S16, 0, 6*S16, 10*S16, 12*S16, 10*S16], back)],
+                rs:{ k:'head', s, sticky:!!sticky } };
+    if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
+    register(id, d, false);
+  }
+
+  // ---------- note block ----------
+  for(let n = 0; n < 25; n++){
+    const id = ID.NOTE + n;
+    const d = { id, name:'note_block', tex:{all:'rs_note'}, hardness:0.8, tool:'axe', dropId:ID.NOTE, transparent:false, solid:true, rs:{ k:'note', pitch:n } };
+    if(n) d.texFrom = ID.NOTE;
+    register(id, d, n === 0);
+    if(n === 0) d.rsGroup = true;
+  }
+
+  // ---------- daylight sensor ----------
+  for(let inv = 0; inv < 2; inv++){
+    const id = ID.SENSOR + inv;
+    const d = { id, name:'daylight_sensor', tex:{top: inv ? 'rs_sensor_top_inv' : 'rs_sensor_top', bottom:'rs_sensor_side', side:'rs_sensor_side'},
+                boxes:[[0, 0, 0, 1, 6*S16, 1]], hardness:0.2, tool:'axe', dropId:ID.SENSOR, transparent:true, solid:true, rs:{ k:'sensor', inv:!!inv } };
+    register(id, d, inv === 0);
+    if(inv === 0) d.rsGroup = true;
+  }
+
+  // ---------- tnt ----------
+  for(let hot = 0; hot < 2; hot++){
+    const id = ID.TNT + hot;
+    const d = { id, name:'tnt', tex:{top: hot ? 'rs_tnt_top_hot' : 'rs_tnt_top', bottom:'rs_tnt_top', side: hot ? 'rs_tnt_side_hot' : 'rs_tnt_side'},
+                hardness:0, dropId:ID.TNT, transparent:false, solid:true, rs:{ k:'tnt', hot:!!hot } };
+    if(hot) d.noInventory = true;
+    register(id, d, hot === 0);
+    if(!hot) d.rsGroup = true;
+  }
+
+  // ---------- existing redstone blocks join the group and the engine ----------
+  BLOCKS[4050].rs = { k:'lamp', lit:false }; BLOCKS[4050].rsGroup = true;
+  BLOCKS[4051].rs = { k:'lamp', lit:true };
+  BLOCKS[4052].rsGroup = true;
+  for(let on = 0; on < 2; on++) for(let s = 0; s < 6; s++){
+    const d = BLOCKS[(on ? 4058 : 4052) + s];
+    d.rs = { k:'lever', on:!!on, s }; d.rsPick = true;
+  }
+  const tagged = [];
+  for(const idStr of Object.getOwnPropertyNames(BLOCKS)){
+    const d = BLOCKS[idStr];
+    if(!d || d.rs) continue;
+    if(d.doorHalf === 'lower'){ d.rs = { k:'door' }; tagged.push(+idStr); }
+    else if(d.trapBase){ d.rs = { k:'trapdoor' }; tagged.push(+idStr); }
+  }
+
+  const isConductor = (d)=> !!(d && d.solid && !d.transparent && !d.boxes && !d.liquid && !d.rsNoConduct && !d.leafy);
+  INV_NATURE_ORES.add(ID.ORE);
+
+  return {
+    ID, D6, OPP, H4, H4D, D6H, MATS, dustShape, dustCs, isConductor,
+    dust:(cs, lvl)=> ID.DUST + dustShape(cs)*16 + lvl,
+    torch:(s, lit)=> s === 0 ? ID.TORCH + (lit ? 0 : 1) : ID.TORCH + 2 + (s-2)*2 + (lit ? 0 : 1),
+    button:(m, s, pressed)=> ID.BUTTON + m*12 + (pressed ? 6 : 0) + s,
+    plate:(m, pressed)=> ID.PLATE + m*2 + (pressed ? 1 : 0),
+    repeater:(f, dl, p)=> ID.REPEATER + f*8 + dl*2 + (p ? 1 : 0),
+    comparator:(f, m, l)=> ID.COMPARATOR + (f*2 + m)*16 + l,
+    observer:(s, p)=> ID.OBSERVER + s*2 + (p ? 1 : 0),
+    piston:(sticky, s, ext)=> (sticky ? ID.STICKY : ID.PISTON) + s*2 + (ext ? 1 : 0),
+    head:(sticky, s)=> ID.HEAD + s*2 + (sticky ? 1 : 0),
+    note:(n)=> ID.NOTE + n,
+    sensor:(inv)=> ID.SENSOR + (inv ? 1 : 0),
+    tnt:(hot)=> ID.TNT + (hot ? 1 : 0),
+    isRsId:(id)=> id >= 5000 && id < 6800,
+  };
+})();
+ORE_VEIN_TYPES.push({ id:REDSTONE.ID.ORE, tries:2, chance:0.55, size:[3,8], maxY:14 });   // redstone: deep, like diamond
+/* ---- REDSTONE (defs) end ---- */
+
 // Lit twin of every furnace facing: only the front art differs. Local visual state, never saved or synced.
 const FURNACE_LIT = {};
 Object.getOwnPropertyNames(BLOCKS).map(Number).filter(id=>BLOCKS[id] && BLOCKS[id].isFurnace).forEach((base,i)=>{
@@ -13398,11 +13750,7 @@ class Game{
       }
     }
     if(this.cushions.use()) return;
-    const lampHit = this.crouching ? null : this.raycastBlock(6);
-    if(lampHit && BLOCKS[lampHit.id].lamp){ // right-click toggles; crouch to build against it
-      this._setShaped(lampHit.x, lampHit.y, lampHit.z, lampHit.id===4050 ? 4051 : 4050);
-      this._swingOnce(); return;
-    }
+    // redstone lamps no longer toggle on click: only a lever next to them (see LEVER / _refreshPoweredLamps) switches them
     const hit = this.raycastBlock(6);
     // Food in hand: right-click eats it (unless you are using a table / furnace / bed / door instead)
     if(GAME_MODE==='survival' && ITEMS[this.selectedBlock] && ITEMS[this.selectedBlock].food){
