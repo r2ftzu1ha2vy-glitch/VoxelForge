@@ -2741,7 +2741,7 @@ const INV_TAB_META = {
 };
 const INV_TAB_ORDER = ['blocks','nature','items'];
 const INV_GROUP_ORDER = {
-  blocks: ['Cushions', 'Building','Wood','Stairs & Slabs','Doors & Trapdoors','Glass','Wool & Carpet','Concrete','Light & Utility','Creative only'],
+  blocks: ['Cushions', 'Building','Wood','Stairs & Slabs','Doors & Trapdoors','Glass','Wool & Carpet','Concrete','Light & Utility','Redstone','Creative only'],
   nature: ['Terrain','Ores','Wood & Plants'],
   items:  ['Tools','Armor','Food','Materials','Buckets','Spawn eggs','Utility'],
 };
@@ -2763,6 +2763,7 @@ function invCategoryOf(id){
     return { tab:'items', group:g };
   }
   if(def.creativeOnly) return { tab:'blocks', group:'Creative only' };
+  if(def.rsGroup) return { tab:'blocks', group:'Redstone' };
   if(INV_NATURE_ORES.has(id)) return { tab:'nature', group:'Ores' };
   if(INV_NATURE_PLANTS.has(id)) return { tab:'nature', group:'Wood & Plants' };
   if(INV_NATURE_TERRAIN.has(id)) return { tab:'nature', group:'Terrain' };
@@ -13155,7 +13156,7 @@ class Game{
         return { x,y,z, normal:lastNormal, id };
       }
       // wall torches are not solid (you walk through them), so they are targeted by their own click box: the ray has to cross it
-      if(id!==0 && (BLOCKS[id].torchWall || BLOCKS[id].lever) && rayHitsBoxes(origin, dir, x, y, z, BLOCKS[id].boxes, maxDist)){
+      if(id!==0 && (BLOCKS[id].torchWall || BLOCKS[id].lever || BLOCKS[id].rsPick) && rayHitsBoxes(origin, dir, x, y, z, BLOCKS[id].boxes, maxDist)){
         return { x,y,z, normal:lastNormal, id };
       }
       if(tMaxX < tMaxY){
@@ -13728,15 +13729,8 @@ class Game{
   }
 
   // set every lamp a lever can reach to match the levers around it
-  _refreshPoweredLamps(side, x,y,z){
-    const get = (a,b,c)=> this.world.getBlock(a,b,c);
-    for(const [lx,ly,lz] of LEVER.reached(side, x,y,z)){
-      const cur = get(lx,ly,lz);
-      if(!BLOCKS[cur] || !BLOCKS[cur].lamp) continue;
-      const want = LEVER.powered(get, lx,ly,lz) ? 4051 : 4050;
-      if(cur!==want) this._setShaped(lx,ly,lz, want);
-    }
-  }
+  // (the redstone engine, see REDSTONE (engine), now decides every lamp from real power: nothing to do here any more)
+  _refreshPoweredLamps(side, x,y,z){}
 
   placeBlock(){
     const leverHit = this.crouching ? null : this.raycastBlock(6);
@@ -13769,6 +13763,7 @@ class Game{
       if(!interactive2){ this._useBucket(); return; }
     }
     if(!hit) return;
+    if(!this.crouching && this._rsUse && this._rsUse(hit)) return; // button / repeater / comparator / note block / sensor / TNT
     if(hit.id===18){ this.toggleCraftingPanel(true); return; } // crafting_table: interact instead of place
     if(BLOCKS[hit.id].isFurnace){ this.toggleFurnacePanel(hit.x,hit.y,hit.z); return; } // furnace: interact instead of place
     if(BLOCKS[hit.id].isChest){ this._useChest(hit.x,hit.y,hit.z); return; } // chest: open / close instead of place
@@ -13815,7 +13810,7 @@ class Game{
       if((this.inventoryCounts[heldId]||0)<=0) return;
     }
     const target = BLOCKS[this.world.getBlock(px,py,pz)];
-    if(target && target.lever) return; // never overwrite a lever: its lamps would stay lit
+    if(target && (target.lever || target.rsPick)) return; // never overwrite a lever or a redstone part
     // slabs: click the top of a bottom slab (or the underside of a top slab) of the same kind to make a double slab
     let shaped;
     const hd = BLOCKS[hit.id];
@@ -13830,7 +13825,6 @@ class Game{
       this.markChunkRebuildsAround(px,py,pz);
       this.syncBlockChange(px,py,pz,placeId);
       if(CARVABLE[heldId]) this.carvings.clearAt(px,py,pz,true); // a fresh pumpkin starts uncarved
-      if(placeId===4050 && LEVER.powered((a,b,c)=>this.world.getBlock(a,b,c), px,py,pz)) this._setShaped(px,py,pz, 4051);
     }
     if(heldId===41) this.addTorchLight(px,py,pz);
     if(GAME_MODE!=='creative' && this.inventoryCounts[heldId] < INF_COUNT){
@@ -21161,6 +21155,793 @@ function openUpgrades(g){
   upPanel.style.display = 'flex';
   if(g.locked) document.exitPointerLock();
 }
+
+/* ---- REDSTONE (engine): power, scheduled ticks, dust networks, every component, placement + use, recipes ----
+   Needs REDSTONE (rs_defs) and the Game / World classes, so it sits after the Game prototype patches.
+
+   TIME      one game tick (gt) = 0.05 s, 20 per second. A redstone tick = 2 gt (repeater delays, torch, button lengths).
+   POWER     the vanilla model. Every source answers "what do I give toward direction d" twice: a WEAK value (any component next
+             to it reads it) and a STRONG value (what makes a solid block "powered", so that block then powers its neighbours).
+               lever / button  weak 15 to all sides, strong 15 into the block they sit on
+               plate           weak 15 to all sides, strong 15 into the block below
+               redstone block  weak 15 to all sides, never strong (and does not conduct)
+               torch (lit)     weak 15 to all sides except the block it hangs on, strong 15 into the block above
+               repeater / comparator / observer   weak + strong, only out of their back (output) face
+               daylight sensor weak level to all sides, never strong
+               dust            weak + strong into the block below and into whatever each connected arm points at
+   DUST      a connected group of dust is solved as one network (instant, no quasi-connectivity): every dust takes the best of
+             its outside inputs and its neighbours' level minus one. Neighbours are: dust at the same height, dust one up over
+             a solid block (when the cell above this dust is free), dust one down past a non-solid block. Those pull rules are
+             one-directional like vanilla, so a network is discovered through both directions. A dust with one arm also points
+             straight out the opposite side. A dust with no arm powers only the block under it.
+   TICKS     changes feed a queue of "evaluate this cell" jobs (a cell and everything within 2 blocks of a changed block that is
+             a redstone part). Delayed parts (torch, repeater, comparator, button, observer, piston, lamp off, TNT fuse) use the
+             scheduled-tick map. Plates and daylight sensors are polled. Chunks are scanned once when they appear so saved
+             circuits settle. Work per frame is capped; the rest waits for the next frame.
+   ONLINE    the client that causes a change simulates it and syncs the results (same rule as sand / leaf decay). Blocks that
+             arrive from other players (_noFall set) never start a simulation here.
+   LIMITS    no container reading for comparators, no entity pushing except the player, pistons move 12 blocks, TNT does not break
+             chests / furnaces / beds / doors. Sticky piston, comparator, observer, TNT and sensor recipes use stand-in items
+             (this game has no slime, quartz or gunpowder): see RS_RECIPES below, one line each. ---- */
+(function(){
+  'use strict';
+  const RS = REDSTONE, ID = RS.ID, D6 = RS.D6, OPP = RS.OPP, H4 = RS.H4, H4D = RS.H4D, D6H = RS.D6H;
+
+  const GT = 0.05;                 // seconds per game tick
+  const MAX_NET = 4000;            // dust cells solved as one network
+  const EVAL_BUDGET = 2500;        // cell evaluations per game tick
+  const PASSES = 10;               // evaluate -> solve rounds per game tick (stops runaway zero-delay loops)
+  const FRAME_MS = 7;              // soft time cap for all redstone work in one frame
+  const PUSH_LIMIT = 12;           // blocks one piston moves
+  const SCAN_PER_TICK = 2;         // new chunks scanned per game tick
+  const PISTON_FACES_PLAYER = true;// like vanilla: the pad of a placed piston / observer eye points at you
+  const STICKY_STAND_IN = 114;     // gold ingot stands in for the slimeball
+  const QUARTZ_STAND_IN = 190;     // quartz_block stands in for nether quartz
+  const POWDER_STAND_IN = 116;     // coal stands in for gunpowder
+
+  // ---------- state ----------
+  const E = { g:null, w:null, gt:0, acc:0, live:false, applying:false, rebuilds:0, warned:false,
+              evals:new Set(), sched:new Map(), dirtyDust:new Set(), pollers:new Set(), waiting:new Set(),
+              memo:new Map(), sens:new Map(), scanned:new WeakSet() };
+  const bindWorld = (w)=>{
+    E.w = w; E.live = false; E.gt = 0; E.acc = 0; E.applying = false;
+    E.evals = new Set(); E.sched = new Map(); E.dirtyDust = new Set(); E.pollers = new Set(); E.waiting = new Set();
+    E.memo = new Map(); E.sens = new Map(); E.scanned = new WeakSet();
+  };
+
+  // ---------- cell keys: one finite number per cell ----------
+  const KX = 1048576, KZ = 2097152, KY = 512, YO = 16;
+  const key = (x,y,z)=> ((x + KX) * KZ + (z + KX)) * KY + (y + YO);
+  const T3 = [0,0,0];
+  const unkey = (k)=>{ T3[1] = (k % KY) - YO; k = Math.floor(k / KY); T3[2] = (k % KZ) - KX; T3[0] = Math.floor(k / KZ) - KX; return T3; };
+
+  // ---------- block tables ----------
+  const R_ = (id)=>{ const d = BLOCKS[id]; return d ? d.rs : undefined; };
+  const MASK = new Uint8Array(65536);               // 1 = a redstone part (has def.rs)
+  for(const idStr of Object.getOwnPropertyNames(BLOCKS)){ const d = BLOCKS[idStr]; if(d && d.rs && +idStr < 65536) MASK[+idStr] = 1; }
+  const isDustId = (id)=> id >= ID.DUST && id < ID.DUST + 81*16;
+  const condCache = new Int8Array(65536);
+  const NONCOND = { rblock:1, observer:1, piston:1, head:1, sensor:1 };
+  const isCond = (id)=>{
+    if(!id) return false;
+    const c = condCache[id]; if(c) return c === 1;
+    const d = BLOCKS[id]; let r = false;
+    if(d){ r = RS.isConductor(d); const k = d.rs && d.rs.k; if(k && NONCOND[k]) r = false; }
+    condCache[id] = r ? 1 : 2; return r;
+  };
+  // a block a part may stand on: a full solid cube
+  const supports = (id)=>{ if(!id) return false; const d = BLOCKS[id]; return !!(d && d.solid && !d.liquid && !d.leafy && !d.boxes && !(d.rs && d.rs.k === 'dust')); };
+  const SRC = { lever:1, button:1, plate:1, rblock:1, torch:1, repeater:1, comparator:1, observer:1, sensor:1, dust:1 };
+  const DIODE = { repeater:1, comparator:1 };
+  const at = (x,y,z)=> E.w.getBlock(x,y,z);
+
+  // ---------- audio: small synthesised sounds (this game ships no redstone sound files) ----------
+  let AC = null;
+  const audio = ()=>{
+    try{
+      if(!AC){ const C = window.AudioContext || window.webkitAudioContext; if(!C) return null; AC = new C(); }
+      if(AC.state === 'suspended') AC.resume().catch(()=>{});
+      return AC;
+    }catch(e){ return null; }
+  };
+  const volume = (x,y,z)=>{
+    const g = E.g; let v = Math.max(0, Math.min(1, ((typeof SETTINGS !== 'undefined' && SETTINGS.volume !== undefined ? SETTINGS.volume : 70)) / 100));
+    if(g && g.pos && x !== undefined){ const d = Math.hypot(g.pos.x - x - 0.5, g.pos.y - y, g.pos.z - z - 0.5); v *= Math.max(0, 1 - d / 28); }
+    return v;
+  };
+  function tone(freq, dur, type, gain, x,y,z){
+    const a = audio(); if(!a) return;
+    const v = volume(x,y,z) * gain; if(v < 0.003) return;
+    try{
+      const t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + dur + 0.03);
+    }catch(e){}
+  }
+  function noise(dur, gain, cutoff, x,y,z){
+    const a = audio(); if(!a) return;
+    const v = volume(x,y,z) * gain; if(v < 0.003) return;
+    try{
+      const n = Math.max(1, Math.floor(a.sampleRate * dur)), buf = a.createBuffer(1, n, a.sampleRate), ch = buf.getChannelData(0);
+      for(let i = 0; i < n; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / n);
+      const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+      s.buffer = buf; f.type = 'lowpass'; f.frequency.value = cutoff; g.gain.value = v;
+      s.connect(f); f.connect(g); g.connect(a.destination); s.start();
+    }catch(e){}
+  }
+  const sfxClick = (x,y,z, hi)=> tone(hi ? 1900 : 1300, 0.04, 'square', 0.12, x,y,z);
+  const sfxNote = (pitch, x,y,z)=>{ const f = 185 * Math.pow(2, pitch / 12); tone(f, 0.45, 'triangle', 0.5, x,y,z); tone(f * 2, 0.25, 'sine', 0.18, x,y,z); };
+  const sfxPiston = (x,y,z)=> noise(0.16, 0.5, 700, x,y,z);
+  const sfxBoom = (x,y,z)=>{ noise(0.9, 1.0, 420, x,y,z); tone(70, 0.5, 'sine', 0.8, x,y,z); };
+
+  // ---------- reading power ----------
+  // what the part in a cell gives toward its neighbour in direction d (D6 index); strong = the direct signal only
+  function out(id, x,y,z, d, strong, noDust){
+    const r = R_(id); if(!r) return 0;
+    switch(r.k){
+      case 'lever':      return r.on ? (strong ? (d === r.s ? 15 : 0) : 15) : 0;
+      case 'button':     return r.pressed ? (strong ? (d === r.s ? 15 : 0) : 15) : 0;
+      case 'plate':      return r.pressed ? (strong ? (d === 0 ? 15 : 0) : 15) : 0;
+      case 'rblock':     return strong ? 0 : 15;
+      case 'torch':      return r.lit ? (strong ? (d === 1 ? 15 : 0) : (d !== r.s ? 15 : 0)) : 0;
+      case 'repeater':   return (r.powered && d === H4D[r.f]) ? 15 : 0;
+      case 'comparator': return d === H4D[r.f] ? r.out : 0;
+      case 'observer':   return (r.powered && d === OPP[r.s]) ? 15 : 0;
+      case 'sensor':     return strong ? 0 : (E.sens.get(key(x,y,z)) | 0);
+      case 'dust':
+        if(noDust || r.lvl === 0 || d === 1) return 0;
+        if(d === 0) return r.lvl;
+        return r.cs[D6H[d]] > 0 ? r.lvl : 0;
+    }
+    return 0;
+  }
+  function strongInto(x,y,z, noDust){
+    let m = 0;
+    for(let d = 0; d < 6; d++){
+      const v = D6[d], nx = x+v[0], ny = y+v[1], nz = z+v[2], id = at(nx,ny,nz);
+      if(!id) continue;
+      const s = out(id, nx,ny,nz, OPP[d], true, noDust);
+      if(s > m){ m = s; if(m === 15) break; }
+    }
+    return m;
+  }
+  // the signal a receiver standing next to cell (x,y,z), in direction d from that cell, would read from it
+  function sigTo(x,y,z, d, noDust){
+    const id = at(x,y,z); if(!id) return 0;
+    if(isCond(id)) return strongInto(x,y,z, noDust);
+    return out(id, x,y,z, d, false, noDust);
+  }
+  function hasNeighborSignal(x,y,z, skip){
+    for(let d = 0; d < 6; d++){
+      if(d === skip) continue;
+      const v = D6[d];
+      if(sigTo(x+v[0], y+v[1], z+v[2], OPP[d], false) > 0) return true;
+    }
+    return false;
+  }
+  function diodeInput(x,y,z, f){   // signal arriving at the back of a repeater / comparator that outputs toward H4[f]
+    const o = H4D[f], b = D6[OPP[o]], ix = x+b[0], iy = y+b[1], iz = z+b[2];
+    let v = sigTo(ix,iy,iz, o, false);
+    if(v < 15){ const id = at(ix,iy,iz); if(isDustId(id)) v = Math.max(v, R_(id).lvl); }
+    return v;
+  }
+  function sideSignal(x,y,z, f, diodesOnly){
+    let m = 0;
+    for(const sf of [(f+1)&3, (f+3)&3]){
+      const d = H4D[sf], v = D6[d], nx = x+v[0], ny = y+v[1], nz = z+v[2], id = at(nx,ny,nz), r = R_(id);
+      if(!r || !(diodesOnly ? DIODE[r.k] : SRC[r.k])) continue;
+      const s = out(id, nx,ny,nz, OPP[d], false, false);
+      if(s > m) m = s;
+    }
+    return m;
+  }
+  const repLocked = (x,y,z, r)=> sideSignal(x,y,z, r.f, true) > 0;
+
+  // ---------- writes ----------
+  function rsSet(x,y,z,id){
+    const g = E.g || gameInstance, w = E.w;
+    if(w.getBlock(x,y,z) === id) return false;
+    w.setBlock(x,y,z,id);
+    if(E.rebuilds < 40){ E.rebuilds++; g.markChunkRebuildsAround(x,y,z); }
+    g.syncBlockChange(x,y,z,id);
+    return true;
+  }
+  function dropItem(id, x,y,z){
+    const g = E.g; if(!g || GAME_MODE !== 'survival' || !id) return;
+    const did = (typeof oreDropFor === 'function' && oreDropFor(id)) || id;
+    g._spawnDrop(did, (BLOCKS[id] && BLOCKS[id].dropCount) || 1, undefined, {
+      pos:new THREE.Vector3(x+0.5, y+0.4, z+0.5), vel:new THREE.Vector3((Math.random()-0.5)*2, 3, (Math.random()-0.5)*2), delay:0.45, magnet:true });
+  }
+  function popBlock(x,y,z,id){
+    const g = E.g;
+    try{ g._burst(x+0.5, y+0.5, z+0.5, id, 8, 0.8); }catch(e){}
+    rsSet(x,y,z,0);
+    dropItem(id, x,y,z);
+  }
+  const memo = (k)=>{ let m = E.memo.get(k); if(!m){ m = {}; E.memo.set(k, m); } return m; };
+  const sched = (k, due, force)=>{ const cur = E.sched.get(k); if(cur === undefined || (force && due < cur)) E.sched.set(k, due); };
+  const queue = (k)=>{ E.evals.add(k); };
+
+  // ---------- chunk readiness: never judge a cell whose surroundings are not loaded ----------
+  const chunkOk = (cx,cy,cz)=>{ if(cy < CY_MIN) return true; const c = E.w.getChunk(cx,cy,cz); return c ? !!c.generated : cy > CY_BASE_HI; };
+  function ready(x,y,z){
+    const S = CHUNK_SIZE, lx = ((x % S) + S) % S, ly = ((y % S) + S) % S, lz = ((z % S) + S) % S;
+    if(lx >= 2 && lx < S-2 && ly >= 2 && ly < S-2 && lz >= 2 && lz < S-2) return chunkOk(Math.floor(x/S), Math.floor(y/S), Math.floor(z/S));
+    const x0 = Math.floor((x-2)/S), x1 = Math.floor((x+2)/S), y0 = Math.floor((y-2)/S), y1 = Math.floor((y+2)/S), z0 = Math.floor((z-2)/S), z1 = Math.floor((z+2)/S);
+    for(let a = x0; a <= x1; a++) for(let b = y0; b <= y1; b++) for(let c = z0; c <= z1; c++) if(!chunkOk(a,b,c)) return false;
+    return true;
+  }
+
+  // ---------- dust: shape, pulls, networks ----------
+  function connects(nid, f){   // does a dust arm point at this non-dust part (f = direction from the dust to the part)
+    const r = R_(nid); if(!r) return false;
+    switch(r.k){
+      case 'repeater': return (r.f & 1) === (f & 1);
+      case 'observer': return r.s === H4D[f];
+      case 'lever': case 'button': case 'plate': case 'torch': case 'rblock': case 'comparator': case 'sensor': return true;
+    }
+    return false;
+  }
+  function dustShapeAt(x,y,z){
+    const cs = [0,0,0,0]; let n = 0;
+    const aboveCond = isCond(at(x,y+1,z));
+    for(let f = 0; f < 4; f++){
+      const nx = x + H4[f][0], nz = z + H4[f][1], nid = at(nx,y,nz);
+      let v = 0;
+      if(isDustId(nid)) v = 1;
+      else if(connects(nid, f)) v = 1;
+      else if(isCond(nid)){ if(!aboveCond && isDustId(at(nx,y+1,nz))) v = 2; }
+      else if(isDustId(at(nx,y-1,nz))) v = 1;
+      cs[f] = v; if(v) n++;
+    }
+    if(n === 1){ const i = cs.findIndex(v => v > 0), o = (i + 2) & 3; if(!cs[o]) cs[o] = 1; }
+    return cs;
+  }
+  function pullTargets(x,y,z, o){   // fills o with x,y,z triples of the dust this dust pulls power from
+    o.length = 0;
+    const aboveCond = isCond(at(x,y+1,z));
+    for(let f = 0; f < 4; f++){
+      const nx = x + H4[f][0], nz = z + H4[f][1], nid = at(nx,y,nz);
+      if(isDustId(nid)){ o.push(nx,y,nz); continue; }
+      if(isCond(nid)){ if(!aboveCond && isDustId(at(nx,y+1,nz))) o.push(nx,y+1,nz); }
+      else if(isDustId(at(nx,y-1,nz))) o.push(nx,y-1,nz);
+    }
+    return o;
+  }
+  function extInput(x,y,z){
+    let m = 0;
+    for(let d = 0; d < 6; d++){
+      const v = D6[d], s = sigTo(x+v[0], y+v[1], z+v[2], OPP[d], true);
+      if(s > m){ m = s; if(m === 15) break; }
+    }
+    return m;
+  }
+  function solveNet(startKey, done){
+    const s0 = unkey(startKey); const sx = s0[0], sy = s0[1], sz = s0[2];
+    if(!isDustId(at(sx,sy,sz))){ done.add(startKey); return; }
+    const keys = [], xs = [], ys = [], zs = [], idx = new Map(), pulls = [];
+    const add = (x,y,z)=>{ const k = key(x,y,z); if(idx.has(k)) return idx.get(k); const i = keys.length; idx.set(k, i); keys.push(k); xs.push(x); ys.push(y); zs.push(z); return i; };
+    add(sx,sy,sz);
+    const tmp = [], tmp2 = [];
+    for(let i = 0; i < keys.length; i++){
+      if(keys.length > MAX_NET){ for(const k of keys) done.add(k); if(!E.warned){ E.warned = true; console.warn('Redstone: dust network larger than', MAX_NET, 'cells, left unsolved'); } return; }
+      const x = xs[i], y = ys[i], z = zs[i];
+      pullTargets(x,y,z,tmp);
+      const mine = [];
+      for(let t = 0; t < tmp.length; t += 3){ mine.push(add(tmp[t], tmp[t+1], tmp[t+2])); }
+      pulls[i] = mine;
+      // dust that pulls from this one (the pull rules are one-way, so look at the 12 cells that could)
+      for(let f = 0; f < 4; f++){
+        const nx = x + H4[f][0], nz = z + H4[f][1];
+        for(let dy = -1; dy <= 1; dy++){
+          const vy = y + dy;
+          if(!isDustId(at(nx,vy,nz))) continue;
+          pullTargets(nx,vy,nz,tmp2);
+          for(let t = 0; t < tmp2.length; t += 3) if(tmp2[t] === x && tmp2[t+1] === y && tmp2[t+2] === z){ add(nx,vy,nz); break; }
+        }
+      }
+    }
+    const n = keys.length, lvl = new Int8Array(n), push = new Array(n);
+    for(let i = 0; i < n; i++) push[i] = [];
+    for(let i = 0; i < n; i++){ for(const u of (pulls[i] || [])) push[u].push(i); lvl[i] = extInput(xs[i], ys[i], zs[i]); }
+    for(let L = 15; L >= 2; L--) for(let i = 0; i < n; i++) if(lvl[i] === L) for(const j of push[i]) if(lvl[j] < L - 1) lvl[j] = L - 1;
+    const changes = [];
+    for(let i = 0; i < n; i++){
+      done.add(keys[i]);
+      const nid = RS.dust(dustShapeAt(xs[i], ys[i], zs[i]), lvl[i]);
+      if(at(xs[i], ys[i], zs[i]) !== nid) changes.push([xs[i], ys[i], zs[i], nid]);
+    }
+    if(!changes.length) return;
+    E.applying = true;
+    try{ for(const c of changes) rsSet(c[0], c[1], c[2], c[3]); } finally { E.applying = false; }
+  }
+
+  // ---------- change notification (called by the World.setBlock patch) ----------
+  const OCT2 = [];
+  for(let x = -2; x <= 2; x++) for(let y = -2; y <= 2; y++) for(let z = -2; z <= 2; z++) if(Math.abs(x)+Math.abs(y)+Math.abs(z) <= 2) OCT2.push([x,y,z]);
+  function notify(x,y,z){
+    for(const o of OCT2){
+      const nx = x+o[0], ny = y+o[1], nz = z+o[2], id = at(nx,ny,nz);
+      if(!MASK[id]) continue;
+      if(E.applying && isDustId(id)) continue;
+      E.evals.add(key(nx,ny,nz));
+    }
+  }
+  function changed(w, x,y,z, prev, id){
+    if(E.w !== w) bindWorld(w);
+    if(!E.live){ if(!(MASK[prev] || MASK[id])) return; E.live = true; }
+    const rn = id ? R_(id) : null, rp = prev ? R_(prev) : null;
+    if(rn && (rn.k === 'plate' || rn.k === 'sensor')) E.pollers.add(key(x,y,z));
+    // observers watching this cell
+    for(let d = 0; d < 6; d++){
+      const v = D6[d], nx = x+v[0], ny = y+v[1], nz = z+v[2], nr = R_(at(nx,ny,nz));
+      if(nr && nr.k === 'observer' && nr.s === OPP[d]){ const k = key(nx,ny,nz); if(!E.sched.has(k)) sched(k, E.gt + 2); }
+    }
+    // an extended piston that stopped being one takes its head with it
+    if(rp && rp.k === 'piston' && rp.ext && !(rn && rn.k === 'piston' && rn.ext && rn.s === rp.s)){
+      const F = D6[rp.s], hx = x+F[0], hy = y+F[1], hz = z+F[2], hr = R_(at(hx,hy,hz));
+      if(hr && hr.k === 'head' && hr.s === rp.s && (E.g || gameInstance)) rsSet(hx,hy,hz,0);
+    }
+    notify(x,y,z);
+  }
+
+  // ---------- explosions ----------
+  function igniteTnt(x,y,z, fuse){
+    const r = R_(at(x,y,z)); if(!r || r.k !== 'tnt') return;
+    if(!r.hot) rsSet(x,y,z, RS.tnt(true));
+    sched(key(x,y,z), E.gt + fuse, true);
+    tone(220, 0.2, 'sawtooth', 0.25, x,y,z);
+  }
+  function explode(cx,cy,cz, rad){
+    const g = E.g; if(!g) return;
+    rsSet(cx,cy,cz,0);
+    const rr = rad * rad;
+    for(let dx = -rad; dx <= rad; dx++) for(let dy = -rad; dy <= rad; dy++) for(let dz = -rad; dz <= rad; dz++){
+      const d2 = dx*dx + dy*dy + dz*dz; if(d2 > rr) continue;
+      const x = cx+dx, y = cy+dy, z = cz+dz, id = at(x,y,z); if(!id) continue;
+      const d = BLOCKS[id]; if(!d || d.unbreakable || d.liquid || d.isChest || d.isFurnace || d.bedPart || d.doorHalf) continue;
+      const r = d.rs;
+      if(r && r.k === 'tnt'){ igniteTnt(x,y,z, 8 + Math.floor(Math.random() * 14)); continue; }
+      if(d2 > 2.5 && Math.random() > 1.1 - Math.sqrt(d2) / (rad + 0.7)) continue;
+      rsSet(x,y,z,0);
+      if(Math.random() < 0.3) dropItem(id, x,y,z);
+    }
+    try{ g._burst(cx+0.5, cy+0.5, cz+0.5, 3, 40, 3.2); }catch(e){}
+    sfxBoom(cx,cy,cz);
+    const reach = rad * 2;
+    // the player
+    const ex = g.pos.x - (cx+0.5), ey = g.pos.y + 0.9 - (cy+0.5), ez = g.pos.z - (cz+0.5), dist = Math.hypot(ex,ey,ez);
+    if(dist < reach){
+      const k = 1 - dist / reach;
+      g.damage(Math.round(k * 16), 'Blown up by TNT');
+      const m = 9 * k / (dist || 1); g.vel.x += ex*m; g.vel.y += Math.max(0, ey*m) + 4*k; g.vel.z += ez*m;
+    }
+    // mobs
+    for(const list of [g.animals, g.hostiles]){
+      if(!list) continue;
+      for(const m of list.slice()){
+        const mx = m.pos.x - (cx+0.5), my = m.pos.y + 0.5 - (cy+0.5), mz = m.pos.z - (cz+0.5), md = Math.hypot(mx,my,mz);
+        if(md >= reach) continue;
+        m.health -= (1 - md / reach) * 20;
+        if(m.health <= 0){ try{ g.scene.remove(m.group); }catch(e){} const i = list.indexOf(m); if(i !== -1) list.splice(i,1); }
+        else if(m.kx !== undefined){ m.kx += mx / (md || 1) * 6; m.kz += mz / (md || 1) * 6; }
+      }
+    }
+  }
+
+  // ---------- pistons ----------
+  function movable(id){
+    const d = BLOCKS[id]; if(!d) return false;
+    if(d.unbreakable || d.isChest || d.isFurnace || d.bedPart || d.doorHalf) return false;
+    const r = d.rs; if(r && (r.k === 'head' || (r.k === 'piston' && r.ext))) return false;
+    return true;
+  }
+  const isSoft = (id)=>{ if(!id) return true; const d = BLOCKS[id]; return !!d && (!!d.liquid || !d.solid); };   // air, liquids, plants, parts: pushed into = destroyed
+  function pushPlan(x,y,z,s){
+    const F = D6[s], list = [];
+    let cx = x+F[0], cy = y+F[1], cz = z+F[2];
+    for(let i = 0; i <= PUSH_LIMIT; i++){
+      if(cy < MIN_Y || cy > MAX_Y) return null;
+      const id = at(cx,cy,cz);
+      if(isSoft(id)) return { list, end:[cx,cy,cz,id] };
+      if(!movable(id) || i === PUSH_LIMIT) return null;
+      list.push([cx,cy,cz,id]); cx += F[0]; cy += F[1]; cz += F[2];
+    }
+    return null;
+  }
+  function shovePlayer(cells, F){
+    const g = E.g; if(!g || F[1] < 0) return;
+    const p = g.pos, w = 0.3, h = g.height || 1.8;
+    for(const c of cells){
+      if(p.x+w > c[0] && p.x-w < c[0]+1 && p.y+h > c[1] && p.y < c[1]+1 && p.z+w > c[2] && p.z-w < c[2]+1){
+        p.x += F[0]*1.02; p.y += F[1]*1.02; p.z += F[2]*1.02;
+        if(F[1] > 0 && g.vel) g.vel.y = Math.max(g.vel.y, 0);
+        break;
+      }
+    }
+  }
+  function pistonExtend(x,y,z,r){
+    const plan = pushPlan(x,y,z,r.s); if(!plan) return false;
+    const F = D6[r.s], moved = [];
+    const [ex,ey,ez,eid] = plan.end;
+    if(eid){ rsSet(ex,ey,ez,0); dropItem(eid, ex,ey,ez); }
+    for(let i = plan.list.length - 1; i >= 0; i--){
+      const [bx,by,bz,bid] = plan.list[i];
+      rsSet(bx+F[0], by+F[1], bz+F[2], bid);
+      if(BLOCKS[bid].solid && !BLOCKS[bid].transparent) moved.push([bx+F[0], by+F[1], bz+F[2]]);
+    }
+    rsSet(x+F[0], y+F[1], z+F[2], RS.head(r.sticky, r.s));
+    moved.push([x+F[0], y+F[1], z+F[2]]);
+    rsSet(x,y,z, RS.piston(r.sticky, r.s, true));
+    shovePlayer(moved, F);
+    sfxPiston(x,y,z);
+    return true;
+  }
+  function pistonRetract(x,y,z,r){
+    const F = D6[r.s], hx = x+F[0], hy = y+F[1], hz = z+F[2], hr = R_(at(hx,hy,hz));
+    if(hr && hr.k === 'head' && hr.s === r.s) rsSet(hx,hy,hz,0);
+    rsSet(x,y,z, RS.piston(r.sticky, r.s, false));
+    if(r.sticky){
+      const px = hx+F[0], py = hy+F[1], pz = hz+F[2], pid = at(px,py,pz);
+      if(pid && !isSoft(pid) && movable(pid) && !at(hx,hy,hz)){ rsSet(hx,hy,hz,pid); rsSet(px,py,pz,0); }
+    }
+    sfxPiston(x,y,z);
+  }
+
+  // ---------- daylight ----------
+  function sunLevel(x,y,z, inv){
+    const g = E.g; if(!g) return 0;
+    const t = g.dayTime;
+    const s = (t < 0.25 || t > 0.75) ? 0 : Math.sin(Math.PI * (t - 0.25) / 0.5);
+    let open = true;
+    for(let yy = y+1; yy <= Math.min(MAX_Y, y+48); yy++){
+      const id = at(x,yy,z); if(!id) continue;
+      const d = BLOCKS[id]; if(d && ((d.solid && !d.transparent) || d.liquid)){ open = false; break; }
+    }
+    const lvl = open ? Math.round(15 * s) : 0;
+    return inv ? 15 - lvl : lvl;
+  }
+
+  // ---------- plates ----------
+  function platePressed(x,y,z, m){
+    const g = E.g, cx = x + 0.5, cz = z + 0.5;
+    const near = (p, rad, up)=> p && Math.abs(p.x - cx) < 0.5 + rad && Math.abs(p.z - cz) < 0.5 + rad && p.y > y - 0.3 && p.y < y + up;
+    if(!g.dead && near(g.pos, 0.3, 0.5)) return true;
+    for(const [,p] of g.otherPlayers || []){ const c = p && p.current; if(c && near(c, 0.3, 0.5)) return true; }
+    for(const list of [g.animals, g.hostiles]) if(list) for(const mob of list) if(near(mob.pos, 0.3, 0.5)) return true;
+    if(g._ghostMobs) for(const mob of g._ghostMobs.values()) if(mob.pos && near(mob.pos, 0.3, 0.5)) return true;
+    if(m === 1 && g.drops) for(const d of g.drops) if(d.pos && near(d.pos, 0.2, 0.9)) return true;   // wood plates also feel dropped items
+    return false;
+  }
+  function pollPlate(k, x,y,z, r){
+    const m = memo(k), now = platePressed(x,y,z, r.m);
+    if(now){ m.seen = E.gt; if(!r.pressed){ rsSet(x,y,z, RS.plate(r.m, true)); sfxClick(x,y,z,true); } }
+    else if(r.pressed && E.gt - (m.seen === undefined ? -999 : m.seen) >= 20){ rsSet(x,y,z, RS.plate(r.m, false)); sfxClick(x,y,z,false); }
+  }
+
+  // ---------- evaluating a cell (react to a neighbour change) ----------
+  const supportDir = (r)=>{
+    switch(r.k){ case 'dust': case 'plate': case 'repeater': case 'comparator': return 0; case 'torch': case 'button': case 'lever': return r.s; }
+    return -1;
+  };
+  function evalCell(k){
+    const c = unkey(k), x = c[0], y = c[1], z = c[2];
+    const id = at(x,y,z), r = R_(id); if(!r) return;
+    if(!ready(x,y,z)){ E.waiting.add(k); return; }
+    const sd = supportDir(r);
+    if(sd >= 0){ const v = D6[sd]; if(!supports(at(x+v[0], y+v[1], z+v[2]))){ popBlock(x,y,z,id); return; } }
+    switch(r.k){
+      case 'dust': E.dirtyDust.add(k); break;
+      case 'lamp': {
+        const pw = hasNeighborSignal(x,y,z,-1);
+        if(pw && !r.lit) rsSet(x,y,z,4051);
+        else if(!pw && r.lit) sched(k, E.gt + 4);
+        break;
+      }
+      case 'torch': {
+        const lit = r.lit, off = sigTo(x + D6[r.s][0], y + D6[r.s][1], z + D6[r.s][2], OPP[r.s], false) > 0;
+        if(lit === off) sched(k, E.gt + 2);
+        break;
+      }
+      case 'repeater': {
+        if(repLocked(x,y,z,r)) break;
+        const inp = diodeInput(x,y,z,r.f) > 0;
+        if(r.powered !== inp) sched(k, E.gt + (r.delay + 1) * 2);
+        break;
+      }
+      case 'comparator': {
+        const a = diodeInput(x,y,z,r.f), b = sideSignal(x,y,z,r.f,false);
+        const o = r.mode === 0 ? (a >= b ? a : 0) : Math.max(a - b, 0);
+        if(o !== r.out) sched(k, E.gt + 2);
+        break;
+      }
+      case 'button': if(r.pressed) sched(k, E.gt + r.ticks * 2); break;
+      case 'piston': {
+        const want = hasNeighborSignal(x,y,z,r.s);
+        if(want !== r.ext) sched(k, E.gt + (want ? 1 : 2));
+        break;
+      }
+      case 'head': {
+        const F = D6[r.s], br = R_(at(x-F[0], y-F[1], z-F[2]));
+        if(!(br && br.k === 'piston' && br.ext && br.s === r.s)) rsSet(x,y,z,0);
+        break;
+      }
+      case 'note': {
+        const pw = hasNeighborSignal(x,y,z,-1), m = memo(k);
+        if(pw && !m.pw && isSoft(at(x,y+1,z))) sfxNote(r.pitch, x,y,z);
+        m.pw = pw;
+        break;
+      }
+      case 'tnt': if(!r.hot && hasNeighborSignal(x,y,z,-1)) igniteTnt(x,y,z,80); break;
+      case 'plate': case 'sensor': E.pollers.add(k); break;
+      case 'door': case 'trapdoor': {
+        const g = E.g, m = memo(k);
+        const pw = hasNeighborSignal(x,y,z,-1) || (r.k === 'door' && hasNeighborSignal(x,y+1,z,-1));
+        const d = BLOCKS[id], open = r.k === 'door' ? !!d.open : !!d.trapOpen;
+        if(m.pw !== undefined && g){
+          if(pw && !m.pw && !open) r.k === 'door' ? g._toggleDoor(x,y,z) : g._toggleTrap(x,y,z);
+          else if(!pw && m.pw && open) r.k === 'door' ? g._toggleDoor(x,y,z) : g._toggleTrap(x,y,z);
+        }
+        m.pw = pw;
+        break;
+      }
+    }
+  }
+
+  // ---------- scheduled ticks ----------
+  function tickCell(k){
+    const c = unkey(k), x = c[0], y = c[1], z = c[2];
+    const id = at(x,y,z), r = R_(id); if(!r) return;
+    if(!ready(x,y,z)){ sched(k, E.gt + 20); return; }
+    switch(r.k){
+      case 'torch': {
+        const off = sigTo(x + D6[r.s][0], y + D6[r.s][1], z + D6[r.s][2], OPP[r.s], false) > 0, m = memo(k);
+        if(r.lit && off){
+          rsSet(x,y,z, RS.torch(r.s, false));
+          const h = (m.h || []).filter(t => E.gt - t < 60); h.push(E.gt); m.h = h;
+          if(h.length > 8){ m.burn = E.gt + 160; sched(k, E.gt + 160); }   // a torch toggled too fast burns out for 8 s
+        } else if(!r.lit && !off){
+          if(m.burn && E.gt < m.burn){ sched(k, m.burn); break; }
+          m.burn = 0; rsSet(x,y,z, RS.torch(r.s, true));
+        }
+        break;
+      }
+      case 'repeater': {
+        if(repLocked(x,y,z,r)) break;
+        const inp = diodeInput(x,y,z,r.f) > 0;
+        if(r.powered && !inp) rsSet(x,y,z, RS.repeater(r.f, r.delay, false));
+        else if(!r.powered){ rsSet(x,y,z, RS.repeater(r.f, r.delay, true)); if(!inp) sched(k, E.gt + (r.delay + 1) * 2); }
+        break;
+      }
+      case 'comparator': {
+        const a = diodeInput(x,y,z,r.f), b = sideSignal(x,y,z,r.f,false);
+        const o = r.mode === 0 ? (a >= b ? a : 0) : Math.max(a - b, 0);
+        if(o !== r.out) rsSet(x,y,z, RS.comparator(r.f, r.mode, o));
+        break;
+      }
+      case 'lamp': if(r.lit && !hasNeighborSignal(x,y,z,-1)) rsSet(x,y,z,4050); break;
+      case 'button': if(r.pressed){ rsSet(x,y,z, RS.button(r.m, r.s, false)); sfxClick(x,y,z,false); } break;
+      case 'observer':
+        if(!r.powered){ rsSet(x,y,z, RS.observer(r.s, true)); sched(k, E.gt + 2); }
+        else rsSet(x,y,z, RS.observer(r.s, false));
+        break;
+      case 'piston': {
+        const want = hasNeighborSignal(x,y,z,r.s);
+        if(want && !r.ext) pistonExtend(x,y,z,r);
+        else if(!want && r.ext) pistonRetract(x,y,z,r);
+        break;
+      }
+      case 'tnt': explode(x,y,z,4); break;
+    }
+  }
+
+  // ---------- the per-tick driver ----------
+  function scanChunks(){
+    let n = 0;
+    for(const c of E.w.chunks.values()){
+      if(!c.generated || E.scanned.has(c)) continue;
+      E.scanned.add(c);
+      const S = CHUNK_SIZE, b = c.blocks, ox = c.cx * S, oy = c.cy * S, oz = c.cz * S;
+      for(let i = 0; i < b.length; i++){
+        const id = b[i]; if(!MASK[id]) continue;
+        const x = ox + (i % S), z = oz + (Math.floor(i / S) % S), y = oy + Math.floor(i / (S*S)), k = key(x,y,z);
+        E.live = true; E.evals.add(k);
+        const r = R_(id); if(r.k === 'plate' || r.k === 'sensor') E.pollers.add(k);
+      }
+      if(++n >= SCAN_PER_TICK) break;
+    }
+  }
+  function pollAll(){
+    for(const k of E.pollers){
+      const c = unkey(k), x = c[0], y = c[1], z = c[2], r = R_(at(x,y,z));
+      if(!r || (r.k !== 'plate' && r.k !== 'sensor')){ E.pollers.delete(k); continue; }
+      if(!ready(x,y,z)) continue;
+      if(r.k === 'plate'){ if((E.gt & 3) === (k & 3)) pollPlate(k,x,y,z,r); }
+      else {
+        const m = memo(k);
+        if(m.lvl === undefined || (E.gt + k) % 20 === 0){
+          const lvl = sunLevel(x,y,z,r.inv);
+          if(lvl !== m.lvl){ m.lvl = lvl; E.sens.set(k, lvl); notify(x,y,z); }
+        }
+      }
+    }
+  }
+  function gameTick(deadline){
+    E.gt++; E.rebuilds = 0;
+    if(E.gt % 40 === 0 && E.waiting.size){ for(const k of E.waiting) E.evals.add(k); E.waiting.clear(); }
+    if(E.gt % 1200 === 0){ for(const k of E.memo.keys()){ const c = unkey(k); if(!MASK[at(c[0],c[1],c[2])]) E.memo.delete(k); } }
+    scanChunks();
+    if(!E.live) return;
+    if(E.sched.size){
+      const due = [];
+      for(const [k, t] of E.sched) if(t <= E.gt) due.push(k);
+      for(const k of due){ E.sched.delete(k); tickCell(k); }
+    }
+    pollAll();
+    let budget = EVAL_BUDGET;
+    for(let pass = 0; pass < PASSES && (E.evals.size || E.dirtyDust.size) && budget > 0; pass++){
+      const cur = Array.from(E.evals); E.evals = new Set();
+      let i = 0;
+      for(; i < cur.length; i++){
+        if(--budget <= 0 || performance.now() > deadline) break;
+        evalCell(cur[i]);
+      }
+      for(; i < cur.length; i++) E.evals.add(cur[i]);   // out of budget: keep the rest for the next tick
+      if(E.dirtyDust.size){
+        const dd = E.dirtyDust; E.dirtyDust = new Set();
+        const done = new Set();
+        for(const k of dd){ if(!done.has(k)) solveNet(k, done); }
+      }
+      if(performance.now() > deadline) break;
+    }
+  }
+
+  // ---------- hooking into the game ----------
+  const setBase = World.prototype.setBlock;
+  World.prototype.setBlock = function(wx,wy,wz,id,markDirty){
+    if(markDirty === undefined) markDirty = true;
+    if(!markDirty || this._noFall || wy < MIN_Y || wy > MAX_Y) return setBase.call(this, wx,wy,wz,id,markDirty);
+    const prev = this.getBlock(wx,wy,wz);
+    setBase.call(this, wx,wy,wz,id,markDirty);
+    if(prev !== id) changed(this, wx,wy,wz, prev, id);
+  };
+
+  P._rsTick = function(delta){
+    if(E.w !== this.world) bindWorld(this.world);
+    E.g = this;
+    E.acc += Math.min(delta, 0.25);
+    const deadline = performance.now() + FRAME_MS;
+    let steps = 0;
+    while(E.acc >= GT && steps < 4){ E.acc -= GT; steps++; gameTick(deadline); }
+    if(E.acc > GT * 4) E.acc = 0;   // far behind: drop the backlog instead of spiralling
+  };
+  const fallBase = P._updateFalling;
+  P._updateFalling = function(delta){
+    fallBase.call(this, delta);
+    try{ this._rsTick(delta); }catch(err){ console.error('Redstone tick error (recovered):', err); }
+  };
+
+  // ---------- placing ----------
+  const dirIndex = (v)=>{   // dominant axis of a vector -> D6 index
+    const ax = Math.abs(v.x), ay = Math.abs(v.y), az = Math.abs(v.z);
+    if(ay >= ax && ay >= az) return v.y > 0 ? 1 : 0;
+    if(ax >= az) return v.x > 0 ? 3 : 2;
+    return v.z > 0 ? 5 : 4;
+  };
+  const ITEM_KIND = {};
+  ITEM_KIND[ID.DUST] = 'dust'; ITEM_KIND[ID.TORCH] = 'torch'; ITEM_KIND[ID.BUTTON] = 'button'; ITEM_KIND[ID.BUTTON + 12] = 'button';
+  ITEM_KIND[ID.PLATE] = 'plate'; ITEM_KIND[ID.PLATE + 2] = 'plate'; ITEM_KIND[ID.REPEATER] = 'repeater'; ITEM_KIND[ID.COMPARATOR] = 'comparator';
+  ITEM_KIND[ID.OBSERVER] = 'observer'; ITEM_KIND[ID.PISTON] = 'piston'; ITEM_KIND[ID.STICKY] = 'piston'; ITEM_KIND[ID.NOTE] = 'note';
+  ITEM_KIND[ID.SENSOR] = 'sensor'; ITEM_KIND[ID.TNT] = 'tnt';
+  const placeBase = P._placeShaped;
+  P._placeShaped = function(x,y,z,heldId){
+    const kind = ITEM_KIND[heldId];
+    if(!kind) return placeBase.call(this, x,y,z,heldId);
+    const n = this._placeNormal || [0,1,0], look = this.getLookRay().dir, below = at(x,y-1,z);
+    const f = SHAPE.facingOf(look);
+    let nid;
+    switch(kind){
+      case 'dust':       if(!supports(below)) return -1; nid = ID.DUST; break;
+      case 'plate':      if(!supports(below)) return -1; nid = RS.plate(heldId === ID.PLATE ? 0 : 1, false); break;
+      case 'repeater':   if(!supports(below)) return -1; nid = RS.repeater(f, 0, false); break;
+      case 'comparator': if(!supports(below)) return -1; nid = RS.comparator(f, 0, 0); break;
+      case 'torch': {
+        if(n[1] === -1) return -1;
+        const s = n[1] === 1 ? 0 : dirIndex({ x:-n[0], y:0, z:-n[2] });
+        const v = D6[s]; if(!supports(at(x+v[0], y+v[1], z+v[2]))) return -1;
+        nid = RS.torch(s, true); break;
+      }
+      case 'button': {
+        const s = OPP[D6.findIndex(d => d[0] === n[0] && d[1] === n[1] && d[2] === n[2])];
+        const v = D6[s]; if(!supports(at(x+v[0], y+v[1], z+v[2]))) return -1;
+        nid = RS.button(heldId === ID.BUTTON ? 0 : 1, s, false); break;
+      }
+      case 'observer': nid = RS.observer(dirIndex(PISTON_FACES_PLAYER ? { x:-look.x, y:-look.y, z:-look.z } : look), false); break;
+      case 'piston':   nid = RS.piston(heldId === ID.STICKY, dirIndex(PISTON_FACES_PLAYER ? { x:-look.x, y:-look.y, z:-look.z } : look), false); break;
+      case 'note':     nid = RS.note(0); break;
+      case 'sensor':   nid = RS.sensor(false); break;
+      case 'tnt':      nid = RS.tnt(false); break;
+    }
+    this._setShaped(x,y,z,nid);
+    return 1;
+  };
+
+  // ---------- using ----------
+  P._rsUse = function(hit){
+    const r = R_(hit.id); if(!r) return false;
+    const x = hit.x, y = hit.y, z = hit.z;
+    switch(r.k){
+      case 'button':
+        if(!r.pressed){ this._setShaped(x,y,z, RS.button(r.m, r.s, true)); sched(key(x,y,z), E.gt + r.ticks * 2, true); sfxClick(x,y,z,true); }
+        this._swingOnce(); return true;
+      case 'repeater': {
+        const dl = (r.delay + 1) & 3;
+        this._setShaped(x,y,z, RS.repeater(r.f, dl, r.powered)); sfxClick(x,y,z,false);
+        this.showCenterMsg('Repeater delay: ' + (dl + 1), 900); this._swingOnce(); return true;
+      }
+      case 'comparator': {
+        const m = 1 - r.mode;
+        this._setShaped(x,y,z, RS.comparator(r.f, m, r.out)); sfxClick(x,y,z,m === 1);
+        this.showCenterMsg(m ? 'Comparator: subtract' : 'Comparator: compare', 900); this._swingOnce(); return true;
+      }
+      case 'note': {
+        const p = (r.pitch + 1) % 25;
+        this._setShaped(x,y,z, RS.note(p)); sfxNote(p, x,y,z); this._swingOnce(); return true;
+      }
+      case 'sensor':
+        this._setShaped(x,y,z, RS.sensor(!r.inv)); sfxClick(x,y,z,true);
+        this.showCenterMsg(r.inv ? 'Daylight sensor: day' : 'Daylight sensor: night', 900); this._swingOnce(); return true;
+      case 'tnt':
+        if(!r.hot && (this.selectedBlock === 41 || this.selectedBlock === ID.TORCH)){ igniteTnt(x,y,z,80); this._swingOnce(); return true; }
+        return false;
+    }
+    return false;
+  };
+  // the piston head is part of its piston: mining it mines the piston, which takes the head along
+  const mineBase = P.finishMining;
+  P.finishMining = function(){
+    const m = this.mining;
+    if(m){
+      const r = R_(m.id);
+      if(r && r.k === 'head'){
+        const F = D6[r.s], bx = m.x - F[0], by = m.y - F[1], bz = m.z - F[2], bid = this.world.getBlock(bx,by,bz), br = R_(bid);
+        if(br && br.k === 'piston'){ m.x = bx; m.y = by; m.z = bz; m.id = bid; }
+      }
+    }
+    return mineBase.call(this);
+  };
+
+  // ---------- recipes ----------
+  // pattern ids: 3 stone, 4 cobblestone, 5 sand, 8 planks, 9 glass, 100 stick, 113 iron ingot, 193 planks slab
+  const dust = ID.DUST, rtorch = ID.TORCH;
+  const RS_RECIPES = [
+    { pattern:[[100,0,0],[4,0,0],[0,0,0]], out:{id:4052, count:1} },                                              // lever: stick over cobblestone
+    { pattern:[[dust,0,0],[100,0,0],[0,0,0]], out:{id:rtorch, count:1} },                                         // redstone torch
+    { pattern:[[dust,dust,dust],[dust,dust,dust],[dust,dust,dust]], out:{id:ID.BLOCK, count:1} },                 // redstone block
+    { pattern:[[ID.BLOCK,0,0],[0,0,0],[0,0,0]], out:{id:dust, count:9}, shapeless:true, inputs:[ID.BLOCK] },      // ... back to dust
+    { pattern:[[3,dust,0],[0,0,0],[0,0,0]], out:{id:ID.BUTTON, count:1}, shapeless:true, inputs:[3, dust] },      // stone button: stone + dust
+    { pattern:[[8,dust,0],[0,0,0],[0,0,0]], out:{id:ID.BUTTON + 12, count:1}, shapeless:true, inputs:[8, dust] }, // wood button: planks + dust
+    { pattern:[[3,3,0],[dust,0,0],[0,0,0]], out:{id:ID.PLATE, count:1} },                                         // stone plate
+    { pattern:[[8,8,0],[dust,0,0],[0,0,0]], out:{id:ID.PLATE + 2, count:1} },                                     // wood plate
+    { pattern:[[rtorch,dust,rtorch],[3,3,3],[0,0,0]], out:{id:ID.REPEATER, count:1} },
+    { pattern:[[0,rtorch,0],[rtorch,QUARTZ_STAND_IN,rtorch],[3,3,3]], out:{id:ID.COMPARATOR, count:1} },
+    { pattern:[[4,4,4],[dust,dust,QUARTZ_STAND_IN],[4,4,4]], out:{id:ID.OBSERVER, count:1} },
+    { pattern:[[8,8,8],[4,113,4],[4,dust,4]], out:{id:ID.PISTON, count:1} },
+    { pattern:[[ID.PISTON,STICKY_STAND_IN,0],[0,0,0],[0,0,0]], out:{id:ID.STICKY, count:1}, shapeless:true, inputs:[ID.PISTON, STICKY_STAND_IN] },
+    { pattern:[[8,8,8],[8,dust,8],[8,8,8]], out:{id:ID.NOTE, count:1} },
+    { pattern:[[9,9,9],[QUARTZ_STAND_IN,QUARTZ_STAND_IN,QUARTZ_STAND_IN],[193,193,193]], out:{id:ID.SENSOR, count:1} },
+    { pattern:[[POWDER_STAND_IN,5,POWDER_STAND_IN],[5,POWDER_STAND_IN,5],[POWDER_STAND_IN,5,POWDER_STAND_IN]], out:{id:ID.TNT, count:1} },
+  ];
+  for(const r of RS_RECIPES){
+    RECIPES.push(r);
+    const small = r.shapeless ? r.inputs.length <= 4 : r.pattern.slice(2).every(row => row.every(v => v === 0)) && r.pattern.every(row => row[2] === 0);
+    if(small) RECIPES_2x2.push(r.shapeless ? r : { pattern:[r.pattern[0].slice(0,2), r.pattern[1].slice(0,2)], out:r.out });
+  }
+
+  RS.engine = E;   // for the console: REDSTONE.engine.gt, .sched, .evals ...
+})();
+/* ---- REDSTONE (engine) end ---- */
 
 const archBase = P.checkArchCrossing;
 P.checkArchCrossing = function(delta){
