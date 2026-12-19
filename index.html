@@ -3460,6 +3460,7 @@ const REDSTONE = (function(){
     else { tex.front = face; tex.bottom = 'rs_piston_back'; }   // sideways: the far end is the back plate (the mesher turns every face around the axis to 'side')
     const d = { id, name: sticky ? 'sticky_piston' : 'piston', tex, hardness:1.5, tool:'pickaxe', dropId: sticky ? ID.STICKY : ID.PISTON,
                 transparent:ext ? true : false, solid:true, axis:D6[s], rs:{ k:'piston', s, ext:!!ext, sticky:!!sticky } };
+    if(s === 0 && !ext) d.iconFaces = { top:'bottom' };   // the item places the face-down piston: icon and hand show its pad on top
     if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
     if(ext) d.boxes = [orient(PBODY, back), orient(PARM_IN, back)];
     register(id, d, ext === 0 && s === 0);
@@ -7317,7 +7318,7 @@ function buildHeldObject(id){
         const uv = geo.attributes.uv;
         const faces = ['side','side','top','bottom','side','side']; // px, nx, py, ny, pz, nz
         for(let f=0; f<6; f++){
-          const r = BlockAtlas.rect(faceMaterialKey(id, faces[f]));
+          const r = BlockAtlas.rect(iconFaceKey(id, faces[f]));
           for(let v=0; v<4; v++){
             const i = f*4 + v;
             uv.setXY(i, r[0] + uv.getX(i)*(r[2]-r[0]), r[1] + uv.getY(i)*(r[3]-r[1]));
@@ -15502,7 +15503,7 @@ class Game{
         const uv = geo.attributes.uv;
         const faces = ['side','side','top','bottom','side','side']; // px, nx, py, ny, pz, nz
         for(let f=0; f<6; f++){
-          const r = BlockAtlas.rect(faceMaterialKey(id, faces[f]));
+          const r = BlockAtlas.rect(iconFaceKey(id, faces[f]));
           for(let v=0; v<4; v++){
             const i = f*4 + v;
             uv.setXY(i, r[0] + uv.getX(i)*(r[2]-r[0]), r[1] + uv.getY(i)*(r[3]-r[1]));
@@ -17911,6 +17912,8 @@ const MISSING_ICON_URLS = new Set();
    block is projected isometrically and textured from the block atlas, exactly like the world mesher does.
    The cache is keyed on the atlas version so icons redraw once custom/hardcoded textures finish loading. */
 const shapeIconCache = {};
+// iconFaces: a block can show another face's art in its inventory icon / held model (the placeable piston is the face-down variant, so its icon shows the pad on top)
+function iconFaceKey(id, face){ const b = BLOCKS[id]; return faceMaterialKey(id, (b && b.iconFaces && b.iconFaces[face]) || face); }
 function shapeIconDataUrl(blockId){
   const ver = BlockAtlas.texture.version;
   const hit = shapeIconCache[blockId];
@@ -17920,7 +17923,7 @@ function shapeIconDataUrl(blockId){
   ctx.imageSmoothingEnabled = false;
   const atlas = BlockAtlas.texture.image;
   const tile = (id, face)=>{
-    const r = BlockAtlas.rect(faceMaterialKey(id, face));
+    const r = BlockAtlas.rect(iconFaceKey(id, face));
     return [r[0]*ATLAS_SIZE, (1-r[3])*ATLAS_SIZE, ATLAS_TILE, ATLAS_TILE];
   };
 
@@ -17979,7 +17982,7 @@ function buildShapeGeometry(blockId){
   for(const q of b.boxes){
     for(let f=0; f<6; f++){
       const fd = FACE_DEFS[f];
-      const r = BlockAtlas.rect(faceMaterialKey(blockId, kinds[f]));
+      const r = BlockAtlas.rect(iconFaceKey(blockId, kinds[f]));
       const start = pos.length/3;
       for(let k=0; k<4; k++){
         const cn = fd.corners[k];
