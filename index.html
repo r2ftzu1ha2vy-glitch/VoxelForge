@@ -5829,6 +5829,7 @@ class World{
     this.pendingRebuild = new Set(); // chunk keys needing re-mesh
     this.dirtyVersion = 0;           // bumped whenever any chunk is marked dirty; lets streaming sleep when nothing changed
     this.liquidQueue = new Set();    // "x,y,z" cells that need a liquid-flow check next tick
+    this._springPending = new Map(); // "wx,wz" -> mountain spring waiting for its chunks, then handed to the flow rules (see _releaseSprings)
     this.columnTop = new Map();      // "cx,cz" -> highest chunk layer above CY_BASE_HI holding an edit
     this.columnTopVersion = 0;
   }
@@ -6030,6 +6031,7 @@ class World{
   // Queued cells run in small batches (the game calls this every ~0.2s), up to `budget` per call;
   // whatever does not fit waits for the next call.
   stepLiquids(budget=FLOW_BUDGET){
+    if(this._springPending && this._springPending.size) this._releaseSprings();
     if(this.liquidQueue.size===0) return;
     const cells = Array.from(this.liquidQueue);
     this.liquidQueue.clear();
@@ -6342,8 +6344,8 @@ class World{
   }
   // Writes the parts of every nearby spring that fall inside this chunk: the source (only into solid rock), a falling column of
   // level-6 liquid down the open column beside it, and a ring of level-5 liquid where it lands (liquid only goes into air).
-  // Nothing is queued: a permanent source left to the flow rules would flood the whole slope, so a spring stays a finished waterfall
-  // until something next to it is edited, and then the flow rules take over (mine the source and the fall drains away).
+  // The stamped fall is only the starting picture: each spring is also parked in _springPending and, once every chunk it touches
+  // exists, handed to the flow rules (see _releaseSprings) so the liquid really keeps pouring and spills down the mountain.
   _stampSprings(chunk){
     if(isFlatLike()) return;
     const S = CHUNK_SIZE, x0 = chunk.cx*S, y0 = chunk.cy*S, z0 = chunk.cz*S;
@@ -6366,6 +6368,33 @@ class World{
         if(sx === wx && sz === wz) continue;
         if(this.heightAt(sx,sz) === sp.hN) put(sx, sp.hN, sz, splashId, false);
       }
+      const pend = this._springPending || (this._springPending = new Map());
+      if(!pend.has(wx+','+wz)){
+        if(pend.size >= 512) pend.delete(pend.keys().next().value);   // far-away springs that never got their chunks: drop the oldest
+        pend.set(wx+','+wz, { wx, wz, nx, nz, ys:sp.ys, hN:sp.hN, srcId, tries:0 });
+      }
+    }
+  }
+  _chunkGenerated(x,y,z){
+    if(y < MIN_Y || y > MAX_Y) return true;
+    const c = this.getChunk(Math.floor(x/CHUNK_SIZE), Math.floor(y/CHUNK_SIZE), Math.floor(z/CHUNK_SIZE));
+    return !!(c && c.generated);
+  }
+  // Starts the flow for every parked spring whose source, fall column and landing ring are all in generated chunks. Starting earlier
+  // would treat the missing chunks as solid wall and make the liquid spill sideways in mid-air at the chunk edge.
+  _releaseSprings(){
+    const S = CHUNK_SIZE;
+    for(const [k, sp] of this._springPending){
+      if(++sp.tries > 900){ this._springPending.delete(k); continue; }   // about 3 minutes of waiting: give up
+      let ready = this._chunkGenerated(sp.wx, sp.ys, sp.wz);
+      for(let y = sp.hN-1; ready && y <= sp.ys + S; y += S) ready = this._chunkGenerated(sp.nx, Math.min(y, sp.ys), sp.nz);
+      for(const [ax,az] of [[1,0],[-1,0],[0,1],[0,-1]]) if(ready) ready = this._chunkGenerated(sp.nx+ax, sp.hN, sp.nz+az) && this._chunkGenerated(sp.nx+ax, sp.hN-1, sp.nz+az);
+      if(!ready) continue;
+      this._springPending.delete(k);
+      if(this._fb(sp.wx, sp.ys, sp.wz) !== sp.srcId) continue;           // the source was mined or replaced meanwhile
+      this.queueLiquid(sp.wx, sp.ys, sp.wz);
+      for(let y = sp.hN; y <= sp.ys; y++) this.queueLiquid(sp.nx, y, sp.nz);
+      for(const [ax,az] of [[1,0],[-1,0],[0,1],[0,-1]]) this.queueLiquid(sp.nx+ax, sp.hN, sp.nz+az);
     }
   }
   _stampHalos(chunk){
@@ -10299,7 +10328,7 @@ class CushionManager{
     e.group.children.forEach(m=>m.geometry.dispose());
     e.mat.dispose();
     this.entries.delete(key);
-    if(this.seat && this.seat.key===key) this.stand();
+    if(this.seat && this.seat.key===key) this.stand(e);   // e is already out of the map: hand it over so the player still lands beside it
   }
   // Nearest thing under the crosshair: {cushion key or null, t, normal, point}
   aim(){
@@ -10376,9 +10405,29 @@ class CushionManager{
     g.pos.set(e.x, e.y+CUSHION_HEIGHT, e.z);
     g.vel.set(0,0,0);
   }
-  stand(){
+  // A free spot beside a cushion, preferring the side nearest to `from`: 4 sides first, then the 4 corners.
+  // The feet must have room for the player's whole body and something solid underneath.
+  _standSpot(e, from){
+    const g = this.game, w = g.width/2, h = g.height;
+    const near = (a,b)=> Math.hypot(e.x+a[0]-from.x, e.z+a[1]-from.z) - Math.hypot(e.x+b[0]-from.x, e.z+b[1]-from.z);
+    const sides = [[1,0],[-1,0],[0,1],[0,-1]].sort(near), corners = [[1,1],[1,-1],[-1,1],[-1,-1]].sort(near);
+    const base = Math.floor(e.y + 1e-4);
+    const ys = [e.y, base, base+1, base-1];   // the cushion's own level first, then the block tops around it
+    for(const d of sides.concat(corners)){
+      const x = e.x + d[0], z = e.z + d[1];
+      for(const y of ys){
+        if(g._aabbBlocked(x-w, x+w, y+0.02, y+h, z-w, z+w)) continue;
+        if(!g.isSolidAt(x, y-0.05, z)) continue;
+        return { x, y, z };
+      }
+    }
+    return null;
+  }
+  stand(entry){
     if(!this.seat) return;
-    this.game.pos.copy(this.seat.back);
+    const e = entry || this.entries.get(this.seat.key);
+    const spot = e ? this._standSpot(e, this.seat.back) : null;
+    if(spot) this.game.pos.set(spot.x, spot.y, spot.z); else this.game.pos.copy(this.seat.back);   // no room around it: back where you were
     this.game.vel.set(0,0,0);
     this.seat = null;
   }
