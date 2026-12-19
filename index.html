@@ -3457,9 +3457,9 @@ const REDSTONE = (function(){
     const tex = { top:'rs_piston_side', bottom:'rs_piston_side', side:'rs_piston_side' };
     if(s === 1){ tex.top = face; tex.bottom = 'rs_piston_back'; }
     else if(s === 0){ tex.bottom = face; tex.top = 'rs_piston_back'; }
-    else tex.front = face;
+    else { tex.front = face; tex.bottom = 'rs_piston_back'; }   // sideways: the far end is the back plate (the mesher turns every face around the axis to 'side')
     const d = { id, name: sticky ? 'sticky_piston' : 'piston', tex, hardness:1.5, tool:'pickaxe', dropId: sticky ? ID.STICKY : ID.PISTON,
-                transparent:ext ? true : false, solid:true, rs:{ k:'piston', s, ext:!!ext, sticky:!!sticky } };
+                transparent:ext ? true : false, solid:true, axis:D6[s], rs:{ k:'piston', s, ext:!!ext, sticky:!!sticky } };
     if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
     if(ext) d.boxes = [orient(PBODY, back), orient(PARM_IN, back)];
     register(id, d, ext === 0 && s === 0);
@@ -3468,9 +3468,10 @@ const REDSTONE = (function(){
   for(let sticky = 0; sticky < 2; sticky++) for(let s = 0; s < 6; s++){
     const id = ID.HEAD + s*2 + sticky, back = OPP[s];
     const face = sticky ? 'rs_piston_face_sticky' : 'rs_piston_face';
+    const wood = 'rs_piston_face';   // the plate's back is plain piston wood (shares the 6620_top skin), also on a sticky head
     const tex = { top:'rs_piston_arm', bottom:'rs_piston_arm', side:'rs_piston_arm' };
-    if(s === 1) tex.top = face; else if(s === 0) tex.bottom = face; else tex.front = face;
-    const d = { id, name:'piston_head', tex, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true,
+    if(s === 1){ tex.top = face; tex.bottom = wood; } else if(s === 0){ tex.bottom = face; tex.top = wood; } else { tex.front = face; tex.bottom = wood; }
+    const d = { id, name:'piston_head', tex, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, axis:D6[s],
                 boxes:[orient([0, 12*S16, 0, 1, 1, 1], back), orient([6*S16, 0, 6*S16, 10*S16, 12*S16, 10*S16], back)],
                 rs:{ k:'head', s, sticky:!!sticky } };
     if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
@@ -3999,6 +4000,7 @@ function buildMesherTables(){
     flow: new Float32Array(N), boxes: new Array(N).fill(null), uvTop: new Uint8Array(N), topV: new Float32Array(N), topUpX: new Int8Array(N), topUpZ: new Int8Array(N), uvK: new Float32Array(N), leanX: new Float32Array(N), leanZ: new Float32Array(N), leanY0: new Float32Array(N),
     faceRect: new Float32Array(N*4*4), faceLayer: new Uint8Array(N*4), faceAlpha: new Float32Array(N*4),
     fnx: new Int8Array(N), fnz: new Int8Array(N), // direction of a block's 'front' face (0,0 = none)
+    axI: new Int8Array(N), axS: new Int8Array(N), // axis blocks (pistons): axI = 1 + axis (0 x, 1 y, 2 z), 0 = none; axS = +1/-1, the way the front points
     faces: FACE_DEFS.map(fd => ({
       nx: fd.normal[0], ny: fd.normal[1], nz: fd.normal[2],
       kind: MESH_FACE_KEYS.indexOf(fd.key),
@@ -4023,6 +4025,7 @@ function buildMesherTables(){
     T.flow[id] = def.flowLevel === undefined ? 7 : def.flowLevel;
     if(def.name === 'air') continue;
     if(def.frontN){ T.fnx[id] = def.frontN[0]; T.fnz[id] = def.frontN[1]; }
+    if(def.axis){ const ai = def.axis[0] ? 0 : def.axis[1] ? 1 : 2; T.axI[id] = ai + 1; T.axS[id] = def.axis[ai] > 0 ? 1 : -1; }
     const hasFront = !!((BLOCKS[def.texFrom || id].tex || {}).front);
     for(let f = 0; f < 4; f++){
       const key = faceMaterialKey(id, f < 3 ? MESH_FACE_KEYS[f] : (hasFront ? 'front' : 'side'));
@@ -4048,7 +4051,7 @@ function vfMeshChunk(job, T){
   // Leaf shading: every leaf block directly above (up to LEAF_MAX) darkens this one by LEAF_STEP.
   // Stored in the vertex colour's green channel (red = baked torch light), see patchChunkShader.
   const LEAF_STEP = 0.13, LEAF_MAX = 5;
-  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz, uvTop = T.uvTop, topV = T.topV, topUpX = T.topUpX, topUpZ = T.topUpZ, uvK = T.uvK, leanX = T.leanX, leanZ = T.leanZ, leanY0 = T.leanY0;
+  const fr = T.faceRect, fl = T.faceLayer, fa = T.faceAlpha, faces = T.faces, boxes = T.boxes, fnx = T.fnx, fnz = T.fnz, axI = T.axI, axS = T.axS, uvTop = T.uvTop, topV = T.topV, topUpX = T.topUpX, topUpZ = T.topUpZ, uvK = T.uvK, leanX = T.leanX, leanZ = T.leanZ, leanY0 = T.leanY0;
 
   const pos = [[],[],[]], nor = [[],[],[]], uvs = [[],[],[]], col = [[],[],[]], idx = [[],[],[]];
   const vc = [0,0,0];
@@ -4101,7 +4104,13 @@ function vfMeshChunk(job, T){
               const fd = faces[fi];
               const edge = fd.nx===1 ? q[3]>=1 : fd.nx===-1 ? q[0]<=0 : fd.ny===1 ? q[4]>=1 : fd.ny===-1 ? q[1]<=0 : fd.nz===1 ? q[5]>=1 : q[2]<=0;
               if(edge){ const nb = blockAt(x+fd.nx, y+fd.ny, z+fd.nz); if(nb !== 0 && !trans[nb]) continue; }
-              const o = id*4 + ((fnx[id]|fnz[id]) && fnx[id]===fd.nx && fnz[id]===fd.nz ? 3 : fd.kind), li = fl[o]; // front texture on box blocks too (chest)
+              // front texture on box blocks too (chest). Axis blocks (pistons): the four faces around the axis are 'side', the far end is 'bottom'
+              let kk = (fnx[id]|fnz[id]) && fnx[id]===fd.nx && fnz[id]===fd.nz ? 3 : fd.kind, axA = -1;
+              if(axI[id]){
+                const aA = axI[id]-1, nA = aA === 0 ? fd.nx : aA === 1 ? fd.ny : fd.nz;
+                if(nA === 0){ axA = aA; if(kk !== 3) kk = 2; } else if(kk !== 3 && aA !== 1) kk = 1;
+              }
+              const o = id*4 + kk, li = fl[o];
               const P = pos[li], N = nor[li], U = uvs[li], C = col[li], I = idx[li];
               const start = vc[li];
               const u0 = fr[o*4], v0 = fr[o*4+1], u1 = fr[o*4+2], v1 = fr[o*4+3];
@@ -4123,6 +4132,11 @@ function vfMeshChunk(job, T){
                   uf = (cn[ua] === 0 ? lp[ua]-ca : ca-lp[ua]) + 0.5;
                   uf = (uf-0.5)*uvK[id] + 0.5;
                   if(va !== 1){ const cb = (q[va]+q[va+3])/2; vf = (cn[va] === 0 ? lp[va]-cb : cb-lp[va]) + 0.5; vf = (vf-0.5)*uvK[id] + 0.5; }
+                }
+                if(axA >= 0){ // axis block, a face around the axis: the tile's up runs toward the front end, whatever way the block points
+                  const ta = ua === axA ? va : ua;
+                  vf = axS[id] > 0 ? lp[axA] : 1 - lp[axA];
+                  uf = lp[ta];
                 }
                 if(topV[id] && fd.ny === 1) vf -= topV[id];   // topV: the top face shows a different strip of the tile (torch flame)
                 if(fd.ny === 1 && (topUpX[id] || topUpZ[id])){ // beds: turn the top texture so its "up" points along the bed's facing
@@ -4179,7 +4193,17 @@ function vfMeshChunk(job, T){
             } else continue;
           }
 
-          const o = id*4 + ((fnx[id]|fnz[id]) && fnx[id]===fd.nx && fnz[id]===fd.nz ? 3 : fd.kind);
+          let kk = (fnx[id]|fnz[id]) && fnx[id]===fd.nx && fnz[id]===fd.nz ? 3 : fd.kind, axA = -1, axT = 0;
+          if(axI[id]){ // axis block (piston): same face-slot rule and tile turn as in the box path above
+            const aA = axI[id]-1, nA = aA === 0 ? fd.nx : aA === 1 ? fd.ny : fd.nz;
+            if(nA === 0){
+              axA = aA; if(kk !== 3) kk = 2;
+              let ua = 0, va = 0;
+              for(let a=0;a<3;a++){ if(fd.corners[9+a] !== fd.corners[a]) ua = a; if(fd.corners[3+a] !== fd.corners[a]) va = a; }
+              axT = ua === axA ? va : ua;
+            } else if(kk !== 3 && aA !== 1) kk = 1;
+          }
+          const o = id*4 + kk;
           const li = fl[o];
           const P = pos[li], N = nor[li], U = uvs[li], C = col[li], I = idx[li];
           const start = vc[li];
@@ -4192,8 +4216,9 @@ function vfMeshChunk(job, T){
             P.push(vx, vy, vz);
             N.push(fd.nx, fd.ny, fd.nz);
             // quad UV order: (0,0) (0,1) (1,1) (1,0)
-            const u = (c === 2 || c === 3) ? 1 : 0;
-            const v = (c === 1 || c === 2) ? 1 : 0;
+            let u = (c === 2 || c === 3) ? 1 : 0;
+            let v = (c === 1 || c === 2) ? 1 : 0;
+            if(axA >= 0){ u = cn[c*3+axT]; v = axS[id] > 0 ? cn[c*3+axA] : 1 - cn[c*3+axA]; }
             U.push(u0 + (u1-u0)*u, v0 + (v1-v0)*v);
             if(L){
               const lit = torchLit(vx,vy,vz,fd.nx,fd.ny,fd.nz);
@@ -10338,12 +10363,6 @@ class CushionManager{
   }
 }
 
-// creative may break bedrock (17); every other unbreakable stays unbreakable
-const CREATIVE_MINE_COOLDOWN = 0.25; // seconds between blocks while held; untuned, adjust to taste
-function cantBreakBlock(id){
-  const d = BLOCKS[id];
-  return !!(d && d.unbreakable && !(GAME_MODE === 'creative' && id === 17));
-}
 class Game{
   constructor(){
     RENDER_DISTANCE = SETTINGS.renderDistance;
@@ -13311,7 +13330,7 @@ class Game{
     if(plHit){ this.mining = null; this.attackPlayer(plHit); return; }
     if(this.cushions.breakAimed()){ this.mineHeld = false; return; }
     const hit = this.raycastBlock(6);
-    if(!hit || cantBreakBlock(hit.id)) return;
+    if(!hit || BLOCKS[hit.id].unbreakable) return;
     this.mining = { x:hit.x, y:hit.y, z:hit.z, id:hit.id, t:0 };
   }
   startMineLoop(blockName, key){
@@ -13373,7 +13392,7 @@ class Game{
     const plHit = this.raycastPlayer(5);
     if(plHit){ this.stopMineLoop(); this.mining = null; this.attackPlayer(plHit); return; }
     const hit = this.raycastBlock(6);
-    if(!hit || cantBreakBlock(hit.id)){
+    if(!hit || BLOCKS[hit.id].unbreakable){
       // nothing minable under the crosshair right now, but button is still
       // held — clear progress and wait, don't fully stop
       this.mining = null;
@@ -13424,7 +13443,7 @@ class Game{
     if(bar) bar.style.opacity = '0';
     const def = BLOCKS[m.id];
     this._burst(m.x+0.5, m.y+0.5, m.z+0.5, m.id, 16, 1.0);
-    this._mineCooldown = (GAME_MODE === 'creative') ? CREATIVE_MINE_COOLDOWN : 0.1;
+    if(GAME_MODE !== 'creative') this._mineCooldown = 0.1;
     if(!this._swingActive) this._swingOnce();
     this.world.setBlock(m.x,m.y,m.z,0);
     this.markChunkRebuildsAround(m.x,m.y,m.z);
@@ -15696,7 +15715,7 @@ class Game{
     this._fxTick++;
     if(this._fxTick % 2 === 0 && !this.paused && !this.dead){
       const hit = this.raycastBlock(6);
-      if(hit && !cantBreakBlock(hit.id)){
+      if(hit && !BLOCKS[hit.id].unbreakable){
         this._outline.position.set(hit.x+0.5, hit.y+0.5, hit.z+0.5); this._outline.visible = true;
       } else this._outline.visible = false;
     }
