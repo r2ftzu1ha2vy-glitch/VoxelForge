@@ -8415,86 +8415,209 @@ function getZombieSkinCanvas(){
 }
 const ZOMBIE_SKIN_TEX = [];
 
-// ---- Cow skin: assets/mobs/cow.png, a 64x64 tile map (body @0,0  head @0,32  leg x4 @32,32  horn x2 @48,32).
-// Each part is a standard box unwrap (top/bottom row, then right/front/left/back), see buildMobModel.
-// A placeholder copy is embedded as a fallback so the cow is never untextured.
-// Your cow.png has every tile 1 px to the right of the guide (body top starts at x=19, not 18, etc).
-// Set this to 0 if you re-export the PNG exactly on the guide's grid.
-const COW_UV_SHIFT_X = 1;
-const COW_SKIN_URLS = ['assets/mobs/cow.png', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADaUlEQVR4AeyYPW4UQRCFd0kQIRkXACekSJyAE3AFJFKkzRw72xtwBU7ABUAiJbGJyMgICY2/lt6oXHRNd+/OzHqHRjxXdf3X69Za3kebCf+9vnh2OycmHHUoNSkBQ9UzUjoBZ3RZs4zaX8AstJ5R0f4CzuiyZhm1v4BZaK0s+vbdrjJyvrBFXwALW7AWZ+SpsBgBp140IngxAqIBTm3vBCx1A58+7pdq1dTn5C9gaWI8O5MSwAedhW/Gsh4+JndWzZzvWNukBBw7zCnyEwFTfIuz3+9vowWmukF65NA6v50zEWANh+o8bZvrz/ggAhkBv0UUZ+25PtZf0hMBNC0F4idO4OzBMIL36RzlY1fMMZI6Qk2dRACBpST8xAn+LHtOQkrOLltUS3byLZTnpeJl5wx0zsmBADlzCTkb8ZEdXwnH5NaQYfuP9fqHABJ9Ag2xe0R2H7fE2c/se0b+LAE+mbNf1p+JsfANS/E2dy7dz0SfkIBcMEsIJHuQI+BDRwrKlbR26VYSZ89jekusrRMSYINqdL+sciK7/JKHLqB85CE1JiOAAY4FC1gcUs/mo5dqJAJ2u902h6/Xv7a1yOXLVltjjjjNIEkPS0oiwBr+N70TsPYbL+03+gJa/8ryf6mVmkf+Ut8o7+rq6tYiirP2UQL4FQZswtr0UQK07EMnQbeueSUju/zIKgJqfp9S7BxRRQCL8QpywCdAlIXsJVn72aH+tfGlvvirCSB4CUBg1CfyXV5ebscQ1cOeCIg+dQkYQzSQclR3yhtT7alkIoCnlSvIggAfUuDcAvJa4peMTQTQMCIBnwcLAexRHnZATAnUEmws+YLsxElH+jO2FgwEREnfr/9sPn+7Gdzo2AbDneKHvDMN//FxYFCB80NBkYCXF082b169GOZFxzYYKhSREIWW/D5PRCK9r/V8jwAGAbbIl/c/NzkoRkNIervOJUlfUIqb2n+PgKj4ze8fg8vqMmp5FgDWjg/IVpI2X7Et+cqplVUEvHj6fKhn9cE4k8LiYKbyqWwiQN+WSPKtibD98Hibg/xW5vKtX3rqbH4oT1JxtdKUalYTAc1ZDzihdbROQCtja4vvL2BtN9q6T38BrYytLb6/gLXdaOs+/QW0Mra2+P4C1najrfv0F9DK2Nri+ws49xs9dv6/AAAA///zM9fhAAAABklEQVQDALDNy5962aC3AAAAAElFTkSuQmCC'];
-let COW_SKIN_CANVAS = null;
-const COW_SKIN_TEX = [];
-function getCowSkinCanvas(){
-  if(COW_SKIN_CANVAS) return COW_SKIN_CANVAS;
-  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-  const x = c.getContext('2d'); x.fillStyle = '#e8e0d0'; x.fillRect(0,0,64,64);
-  COW_SKIN_CANVAS = c;
-  const tryLoad = i=>{
-    if(i >= COW_SKIN_URLS.length) return;
-    const img = new Image();
-    img.onload = ()=>{
-      x.clearRect(0,0,64,64); x.imageSmoothingEnabled = false; x.drawImage(img,0,0,64,64);
-      COW_SKIN_TEX.forEach(t=>{ t.needsUpdate = true; });
-    };
-    img.onerror = ()=>{ console.warn('Cow skin failed:', COW_SKIN_URLS[i].slice(0,40)); tryLoad(i+1); };
-    img.src = COW_SKIN_URLS[i];
-  };
-  tryLoad(0);
-  return c;
+/* ---- Cow + pig skins: painted entirely in code. No image files, no embedded PNGs. ----
+   Both use one 64x64 canvas holding a box unwrap per part (top/bottom row, then right/front/left/back), see MOB_R.
+   Coat patches come from 3D noise sampled on the box surface, so a patch carries over the edge between two faces.
+   Cow:  body @0,0 (12x10x18)  head @0,28 (8x8x6)  leg @32,28 (4x10x4)  horn @48,28 (2x3x2)  ear @56,28 (3x2x1)
+         udder @0,42 (5x2x4)  tail rope @18,42 (1x9x1)  tuft @22,42 (2x3x2)  muzzle @30,42 (6x3x2)
+   Pig:  body @0,0 (10x9x16)  head @0,26 (8x7x7)  leg @32,26 (4x6x4)  snout @0,42 (5x3x2)  ear @16,42 (3x3x1)  tail @16,48 (1x1x3) */
+const MOB_R = (u,v,w,h,d)=>({ top:[u+d,v,w,d], bottom:[u+d+w,v,w,d], right:[u,v+d,d,h], front:[u+d,v+d,w,h], left:[u+d+w,v+d,d,h], back:[u+2*d+w,v+d,w,h] });
+function mobHash(ix,iy,iz,seed){
+  let h = Math.imul(ix,374761393) ^ Math.imul(iy,668265263) ^ Math.imul(iz,1103515245) ^ Math.imul(seed,2246822519);
+  h = Math.imul(h ^ (h>>>13), 1274126177);
+  h ^= h>>>16;
+  return (h>>>0)/4294967296;
+}
+function mobNoise(x,y,z,seed){
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = x-ix, fy = y-iy, fz = z-iz;
+  const u = fx*fx*(3-2*fx), v = fy*fy*(3-2*fy), w = fz*fz*(3-2*fz);
+  const L = (a,b,t)=> a+(b-a)*t, c = (dx,dy,dz)=> mobHash(ix+dx, iy+dy, iz+dz, seed);
+  return L( L(L(c(0,0,0),c(1,0,0),u), L(c(0,1,0),c(1,1,0),u), v),
+            L(L(c(0,0,1),c(1,0,1),u), L(c(0,1,1),c(1,1,1),u), v), w );
+}
+function mobFbm(x,y,z,seed){
+  return mobNoise(x,y,z,seed)*0.58 + mobNoise(x*2.03,y*2.03,z*2.03,seed+11)*0.29 + mobNoise(x*4.1,y*4.1,z*4.1,seed+23)*0.13;
+}
+// Paints every pixel of a box unwrap. fn(px,py,pz,face) gets the pixel's position on the box surface in skin pixels
+// (origin at the box centre, +y up) and returns a colour. The mapping mirrors skinBox() exactly.
+function paintMobBox(ctx, rects, W, H, D, fn){
+  for(const face in rects){
+    const r = rects[face];
+    for(let j=0; j<r[3]; j++) for(let i=0; i<r[2]; i++){
+      const s = (i+0.5)/r[2], t = (j+0.5)/r[3];
+      let x, y, z;
+      if(face==='front'){       x = (0.5-s)*W; y = (0.5-t)*H; z = -D/2; }
+      else if(face==='back'){   x = (s-0.5)*W; y = (0.5-t)*H; z =  D/2; }
+      else if(face==='right'){  x =  W/2;      y = (0.5-t)*H; z = (0.5-s)*D; }
+      else if(face==='left'){   x = -W/2;      y = (0.5-t)*H; z = (s-0.5)*D; }
+      else if(face==='top'){    x = (0.5-s)*W; y =  H/2;      z = (0.5-t)*D; }
+      else {                    x = (0.5-s)*W; y = -H/2;      z = (t-0.5)*D; }
+      const col = fn(x, y, z, face);
+      if(col){ ctx.fillStyle = col; ctx.fillRect(r[0]+i, r[1]+j, 1, 1); }
+    }
+  }
+}
+function grainMobSkin(ctx, seed, amt){
+  const img = ctx.getImageData(0,0,64,64), d = img.data, rnd = mulberry32(seed);
+  for(let i=0; i<d.length; i+=4){
+    if(!d[i+3]) continue;
+    const n = Math.floor((rnd()-0.5)*amt);
+    d[i] = Math.max(0, Math.min(255, d[i]+n)); d[i+1] = Math.max(0, Math.min(255, d[i+1]+n)); d[i+2] = Math.max(0, Math.min(255, d[i+2]+n));
+  }
+  ctx.putImageData(img,0,0);
+}
+function mobTexture(canvas){
+  const t = new THREE.CanvasTexture(canvas);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+  return t;
 }
 
-// ---- Pig skin: painted procedurally (64x64 tile map, same face layout as the cow) -------------------------------
-//   body @0,0 (10x9x16)   head @0,26 (8x7x7)   leg @32,26 (4x6x4)   snout @0,42 (4x3x2)   ear @16,42 (3x3x1)   tail @16,48 (1x1x3)
+// ---- Cow: cream coat with chocolate patches, white blaze, pink muzzle, pale horns, dark hooves ----
+function paintCowSkin(){
+  const c = makeCanvas(64), x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  const dot = (r, ox, oy, col, w=1, h=1)=>{ x.fillStyle = col; x.fillRect(r[0]+ox, r[1]+oy, w, h); };
+  const CREAM = '#f1e8d6', CREAM_D = '#dccfb4', BELLY = '#f6e4d8', BROWN = '#5a3827', BROWN_E = '#7b5238', BROWN_L = '#6d4630';
+  const PINK = '#eaa9a4', PINK_D = '#d58b88', PINK_L = '#f4bfba', HOOF = '#2c2420';
+  const speck = (px,py,pz,seed)=> mobHash(Math.round(px*2), Math.round(py*2), Math.round(pz*2), seed);
+
+  // body: long patches along the back, a lighter belly, fine hair flecks
+  paintMobBox(x, MOB_R(0,0,12,10,18), 12,10,18, (px,py,pz,face)=>{
+    const n = mobFbm(px*0.12+3, py*0.17+7, pz*0.09+1, 41);
+    const lowBelly = face==='bottom' || py < -3;
+    if(n > (lowBelly ? 0.65 : 0.545)){
+      if(n < (lowBelly ? 0.665 : 0.56)) return BROWN_E;
+      return speck(px,py,pz,9) > 0.9 ? BROWN_L : BROWN;
+    }
+    if(lowBelly) return BELLY;
+    return speck(px,py,pz,5) > 0.93 ? CREAM_D : CREAM;
+  });
+
+  // head: patch noise with a cream blaze down the middle, dark eyes, and a forehead tuft
+  const hr = MOB_R(0,28,8,8,6);
+  paintMobBox(x, hr, 8,8,6, (px,py,pz,face)=>{
+    if(face==='front' && Math.abs(px) < 1.1) return speck(px,py,pz,6) > 0.9 ? CREAM_D : CREAM;
+    const n = mobFbm(px*0.27+9, py*0.27+2, pz*0.27+5, 77);
+    if(n > 0.57) return n < 0.585 ? BROWN_E : BROWN;
+    return speck(px,py,pz,7) > 0.92 ? CREAM_D : CREAM;
+  });
+  dot(hr.front, 1,3,'#17100c'); dot(hr.front, 6,3,'#17100c');            // eyes
+  dot(hr.front, 2,3,'#fbf4e6'); dot(hr.front, 5,3,'#fbf4e6');            // inner whites
+  dot(hr.front, 1,2,'#8c6a50'); dot(hr.front, 6,2,'#8c6a50');            // brow shadow
+  dot(hr.top, 3,1,CREAM_D,2,2);                                            // forehead tuft
+
+  // muzzle
+  const mz = MOB_R(30,42,6,3,2);
+  paintMobBox(x, mz, 6,3,2, ()=> PINK);
+  dot(mz.front, 0,0,PINK_L,6,1); dot(mz.front, 0,2,PINK_D,6,1);          // lit top lip, darker mouth line
+  dot(mz.front, 1,1,'#8f4f52'); dot(mz.front, 4,1,'#8f4f52');            // nostrils
+  dot(mz.top, 0,0,PINK_D,6,2);
+
+  // horn: pale with a dark tip
+  paintMobBox(x, MOB_R(48,28,2,3,2), 2,3,2, (px,py)=> py > 0.6 ? '#6a5a48' : (py > -0.4 ? '#cdbf9c' : '#e6d9b8'));
+
+  // ear: brown outside, pink inside
+  const er = MOB_R(56,28,3,2,1);
+  paintMobBox(x, er, 3,2,1, ()=> BROWN);
+  dot(er.front, 1,0,PINK,1,2); dot(er.front, 0,0,BROWN_E,1,2); dot(er.front, 2,0,BROWN_E,1,2);
+
+  // udder with four teats
+  const ud = MOB_R(0,42,5,2,4);
+  paintMobBox(x, ud, 5,2,4, (px,py,pz,face)=> face==='bottom' ? PINK_D : '#efb4b1');
+  [[1,0],[3,0],[1,3],[3,3]].forEach(([ox,oy])=> dot(ud.bottom, ox, oy, '#f4c7c3'));
+
+  // tail rope and dark tuft
+  paintMobBox(x, MOB_R(18,42,1,9,1), 1,9,1, (px,py)=> py > 2 ? BROWN_E : BROWN);
+  paintMobBox(x, MOB_R(22,42,2,3,2), 2,3,2, (px,py,pz)=> speck(px,py,pz,3) > 0.55 ? '#3d2a20' : '#2a1b14');
+
+  // legs: patch noise on top, pale fetlock, two rows of hoof
+  paintMobBox(x, MOB_R(32,28,4,10,4), 4,10,4, (px,py,pz,face)=>{
+    if(face==='bottom' || py < -3) return HOOF;
+    if(py < -2) return '#bcae94';
+    const n = mobFbm(px*0.35+4, py*0.3+1, pz*0.35+8, 13);
+    return n > 0.56 ? BROWN : CREAM;
+  });
+
+  grainMobSkin(x, 4242, 8);
+  return c;
+}
+let COW_SKIN_CANVAS = null, COW_TEX = null;
+function getCowTexture(){
+  if(COW_TEX) return COW_TEX;
+  COW_SKIN_CANVAS = paintCowSkin();
+  COW_TEX = mobTexture(COW_SKIN_CANVAS);
+  return COW_TEX;
+}
+
+// ---- Pig: rosy coat with dusty-brown spots, blushing cheeks, a wide snout, muddy trotters ----
+function paintPigSkin(){
+  const c = makeCanvas(64), x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  const dot = (r, ox, oy, col, w=1, h=1)=>{ x.fillStyle = col; x.fillRect(r[0]+ox, r[1]+oy, w, h); };
+  const PINK = '#f2b0b8', PINK_BACK = '#eba0ac', PINK_L = '#f8c8ce', PINK_D = '#e08c9c';
+  const SPOT = '#82574f', SPOT_E = '#a2736b', MUD = '#8a6a58', HOOF = '#6e4b50', HOOF_D = '#3f2c31';
+  const speck = (px,py,pz,seed)=> mobHash(Math.round(px*2), Math.round(py*2), Math.round(pz*2), seed);
+
+  // body: darker pink along the back, lighter belly, a few big soft spots, mud flecks low down
+  paintMobBox(x, MOB_R(0,0,10,9,16), 10,9,16, (px,py,pz,face)=>{
+    if(face==='bottom') return PINK_L;
+    const n = mobFbm(px*0.17+5, py*0.2+1, pz*0.14+9, 58);
+    if(n > 0.565) return n < 0.58 ? SPOT_E : SPOT;
+    if(py < -2 && speck(px,py,pz,21) > 0.86) return MUD;
+    if(face==='top' || py > 2.5) return PINK_BACK;
+    if(py < -2.5) return PINK_L;
+    return PINK;
+  });
+
+  // head: eyes with highlights, brows, blush; one spot may land on a cheek
+  const hr = MOB_R(0,26,8,7,7);
+  paintMobBox(x, hr, 8,7,7, (px,py,pz,face)=>{
+    if(face==='bottom') return PINK_L;
+    const n = mobFbm(px*0.3+2, py*0.3+6, pz*0.3+3, 33);
+    if(face!=='front' && n > 0.6) return n < 0.615 ? SPOT_E : SPOT;   // never over the eyes
+    return face==='top' ? PINK_BACK : PINK;
+  });
+  dot(hr.front, 1,1,PINK_D,2,1); dot(hr.front, 5,1,PINK_D,2,1);            // brows
+  dot(hr.front, 1,2,'#fffafa'); dot(hr.front, 2,2,'#2a1620');              // left eye
+  dot(hr.front, 6,2,'#fffafa'); dot(hr.front, 5,2,'#2a1620');              // right eye
+  dot(hr.front, 1,4,'#f78fa6'); dot(hr.front, 6,4,'#f78fa6');              // blush
+  dot(hr.right, 2,2,'#2a1620'); dot(hr.left, 4,2,'#2a1620');
+
+  // snout: five wide, rim, two nostrils
+  const sn = MOB_R(0,42,5,3,2);
+  paintMobBox(x, sn, 5,3,2, ()=> '#e88fa2');
+  dot(sn.front, 0,0,'#f6aab9',5,1); dot(sn.front, 0,2,'#d97a90',5,1);
+  dot(sn.front, 0,1,'#df8296'); dot(sn.front, 4,1,'#df8296');
+  dot(sn.front, 1,1,'#7b3446'); dot(sn.front, 3,1,'#7b3446');
+
+  // ear: soft pink, darker rim, inner shell
+  const er = MOB_R(16,42,3,3,1);
+  paintMobBox(x, er, 3,3,1, ()=> PINK_D);
+  dot(er.front, 1,1,'#f0a0b2',1,2); dot(er.front, 0,0,'#d77f92',3,1);
+
+  // curly tail stub
+  paintMobBox(x, MOB_R(16,48,1,1,3), 1,1,3, ()=> '#e88fa0');
+
+  // legs: pink on top, muddy lower half, split hoof
+  const lg = MOB_R(32,26,4,6,4);
+  paintMobBox(x, lg, 4,6,4, (px,py,pz,face)=>{
+    if(face==='bottom') return HOOF_D;
+    if(py < -2) return HOOF_D;
+    if(py < -1) return HOOF;
+    if(py < 0.2 && speck(px,py,pz,8) > 0.45) return MUD;
+    return face==='top' ? PINK_BACK : PINK;
+  });
+  dot(lg.bottom, 1,0,'#241a1e',1,4);                                       // cloven line
+
+  grainMobSkin(x, 90210, 8);
+  return c;
+}
 let PIG_SKIN_CANVAS = null, PIG_TEX = null;
 function getPigTexture(){
   if(PIG_TEX) return PIG_TEX;
-  const c = makeCanvas(64), x = c.getContext('2d');
-  x.imageSmoothingEnabled = false;
-  const R = (u,v,w,h,d)=>({ top:[u+d,v,w,d], bottom:[u+d+w,v,w,d], right:[u,v+d,d,h], front:[u+d,v+d,w,h], left:[u+d+w,v+d,d,h], back:[u+2*d+w,v+d,w,h] });
-  const pink = '#f0a8b4', pinkD = shade(pink, -22), pinkL = shade(pink, 14), pinkDD = shade(pink, -46), snoutC = '#e68a9c';
-  const fill = (r, col)=>{ x.fillStyle = col; x.fillRect(r[0], r[1], r[2], r[3]); };
-  const dot = (r, ox, oy, col, w=1, h=1)=>{ x.fillStyle = col; x.fillRect(r[0]+ox, r[1]+oy, w, h); };
-  const all = (faces, col)=> Object.keys(faces).forEach(k=> fill(faces[k], col));
-  const rnd = mulberry32(90210);
-
-  // body: lighter belly, a darker back with a few soft patches
-  const b = R(0,0,10,9,16);
-  all(b, pink);
-  fill(b.top, pinkD); fill(b.bottom, pinkL);
-  ['right','left','front','back'].forEach(k=>{ dot(b[k], 0, 0, pinkD, b[k][2], 1); dot(b[k], 0, b[k][3]-2, pinkL, b[k][2], 2); });
-  [[1,2,3,2],[6,3,3,3],[11,2,2,2]].forEach(([ox,oy,w,h])=>{ dot(b.right, ox, oy, pinkD, w, h); dot(b.left, ox, oy, pinkD, w, h); });
-  dot(b.top, 2, 3, pinkDD, 3, 4); dot(b.top, 5, 9, pinkDD, 3, 3);
-  dot(b.back, 3, 5, pinkL, 4, 2); dot(b.back, 4, 7, pinkD, 2, 1);                       // little rear end
-
-  // head with eyes, cheeks and a soft brow
-  const h = R(0,26,8,7,7);
-  all(h, pink); fill(h.top, pinkD);
-  dot(h.front, 0, 0, pinkD, 8, 1);
-  dot(h.front, 1, 2, '#ffffff'); dot(h.front, 2, 2, '#1d1620'); dot(h.front, 6, 2, '#ffffff'); dot(h.front, 5, 2, '#1d1620');   // eyes
-  dot(h.front, 1, 3, shade(pink,-10)); dot(h.front, 6, 3, shade(pink,-10));
-  dot(h.front, 0, 4, pinkL, 1, 2); dot(h.front, 7, 4, pinkL, 1, 2);                      // cheeks
-  dot(h.right, 2, 2, '#1d1620'); dot(h.left, 4, 2, '#1d1620');
-  fill(h.bottom, pinkL);
-
-  // snout (darker pink disc with two nostrils)
-  const s = R(0,42,4,3,2);
-  all(s, snoutC);
-  fill(s.front, snoutC); dot(s.front, 0, 0, shade(snoutC,10), 4, 1); dot(s.front, 1, 1, pinkDD, 1, 1); dot(s.front, 2, 1, pinkDD, 1, 1);
-  dot(s.front, 0, 2, shade(snoutC,-14), 4, 1);
-
-  // ear, tail, leg
-  const ear = R(16,42,3,3,1); all(ear, pinkD); fill(ear.front, shade(pink,-8)); dot(ear.front, 1, 1, '#e58a9a', 1, 2);
-  const tl = R(16,48,1,1,3); all(tl, pinkD);
-  const l = R(32,26,4,6,4);
-  all(l, pink); fill(l.bottom, '#6a4a52'); fill(l.top, pinkD);
-  ['right','left','front','back'].forEach(k=>{ dot(l[k], 0, 5, '#6a4a52', 4, 1); dot(l[k], 0, 4, shade(pink,-34), 4, 1); dot(l[k], 3, 0, pinkD, 1, 4); });
-  // a touch of noise
-  const img = x.getImageData(0,0,64,64), d = img.data;
-  for(let i=0;i<d.length;i+=4){ if(!d[i+3]) continue; const n = Math.floor((rnd()-0.5)*8); d[i]=Math.max(0,Math.min(255,d[i]+n)); d[i+1]=Math.max(0,Math.min(255,d[i+1]+n)); d[i+2]=Math.max(0,Math.min(255,d[i+2]+n)); }
-  x.putImageData(img,0,0);
-  PIG_SKIN_CANVAS = c;
-  PIG_TEX = new THREE.CanvasTexture(c);
-  PIG_TEX.magFilter = THREE.NearestFilter; PIG_TEX.minFilter = THREE.NearestFilter; PIG_TEX.generateMipmaps = false; PIG_TEX.needsUpdate = true;
+  PIG_SKIN_CANVAS = paintPigSkin();
+  PIG_TEX = mobTexture(PIG_SKIN_CANVAS);
   return PIG_TEX;
 }
 
@@ -14398,46 +14521,40 @@ class Game{
     }
     const parts = {};
     if(kind==='cow'){
-      // Textured from assets/mobs/cow.png. 1 skin pixel = 1/16 block. Front of the cow is -Z (the way it walks).
-      const P = 1/16, UX = COW_UV_SHIFT_X;
-      const R = (u,v,w,h,d)=>({ top:[u+d,v,w,d], bottom:[u+d+w,v,w,d], right:[u,v+d,d,h], front:[u+d,v+d,w,h], left:[u+d+w,v+d,d,h], back:[u+2*d+w,v+d,w,h] });
-      const tex = new THREE.CanvasTexture(getCowSkinCanvas());
-      tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
-      COW_SKIN_TEX.push(tex);
-      const mat = new THREE.MeshLambertMaterial({ map: tex });
-      const mk = (w,h,d,u,v)=> new THREE.Mesh(skinBox(w*P,h*P,d*P,R(u,v,w,h,d),0), mat);
-      const body = mk(12,10,18, UX+0,0);   body.position.set(0, 15*P, 0);
-      const head = mk(8,8,6, UX+0,32);     head.position.set(0, 17*P, -11.5*P);
-      const hornL = mk(2,3,2, UX+48,32);   hornL.position.set(-5*P, 22*P, -10.5*P);
-      const hornR = mk(2,3,2, UX+48,32);   hornR.position.set( 5*P, 22*P, -10.5*P);
+      // Painted by paintCowSkin(). 1 skin pixel = 1/16 block. Front of the cow is -Z (the way it walks).
+      // Every mesh gets its own material (sharing one texture), so the red hit flash can tint and restore each mesh on its own.
+      const P = 1/16, tex = getCowTexture();
+      const mk = (w,h,d,u,v)=> new THREE.Mesh(skinBox(w*P,h*P,d*P,MOB_R(u,v,w,h,d),0), new THREE.MeshLambertMaterial({ map: tex }));
+      const body   = mk(12,10,18, 0,0);    body.position.set(0, 15*P, 0);
+      const head   = mk(8,8,6, 0,28);      head.position.set(0, 17*P, -11.5*P);
+      const muzzle = mk(6,3,2, 30,42);     muzzle.position.set(0, 14.5*P, -15.5*P);
+      const hornL  = mk(2,3,2, 48,28);     hornL.position.set(-5*P, 22*P, -10.5*P);
+      const hornR  = mk(2,3,2, 48,28);     hornR.position.set( 5*P, 22*P, -10.5*P);
       const legMeshes = [], legs = [];
       // legs hang from a hip pivot so they swing instead of spinning in place; front legs are at -Z
       for(const [lx,lz] of [[-4,-6.5],[4,-6.5],[4,6.5],[-4,6.5]]){   // order puts diagonal pairs in step
         const pivot = new THREE.Group(); pivot.position.set(lx*P, 10*P, lz*P);
-        const m = mk(4,10,4, UX+32,32); m.position.y = -5*P;
+        const m = mk(4,10,4, 32,28); m.position.y = -5*P;
         pivot.add(m); group.add(pivot); legs.push(pivot); legMeshes.push(m);
       }
       // extras: ears, a swishing tail with a dark tuft, and an udder
-      const cm = (w,h,d,color)=> new THREE.Mesh(new THREE.BoxGeometry(w*P,h*P,d*P), new THREE.MeshLambertMaterial({ color }));
-      const earCL = cm(3,2,1, 0x6b5a4c); earCL.position.set(-5.4*P, 20.5*P, -10*P); earCL.rotation.z =  0.45;
-      const earCR = cm(3,2,1, 0x6b5a4c); earCR.position.set( 5.4*P, 20.5*P, -10*P); earCR.rotation.z = -0.45;
-      const udder = cm(5,2,4, 0xe9a9a9);  udder.position.set(0, 9.2*P, 4.2*P);
+      const earCL = mk(3,2,1, 56,28); earCL.position.set(-5.4*P, 20.5*P, -10*P); earCL.rotation.z =  0.45;
+      const earCR = mk(3,2,1, 56,28); earCR.position.set( 5.4*P, 20.5*P, -10*P); earCR.rotation.z = -0.45;
+      const udder = mk(5,2,4, 0,42);  udder.position.set(0, 9.2*P, 4.2*P);
       const tail = new THREE.Group(); tail.position.set(0, 19.5*P, 9.3*P);
-      const tailRope = cm(1,9,1, 0x4a372b); tailRope.position.y = -4.5*P;
-      const tuft = cm(2,3,2, 0x1f1812);     tuft.position.y = -10*P;
+      const tailRope = mk(1,9,1, 18,42); tailRope.position.y = -4.5*P;
+      const tuft = mk(2,3,2, 22,42);     tuft.position.y = -10*P;
       tail.add(tailRope, tuft);
-      group.add(body, head, hornL, hornR, earCL, earCR, udder, tail);
-      Object.assign(parts,{ body, head, legs, tail, flashMeshes:[body, head, hornL, hornR, earCL, earCR, udder, tailRope, tuft, ...legMeshes] });
+      group.add(body, head, muzzle, hornL, hornR, earCL, earCR, udder, tail);
+      Object.assign(parts,{ body, head, legs, tail, flashMeshes:[body, head, muzzle, hornL, hornR, earCL, earCR, udder, tailRope, tuft, ...legMeshes] });
     } else if(kind==='pig'){
-      // Painted pig, 1 skin pixel = 1/16 block. Front of the pig is -Z (the way it walks).
-      const P = 1/16;
-      const R = (u,v,w,h,d)=>({ top:[u+d,v,w,d], bottom:[u+d+w,v,w,d], right:[u,v+d,d,h], front:[u+d,v+d,w,h], left:[u+d+w,v+d,d,h], back:[u+2*d+w,v+d,w,h] });
-      const tex = getPigTexture();
-      const mat = new THREE.MeshLambertMaterial({ map: tex });
-      const mk = (w,h,d,u,v)=> new THREE.Mesh(skinBox(w*P,h*P,d*P,R(u,v,w,h,d),0), mat);
+      // Painted by paintPigSkin(). 1 skin pixel = 1/16 block. Front of the pig is -Z (the way it walks).
+      // Own material per mesh (shared texture) so the red hit flash restores every mesh correctly.
+      const P = 1/16, tex = getPigTexture();
+      const mk = (w,h,d,u,v)=> new THREE.Mesh(skinBox(w*P,h*P,d*P,MOB_R(u,v,w,h,d),0), new THREE.MeshLambertMaterial({ map: tex }));
       const body = mk(10,9,16, 0,0);   body.position.set(0, 10.5*P, 1*P);
       const head = mk(8,7,7, 0,26);    head.position.set(0, 11.5*P, -9.5*P);
-      const snout = mk(4,3,2, 0,42);   snout.position.set(0, 10.2*P, -14*P);
+      const snout = mk(5,3,2, 0,42);   snout.position.set(0, 10.2*P, -14*P);
       const earL = mk(3,3,1, 16,42);   earL.position.set(-3.3*P, 15.6*P, -8.5*P); earL.rotation.set(0.5, 0, -0.55);
       const earR = mk(3,3,1, 16,42);   earR.position.set( 3.3*P, 15.6*P, -8.5*P); earR.rotation.set(0.5, 0,  0.55);
       const tail = new THREE.Group(); tail.position.set(0, 13*P, 9.2*P);
