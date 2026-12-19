@@ -1843,6 +1843,7 @@ const FIREBASE_CONFIG = {
 let fbApp = null, fbDB = null, fbAuth = null, fbUID = null;
 let ONLINE_MODE = false;
 let WORLD_ID = "world1";
+const CREATIVE_BREAK_DELAY = 0.3; // seconds between two blocks broken while the break button stays held in creative (a normal click breaks exactly one)
 let GAME_MODE = 'survival'; // 'survival' | 'creative'. Switchable at runtime (Game.setGameMode); in a server the owner assigns it per player.
 let IS_WORLD_OWNER = true;  // offline worlds are always yours; in a server this is true only for the creator (meta/owner)
 let KEEP_INVENTORY = false; // offline: per save; online: worlds/<id>/rules/keepInventory
@@ -4658,6 +4659,10 @@ const CAVE_STEP = 4;          // noise is sampled every 4 blocks and trilinearly
 const FLOW_SEEK_RANGE = 4;    // flowing liquid heads for an edge this many blocks away, if there is one
 const FLOW_BUDGET = 250;      // liquid cells processed per tick; the rest wait for the next tick
 const FLOW_TICK = 0.2;        // seconds between liquid ticks (one block of spread per tick)
+// ---- Mountain springs (see World._springAt): water, or lava in volcanic country, pours out of a mountainside ----
+const SPRING_CHANCE = 0.05;   // share of mountain columns that are checked for a spring; only ones above a drop of SPRING_MIN_DROP or more qualify
+const SPRING_MIN_DROP = 3;    // the column next to it must be this many blocks lower, so the liquid has somewhere to fall
+const SPRING_MIN_Y = 14;      // the spring's column must stand this far above sea level
 let RENDER_DISTANCE = 4; // in chunks (radius) — mutable, adjustable in Settings
 
 let WORLD_SEED = 1337;
@@ -6315,6 +6320,54 @@ class World{
     if(h.inner && Math.abs(rad-h.R*0.65) < 0.8 && Math.abs(out) < 0.8 && Math.floor((ang+Math.PI)*6)%2===0) return 225;
     return 0;
   }
+  // Mountain spring at column (wx,wz), or null. Deterministic from the seed and the column alone, so every chunk that touches
+  // it agrees. The source sits inside the rock at the lowest-neighbour side; the liquid leaves through that side and falls.
+  //   { dx, dz }  the direction of the open side   { ys }  y of the source   { hN }  the surface y of the column it pours into
+  _springAt(wx,wz){
+    if(isFlatLike() || this.isFarlands(wx,wz)) return null;
+    if(Math.min(0.999, hash2(wx,wz,this.seed+9091)*2) > SPRING_CHANCE) return null;   // hash2 fills ~0..0.5: rescale
+    const hC = this.heightAt(wx,wz);
+    if(hC < SEA_LEVEL + SPRING_MIN_Y) return null;
+    let bh = hC, dx = 0, dz = 0;
+    for(const [ax,az] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const h = this.heightAt(wx+ax, wz+az);
+      if(h < bh){ bh = h; dx = ax; dz = az; }
+    }
+    if(hC - bh < SPRING_MIN_DROP || bh <= SEA_LEVEL) return null;
+    const biome = this.biomeAt(wx,wz);                                                 // the dearer check goes last
+    if(biome !== 'mountains' && biome !== 'snowy_peak' && biome !== 'volcanic') return null;
+    const lo = bh + 1, hi = hC - 2;                                                    // inside the rock, below the top layer, above the foot of the slope
+    const ys = lo + Math.floor(Math.min(0.999, hash2(wx,wz,this.seed+9092)*2) * (hi - lo + 1));
+    return { dx, dz, ys, hN:bh, lava: biome === 'volcanic' };
+  }
+  // Writes the parts of every nearby spring that fall inside this chunk: the source (only into solid rock), a falling column of
+  // level-6 liquid down the open column beside it, and a ring of level-5 liquid where it lands (liquid only goes into air).
+  // Nothing is queued: a permanent source left to the flow rules would flood the whole slope, so a spring stays a finished waterfall
+  // until something next to it is edited, and then the flow rules take over (mine the source and the fall drains away).
+  _stampSprings(chunk){
+    if(isFlatLike()) return;
+    const S = CHUNK_SIZE, x0 = chunk.cx*S, y0 = chunk.cy*S, z0 = chunk.cz*S;
+    for(let wx = x0-2; wx <= x0+S+1; wx++) for(let wz = z0-2; wz <= z0+S+1; wz++){
+      const sp = this._springAt(wx,wz);
+      if(!sp || sp.ys < y0 || sp.hN > y0+S-1) continue;                                // nothing of it in this chunk's height range
+      const srcId = sp.lava ? 52 : 10, fallId = sp.lava ? 53 : 45, splashId = sp.lava ? 54 : 46;
+      const put = (x,y,z,id,needSolid)=>{
+        const lx = x-x0, ly = y-y0, lz = z-z0;
+        if(lx<0 || ly<0 || lz<0 || lx>=S || ly>=S || lz>=S) return;
+        const cur = chunk.get(lx,ly,lz), d = BLOCKS[cur];
+        if(needSolid ? !(d && d.solid && !d.liquid) : cur !== 0) return;
+        chunk.set(lx,ly,lz,id);
+      };
+      const nx = wx+sp.dx, nz = wz+sp.dz;
+      put(wx, sp.ys, wz, srcId, true);
+      for(let y = sp.hN; y <= sp.ys; y++) put(nx, y, nz, fallId, false);
+      for(const [ax,az] of [[1,0],[-1,0],[0,1],[0,-1]]){                               // where it lands: only on solid ground, and clear of the wall it came from
+        const sx = nx+ax, sz = nz+az;
+        if(sx === wx && sz === wz) continue;
+        if(this.heightAt(sx,sz) === sp.hN) put(sx, sp.hN, sz, splashId, false);
+      }
+    }
+  }
   _stampHalos(chunk){
     const S = CHUNK_SIZE, ox = chunk.cx*S, oy = chunk.cy*S, oz = chunk.cz*S;
     if(!this.isFarlands(ox,oz) && !this.isFarlands(ox+S-1,oz+S-1) && !this.isFarlands(ox,oz+S-1) && !this.isFarlands(ox+S-1,oz)) return;
@@ -6643,6 +6696,7 @@ class World{
     }
     this._stampHalos(chunk);
     chunk.generated = true;
+    this._stampSprings(chunk);
 
     // Vegetation pass: trees in plains/forest, cacti in desert. Decided per-
     // column based on world coords deterministically; trunks/cacti may write
@@ -13357,6 +13411,7 @@ class Game{
     this.stopMineLoop();
     this.mineHeld = false;
     this.mining = null;
+    this._mineCooldown = 0;   // a new click is a new block: the delay only spaces blocks within one held press
     const bar = document.getElementById('mineBarOuter');
     if(bar) bar.style.opacity = '0';
   }
@@ -13444,7 +13499,7 @@ class Game{
     if(bar) bar.style.opacity = '0';
     const def = BLOCKS[m.id];
     this._burst(m.x+0.5, m.y+0.5, m.z+0.5, m.id, 16, 1.0);
-    if(GAME_MODE !== 'creative') this._mineCooldown = 0.1;
+    this._mineCooldown = GAME_MODE === 'creative' ? CREATIVE_BREAK_DELAY : 0.1;
     if(!this._swingActive) this._swingOnce();
     this.world.setBlock(m.x,m.y,m.z,0);
     this.markChunkRebuildsAround(m.x,m.y,m.z);
@@ -21383,7 +21438,9 @@ function openUpgrades(g){
     condCache[id] = r ? 1 : 2; return r;
   };
   // a block a part may stand on: a full solid cube
-  const supports = (id)=>{ if(!id) return false; const d = BLOCKS[id]; return !!(d && d.solid && !d.liquid && !d.leafy && !d.boxes && !(d.rs && d.rs.k === 'dust')); };
+  const supports = (id)=>{ if(!id) return false; const d = BLOCKS[id]; if(!d) return false;
+    if(d.rs && (d.rs.k === 'piston' || d.rs.k === 'head')) return true;   // dust and other parts keep their place on a piston, extended or not (an extended piston is a box shape)
+    return !!(d.solid && !d.liquid && !d.leafy && !d.boxes && !(d.rs && d.rs.k === 'dust')); };
   const SRC = { lever:1, button:1, plate:1, rblock:1, torch:1, repeater:1, comparator:1, observer:1, sensor:1, dust:1 };
   const DIODE = { repeater:1, comparator:1 };
   const at = (x,y,z)=> E.w.getBlock(x,y,z);
