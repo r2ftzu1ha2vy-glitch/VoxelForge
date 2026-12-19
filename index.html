@@ -21851,13 +21851,35 @@ function openUpgrades(g){
     sfxPiston(x,y,z);
     return true;
   }
+  // A sticky pull on an extended piston (its base or its head): the base and the head are one unit and both slide one cell toward the
+  // puller. Returns true when the cell held such a unit (moved or not), so the plain single-block pull is skipped for it.
+  function pullPistonUnit(px,py,pz, F){
+    const id = at(px,py,pz), r = R_(id); if(!r) return false;
+    let bx = px, by = py, bz = pz, hx, hy, hz;
+    if(r.k === 'piston' && r.ext){ const v = D6[r.s]; hx = px+v[0]; hy = py+v[1]; hz = pz+v[2]; }
+    else if(r.k === 'head'){ const v = D6[r.s]; bx = px-v[0]; by = py-v[1]; bz = pz-v[2]; hx = px; hy = py; hz = pz; }
+    else return false;
+    const bid = at(bx,by,bz), br = R_(bid), hid = at(hx,hy,hz), hr = R_(hid);
+    if(!(br && br.k === 'piston' && br.ext && hr && hr.k === 'head' && hr.s === br.s)) return false;   // a broken pair: leave it alone
+    const nb = [bx-F[0], by-F[1], bz-F[2]], nh = [hx-F[0], hy-F[1], hz-F[2]];
+    const inUnit = (c)=> (c[0] === bx && c[1] === by && c[2] === bz) || (c[0] === hx && c[1] === hy && c[2] === hz);
+    for(const c of [nb, nh]){
+      if(c[1] < MIN_Y || c[1] > MAX_Y) return true;
+      if(!inUnit(c) && at(c[0],c[1],c[2])) return true;   // something is in the way: the unit stays put
+    }
+    rsSet(hx,hy,hz,0); rsSet(bx,by,bz,0);
+    rsSet(nb[0],nb[1],nb[2], bid); rsSet(nh[0],nh[1],nh[2], hid);
+    return true;
+  }
   function pistonRetract(x,y,z,r){
     const F = D6[r.s], hx = x+F[0], hy = y+F[1], hz = z+F[2], hr = R_(at(hx,hy,hz));
     if(hr && hr.k === 'head' && hr.s === r.s) rsSet(hx,hy,hz,0);
     rsSet(x,y,z, RS.piston(r.sticky, r.s, false));
     if(r.sticky){
       const px = hx+F[0], py = hy+F[1], pz = hz+F[2], pid = at(px,py,pz);
-      if(pid && !isSoft(pid) && movable(pid) && !at(hx,hy,hz)){ rsSet(hx,hy,hz,pid); rsSet(px,py,pz,0); }
+      if(!at(hx,hy,hz) && !pullPistonUnit(px,py,pz,F)){
+        if(pid && !isSoft(pid) && movable(pid)){ rsSet(hx,hy,hz,pid); rsSet(px,py,pz,0); }
+      }
     }
     sfxPiston(x,y,z);
   }
