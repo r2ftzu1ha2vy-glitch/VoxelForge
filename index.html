@@ -3618,6 +3618,13 @@ const REDSTONE = (function(){
     if(n > 0) SLOT_FILES.push(d.slotMap.all);   // hidden pitches are still skinnable: assets/blocks/<id>_all.png
     if(n === 0) d.rsGroup = true;
   }
+  // Hidden pitches are not in BLOCKS' enumerable list, so the texture panel never saw them. These rows put all 25 notes in the panel (pitch 0 comes
+  // from the normal BLOCKS walk). Note 0 is F#3 and every 12 is an octave; the same names label the panel rows.
+  const NOTE_CLASS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  const noteName = (n)=>{ const midi = 54 + n; return NOTE_CLASS[midi % 12] + (Math.floor(midi / 12) - 1); };
+  const noteLabel = (n)=> 'note ' + n + ' (' + noteName(n) + ')';
+  const extraTextureSlots = [];
+  for(let n = 1; n < 25; n++) extraTextureSlots.push({ blockId:ID.NOTE + n, face:'all', label:'note_block', sideLabel:noteLabel(n) });
 
   // ---------- daylight sensor ----------
   for(let inv = 0; inv < 2; inv++){
@@ -3658,7 +3665,7 @@ const REDSTONE = (function(){
   INV_NATURE_ORES.add(ID.ORE);
 
   return {
-    ID, D6, OPP, H4, H4D, D6H, MATS, dustShape, dustCs, isConductor,
+    ID, D6, OPP, H4, H4D, D6H, MATS, dustShape, dustCs, isConductor, noteName, noteLabel, extraTextureSlots,
     dust:(cs, lvl)=> ID.DUST + dustShape(cs)*16 + lvl,
     torch:(s, lit)=> s === 0 ? ID.TORCH + (lit ? 0 : 1) : ID.TORCH + 2 + (s-2)*2 + (lit ? 0 : 1),
     button:(m, s, pressed)=> ID.BUTTON + m*12 + (pressed ? 6 : 0) + s,
@@ -4619,8 +4626,9 @@ function buildTextureSlots(){
     if(b.liquid && !b.isSource) continue;
     const faces = b.texRoles || ((b.tex && b.tex.all) ? ['all'] : ['top','side','bottom']);   // texRoles: skin keys named for what the art is (dust shapes, piston parts)
     faces.forEach(face=>{
-      slots.push({ blockId:b.id, face, label:b.name, sideLabel:face });
+      slots.push({ blockId:b.id, face, label:b.name, sideLabel:(b.rs && b.rs.k === 'note') ? REDSTONE.noteLabel(b.rs.pitch) : face });
     });
+    if(b.rs && b.rs.k === 'note' && b.rs.pitch === 0) for(const extra of REDSTONE.extraTextureSlots) slots.push(extra);   // pitches 1-24 are hidden blocks: add their rows right after note 0
   }
   return slots;
 }
@@ -15556,6 +15564,31 @@ class Game{
     return false;
   }
 
+  // ---- ice: no grip. Standing on ice, the walking velocity is eased toward what the keys ask for instead of snapping to it, and the
+  // momentum is kept when you step or jump off. Ordinary ground behaves exactly as before. ----
+  _isIceAt(x,y,z){
+    const ids = this._iceIds || (this._iceIds = new Set(Object.keys(BLOCKS).filter(k=> BLOCKS[k] && BLOCKS[k].name === 'ice').map(Number)));
+    return ids.has(this.world.getBlock(Math.floor(x), Math.floor(y), Math.floor(z)));
+  }
+  _iceSlide(delta, wx, wz, hasInput, inW){
+    const S = this._slip || (this._slip = { vx:0, vz:0, on:false });
+    if(this.flying || inW || this.sleeping){ S.vx = wx; S.vz = wz; S.on = false; return [wx, wz]; }
+    const onIce = this.onGround && this._isIceAt(this.pos.x, this.pos.y - 0.05, this.pos.z);
+    if(!onIce && !S.on){ S.vx = wx; S.vz = wz; return [wx, wz]; }   // ordinary ground and nothing carried over
+    if(onIce) S.on = true;
+    const rate = onIce ? (hasInput ? 1.7 : 0.7) : this.onGround ? 9 : (hasInput ? 3.5 : 0.8);   // ease rate per second: on ice with keys / gliding on ice / braking off ice / in the air
+    const k = 1 - Math.exp(-rate*delta);
+    S.vx += (wx - S.vx)*k; S.vz += (wz - S.vz)*k;
+    if(!onIce && Math.hypot(S.vx - wx, S.vz - wz) < 0.2){ S.on = false; S.vx = wx; S.vz = wz; }   // slide has died down: back to normal control
+    return [S.vx, S.vz];
+  }
+  _iceBump(px, pz, delta){   // a wall stops the slide on that axis
+    const S = this._slip; if(!S || !S.on) return;
+    const dx = this.pos.x - px, dz = this.pos.z - pz;
+    if(Math.abs(S.vx*delta) > 1e-4 && Math.abs(dx) < Math.abs(S.vx*delta)*0.25) S.vx = 0;
+    if(Math.abs(S.vz*delta) > 1e-4 && Math.abs(dz) < Math.abs(S.vz*delta)*0.25) S.vz = 0;
+  }
+
   collideAndMove(delta){
     const w = this.width/2;
     const velYBeforeCollision = this.vel.y;
@@ -15680,8 +15713,9 @@ class Game{
     const wishX = (forward.x*-mz + right.x*mx);
     const wishZ = (forward.z*-mz + right.z*mx);
 
-    this.vel.x = wishX*speed*sprint;
-    this.vel.z = wishZ*speed*sprint;
+    const slide = this._iceSlide(delta, wishX*speed*sprint, wishZ*speed*sprint, len>0, inW);   // ice: eased, not snapped (plain ground returns the keys' velocity unchanged)
+    this.vel.x = slide[0];
+    this.vel.z = slide[1];
     if(this._kb && (this._kb.x || this._kb.z)){
       this.vel.x += this._kb.x; this.vel.z += this._kb.z;
       const f = Math.max(0, 1 - 7*delta);
@@ -15722,6 +15756,7 @@ class Game{
       if(this.vel.y < -40) this.vel.y=-40;
     }
     this.collideAndMove(delta);
+    this._iceBump(px, pz, delta);
     this.animT += delta*(len>0?8:4);
   }
 
@@ -16264,7 +16299,7 @@ class Game{
         if(d.vel.y < 0){ d.grounded = true; d.pos.y = Math.floor(ny-0.15) + 1.15; }
         d.vel.y = 0;
       } else d.pos.y = ny;
-      if(d.grounded){ const f = Math.max(0, 1-10*delta); d.vel.x *= f; d.vel.z *= f; }
+      if(d.grounded){ const f = Math.max(0, 1-(this._isIceAt(d.pos.x, d.pos.y-0.5, d.pos.z) ? 0.6 : 10)*delta); d.vel.x *= f; d.vel.z *= f; }   // items slide on ice
       d.sprite.position.set(d.pos.x, d.pos.y + 0.22 + (d.grounded ? Math.sin(d.age*3)*0.05 : 0), d.pos.z);
       if(!this.dead && d.age >= d.delay && dist2 < 2.25){
         if(this._invRoom(d.id) <= 0){ d.magnet = false; continue; } // stack is full: it stays on the ground
@@ -21612,6 +21647,8 @@ function openUpgrades(g){
    ONLINE    the client that causes a change simulates it and syncs the results (same rule as sand / leaf decay). Blocks that
              arrive from other players (_noFall set) never start a simulation here.
    QUASI     pistons are also powered by whatever would power the block above them (QUASI = false turns it off).
+   PISTONS   push up to 12 blocks, sticky pulls one block or one extended piston unit. Blocked powered pistons are remembered and retry every
+             4 ticks (PATIENT), and a head or pushed block flings the player / mobs / dropped items it shoves (LAUNCH, both not in vanilla).
    LIMITS    no container reading for comparators, no entity pushing except the player and the local mobs, pistons move 12 blocks, TNT does not break
              chests / furnaces / beds / doors. Sticky piston, comparator, observer, TNT and sensor recipes use stand-in items
              (this game has no slime, quartz or gunpowder): see RS_RECIPES below, one line each. ---- */
@@ -21625,6 +21662,9 @@ function openUpgrades(g){
   const PASSES = 10;               // evaluate -> solve rounds per game tick (stops runaway zero-delay loops)
   const FRAME_MS = 7;              // soft time cap for all redstone work in one frame
   const PUSH_LIMIT = 12;           // blocks one piston moves
+  const LAUNCH = true;             // pistons also fling what they shove: the player, mobs, dropped items (not in vanilla)
+  const LAUNCH_UP = 8.5, LAUNCH_SIDE = 8;   // upward speed (a jump is 8.0) / sideways knockback speed
+  const STUCK_RETRY = 4, STUCK_MAX = 512;   // a blocked powered piston retries every STUCK_RETRY ticks; at most STUCK_MAX are remembered
   const SCAN_PER_TICK = 2;         // new chunks scanned per game tick
   const QUASI = true;              // pistons also feel power aimed at the block above them (vanilla quasi-connectivity)
   const PISTON_FACES_PLAYER = true;// like vanilla: the pad of a placed piston / observer eye points at you
@@ -21635,11 +21675,11 @@ function openUpgrades(g){
   // ---------- state ----------
   const E = { g:null, w:null, gt:0, acc:0, live:false, applying:false, rebuilds:0, warned:false,
               evals:new Set(), sched:new Map(), dirtyDust:new Set(), pollers:new Set(), waiting:new Set(),
-              memo:new Map(), sens:new Map(), scanned:new WeakSet(), pistons:false };
+              memo:new Map(), sens:new Map(), scanned:new WeakSet(), pistons:false, stuck:new Set() };
   const bindWorld = (w)=>{
     E.w = w; E.live = false; E.gt = 0; E.acc = 0; E.applying = false;
     E.evals = new Set(); E.sched = new Map(); E.dirtyDust = new Set(); E.pollers = new Set(); E.waiting = new Set();
-    E.memo = new Map(); E.sens = new Map(); E.scanned = new WeakSet(); E.pistons = false;
+    E.memo = new Map(); E.sens = new Map(); E.scanned = new WeakSet(); E.pistons = false; E.stuck = new Set();
   };
 
   // ---------- cell keys: one finite number per cell ----------
@@ -21980,6 +22020,13 @@ function openUpgrades(g){
   }
 
   // ---------- pistons ----------
+  // v2. The rules, in one place:
+  //   PUSH     an extending piston pushes the line of blocks in front of it, up to PUSH_LIMIT. The line has to end in air or a soft cell (water,
+  //            plants, redstone parts), which is destroyed. An immovable block in the line, or a line that is too long, stops the piston.
+  //   PULL     a retracting sticky piston pulls the one block (or the one extended piston unit) touching its head, unless that cell is soft or immovable.
+  //   PATIENT  (not in vanilla) a powered piston that was blocked is remembered and retries every STUCK_RETRY ticks, so clearing a block anywhere
+  //            along its line lets it fire, not only a change right next to the piston.
+  //   LAUNCH   (not in vanilla) whatever a head or a pushed block shoves (the player, a mob, a dropped item) is also flung: up, or sideways.
   function movable(id){
     const d = BLOCKS[id]; if(!d) return false;
     if(d.unbreakable || d.isChest || d.isFurnace || d.bedPart || d.doorHalf) return false;
@@ -22006,6 +22053,10 @@ function openUpgrades(g){
       if(p.x+w > c[0] && p.x-w < c[0]+1 && p.y+h > c[1] && p.y < c[1]+1 && p.z+w > c[2] && p.z-w < c[2]+1){
         p.x += F[0]*1.02; p.y += F[1]*1.02; p.z += F[2]*1.02;
         if(F[1] > 0 && g.vel) g.vel.y = Math.max(g.vel.y, 0);
+        if(LAUNCH && g.vel){
+          if(F[1] > 0) g.vel.y = Math.max(g.vel.y, LAUNCH_UP);
+          else { const kb = (g._kb = g._kb || { x:0, z:0 }); kb.x += F[0]*LAUNCH_SIDE; kb.z += F[2]*LAUNCH_SIDE; }
+        }
         break;
       }
     }
@@ -22035,7 +22086,30 @@ function openUpgrades(g){
       if(pushed){
         if(m.group) m.group.position.copy(m.pos);
         if(F[1] > 0) m.vy = Math.max(m.vy || 0, 0);   // do not sink back into the block that just lifted it
+        if(LAUNCH){
+          if(F[1] > 0) m.vy = Math.max(m.vy || 0, LAUNCH_UP);
+          else if(m.kx !== undefined){ m.kx += F[0]*LAUNCH_SIDE*0.7; m.kz += F[2]*LAUNCH_SIDE*0.7; }
+        }
       }
+    }
+  }
+  // Dropped items inside a cell the piston just filled are carried out past the end of the pushed run (or onto its top when something solid is
+  // there) and flung a little.
+  function shoveDrops(cells, F){
+    const g = E.g; if(!g || !g.drops || !g.drops.length || typeof g.isSolidAt !== 'function') return;
+    const inRun = (p)=> cells.some(c=> Math.floor(p.x) === c[0] && Math.floor(p.y) === c[1] && Math.floor(p.z) === c[2]);
+    for(const d of g.drops){
+      if(!d || !d.pos || !Number.isFinite(d.pos.x + d.pos.y + d.pos.z) || !inRun(d.pos)) continue;
+      const ox = d.pos.x, oy = d.pos.y, oz = d.pos.z;
+      for(let n = 0; n <= PUSH_LIMIT + 2 && inRun(d.pos); n++){ d.pos.x += F[0]; d.pos.y += F[1]; d.pos.z += F[2]; }
+      if(inRun(d.pos) || g.isSolidAt(d.pos.x, d.pos.y, d.pos.z)){   // no room past the run: sit on top of it instead
+        const top = Math.max(...cells.filter(c=> Math.floor(ox) === c[0] && Math.floor(oz) === c[2]).map(c=> c[1] + 1), Math.floor(oy) + 1);
+        d.pos.x = ox; d.pos.y = top + 0.2; d.pos.z = oz;
+      } else if(LAUNCH && d.vel){
+        d.vel.x += F[0]*4; d.vel.y += F[1]*4 + (F[1] === 0 ? 1.5 : 0); d.vel.z += F[2]*4;
+      }
+      d.grounded = false;
+      if(d.sprite && d.sprite.position && d.sprite.position.copy) d.sprite.position.copy(d.pos);
     }
   }
   function pistonExtend(x,y,z,r){
@@ -22053,6 +22127,7 @@ function openUpgrades(g){
     rsSet(x,y,z, RS.piston(r.sticky, r.s, true));
     shovePlayer(moved, F);
     shoveMobs(moved, F);
+    shoveDrops(moved, F);
     sfxPiston(x,y,z);
     return true;
   }
@@ -22087,6 +22162,21 @@ function openUpgrades(g){
       }
     }
     sfxPiston(x,y,z);
+  }
+  // one piston decides what to do with its power state: extends, retracts, or (blocked) is remembered for the patient retry
+  function pistonAct(k, x,y,z, r){
+    const want = pistonPowered(x,y,z,r.s);
+    if(want && !r.ext){ if(pistonExtend(x,y,z,r)) E.stuck.delete(k); else if(E.stuck.size < STUCK_MAX) E.stuck.add(k); }
+    else { E.stuck.delete(k); if(!want && r.ext) pistonRetract(x,y,z,r); }
+  }
+  function retryStuck(){
+    for(const k of Array.from(E.stuck)){
+      const c = unkey(k), x = c[0], y = c[1], z = c[2], r = R_(at(x,y,z));
+      if(!r || r.k !== 'piston' || r.ext){ E.stuck.delete(k); continue; }
+      if(!ready(x,y,z)) continue;
+      if(!pistonPowered(x,y,z,r.s)){ E.stuck.delete(k); continue; }
+      if(pushPlan(x,y,z,r.s)) sched(k, E.gt + 1);
+    }
   }
 
   // ---------- daylight ----------
@@ -22226,12 +22316,7 @@ function openUpgrades(g){
         if(!r.powered){ rsSet(x,y,z, RS.observer(r.s, true)); sched(k, E.gt + 2); }
         else rsSet(x,y,z, RS.observer(r.s, false));
         break;
-      case 'piston': {
-        const want = pistonPowered(x,y,z,r.s);
-        if(want && !r.ext) pistonExtend(x,y,z,r);
-        else if(!want && r.ext) pistonRetract(x,y,z,r);
-        break;
-      }
+      case 'piston': pistonAct(k, x,y,z, r); break;
       case 'tnt': explode(x,y,z,4); break;
     }
   }
@@ -22273,6 +22358,7 @@ function openUpgrades(g){
     if(E.gt % 1200 === 0){ for(const k of E.memo.keys()){ const c = unkey(k); if(!MASK[at(c[0],c[1],c[2])]) E.memo.delete(k); } }
     scanChunks();
     if(!E.live) return;
+    if(E.stuck.size && E.gt % STUCK_RETRY === 0) retryStuck();
     if(E.sched.size){
       const due = [];
       for(const [k, t] of E.sched) if(t <= E.gt) due.push(k);
@@ -22439,6 +22525,24 @@ function openUpgrades(g){
     if(small) RECIPES_2x2.push(r.shapeless ? r : { pattern:[r.pattern[0].slice(0,2), r.pattern[1].slice(0,2)], out:r.out });
   }
 
+  // Console helper: REDSTONE.explain(x, y, z) says what the redstone part in that cell reads from each neighbour, and why.
+  RS.explain = function(x,y,z){
+    if(!E.w){ console.log('Redstone: the engine has not started yet (no world bound)'); return null; }
+    const NAMES = ['down','up','-x','+x','-z','+z'], id = at(x,y,z), r = R_(id);
+    const info = { cell:[x,y,z], id, part:r ? r.k : null, neighbours:[] };
+    if(!r){ console.log('Redstone: no redstone part at', x, y, z, '(block id ' + id + ')'); return info; }
+    for(let d = 0; d < 6; d++){
+      const v = D6[d], nx = x+v[0], ny = y+v[1], nz = z+v[2], nid = at(nx,ny,nz), nd = BLOCKS[nid], nr = R_(nid);
+      info.neighbours.push({ side:NAMES[d], cell:[nx,ny,nz], id:nid, name:nd ? nd.name : 'air', part:nr ? nr.k : null,
+        conductor:isCond(nid), signalToHere:sigTo(nx,ny,nz, OPP[d], false), strongInto:isCond(nid) ? strongInto(nx,ny,nz,false) : 0 });
+    }
+    if(r.k === 'repeater'){ info.backInput = diodeInput(x,y,z,r.f); info.locked = repLocked(x,y,z,r); info.powered = r.powered; info.delay = r.delay + 1; info.facing = NAMES[H4D[r.f]]; }
+    if(r.k === 'piston'){ info.wantsPower = pistonPowered(x,y,z,r.s); info.extended = r.ext; info.sticky = r.sticky; info.facing = NAMES[r.s]; info.blocked = !r.ext && !pushPlan(x,y,z,r.s); info.remembered = E.stuck.has(key(x,y,z)); }
+    if(r.k === 'dust') info.level = r.lvl;
+    console.table(info.neighbours.map(n => ({ side:n.side, name:n.name, part:n.part, conductor:n.conductor, signalToHere:n.signalToHere, strongInto:n.strongInto })));
+    console.log('Redstone ' + info.part + ' @', x, y, z, info);
+    return info;
+  };
   RS.engine = E;   // for the console: REDSTONE.engine.gt, .sched, .evals ...
 })();
 /* ---- REDSTONE (engine) end ---- */
