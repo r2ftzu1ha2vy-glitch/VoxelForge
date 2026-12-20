@@ -3364,11 +3364,28 @@ const REDSTONE = (function(){
   };
   TP.rs_piston_back = (ctx, seed)=> paintNoise(ctx, '#7a7a80', seed, {variance:10});
   TP.rs_piston_arm = (ctx, seed)=> { paintNoise(ctx, '#a98550', seed, {variance:10}); ctx.fillStyle = '#7a5a30'; ctx.fillRect(0, 7, 16, 2); };
-  TP.rs_note = (ctx, seed)=>{
+  // Note block art: one tile per pitch 0..24. Pitch 0 is F-sharp, which is what the 185 Hz base of sfxNote is (F#3), so pitch n is
+  // NOTE_NAMES[n % 12]. The number is the octave counted from the lowest note: 1 = pitches 0-11, 2 = 12-23, 3 = pitch 24 (the top F#).
+  const NOTE_NAMES = ['F#', 'G', 'G#', 'A', 'A#', 'B', 'C', 'C#', 'D', 'D#', 'E', 'F'];
+  const GLYPH3x5 = {   // 3 wide, 5 tall, one string of 3 bits per row
+    A:['010','101','111','101','101'], B:['110','101','110','101','110'], C:['011','100','100','100','011'],
+    D:['110','101','101','101','110'], E:['111','100','110','100','111'], F:['111','100','110','100','100'],
+    G:['011','100','101','101','011'], '#':['101','111','101','111','101'],
+    1:['010','110','010','010','111'], 2:['110','001','010','100','111'], 3:['110','001','010','001','110'],
+  };
+  const noteGlyph = (ctx, ch, x, y, k)=>{ GLYPH3x5[ch].forEach((row, j)=>{ for(let i = 0; i < 3; i++) if(row[i] === '1') ctx.fillRect(x + i*k, y + j*k, k, k); }); };
+  const noteTile = (n)=> (ctx, seed)=>{
+    const name = NOTE_NAMES[n % 12], oct = 1 + Math.floor(n / 12);
     paintNoise(ctx, '#8a6136', seed, {variance:12});
     ctx.fillStyle = '#5a3f22'; for(const a of [0,15]){ ctx.fillRect(a,0,1,16); ctx.fillRect(0,a,16,1); }
-    ctx.fillStyle = '#e8e0d0'; ctx.fillRect(6, 3, 2, 8); ctx.fillRect(7, 3, 5, 2); ctx.fillRect(4, 10, 4, 3);
+    // the letter is drawn at 2x with a drop shadow; the sharp sign and octave number are 1x and flat, so they stay readable
+    ctx.fillStyle = '#3a2713'; noteGlyph(ctx, name[0], 3, 4, 2);
+    ctx.fillStyle = '#f1e9d6'; noteGlyph(ctx, name[0], 2, 3, 2);
+    ctx.fillStyle = '#f1e9d6'; if(name.length > 1) noteGlyph(ctx, '#', 10, 3, 1);
+    ctx.fillStyle = '#ffd98a'; noteGlyph(ctx, oct, 10, 9, 1);
   };
+  for(let n = 0; n < 25; n++) TP['rs_note_' + n] = noteTile(n);
+  TP.rs_note = TP.rs_note_0;   // kept so any saved skin / old reference to the painter name still resolves
   TP.rs_sensor_top = (ctx, seed)=>{
     paintNoise(ctx, '#7aa2c4', seed, {variance:10});
     ctx.fillStyle = '#e8c84a'; ctx.fillRect(6, 6, 4, 4); ctx.fillStyle = '#fff2a8'; ctx.fillRect(7, 7, 2, 2);
@@ -3596,9 +3613,9 @@ const REDSTONE = (function(){
   // ---------- note block ----------
   for(let n = 0; n < 25; n++){
     const id = ID.NOTE + n;
-    const d = { id, name:'note_block', tex:{all:'rs_note'}, hardness:0.8, tool:'axe', dropId:ID.NOTE, transparent:false, solid:true, rs:{ k:'note', pitch:n } };
-    if(n) d.texFrom = ID.NOTE;
-    register(id, d, n === 0);
+    const d = { id, name:'note_block', tex:{all:'rs_note_' + n}, hardness:0.8, tool:'axe', dropId:ID.NOTE, transparent:false, solid:true, rs:{ k:'note', pitch:n } };
+    register(id, d, n === 0);   // every pitch owns its tile (no texFrom); only pitch 0 is listed in the palette
+    if(n > 0) SLOT_FILES.push(d.slotMap.all);   // hidden pitches are still skinnable: assets/blocks/<id>_all.png
     if(n === 0) d.rsGroup = true;
   }
 
@@ -15057,7 +15074,7 @@ class Game{
         }
         if(m.wandering){ face = m.wanderYaw; speed = 1.1; }
       }
-      const size = m.kind==='cow' ? [0.4, 1.3] : [0.3, 0.9];
+      const size = this._mobSize(m);
       const ax0 = m.pos.x, az0 = m.pos.z;
       this._moveAnimal(m, -Math.sin(face), -Math.cos(face), speed, dt, size[0], size[1]);
       if(speed > 0){ let dyaw = face - m.yaw; dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw)); m.yaw += dyaw*Math.min(1, dt*10); }
@@ -15133,6 +15150,8 @@ class Game{
   }
   // Shared walk + gravity step for passive animals: real block collision, so they stand on whatever is
   // actually there (hills, water edges, things you built) instead of following the terrain-height formula.
+  // [half width, height] of a mob's body. Zombies use the 0.3 / 1.8 defaults of the _mob* collision helpers.
+  _mobSize(m){ return m.kind === 'cow' ? [0.4, 1.3] : m.kind === 'zombie' ? [0.3, 1.8] : [0.3, 0.9]; }
   _moveAnimal(m, wishX, wishZ, speed, dt, r, h){
     if(m.vy === undefined){ m.vy = 0; m.onGround = false; }
     const feetId = this.world.getBlock(Math.floor(m.pos.x), Math.floor(m.pos.y+0.2), Math.floor(m.pos.z));
@@ -21593,7 +21612,7 @@ function openUpgrades(g){
    ONLINE    the client that causes a change simulates it and syncs the results (same rule as sand / leaf decay). Blocks that
              arrive from other players (_noFall set) never start a simulation here.
    QUASI     pistons are also powered by whatever would power the block above them (QUASI = false turns it off).
-   LIMITS    no container reading for comparators, no entity pushing except the player, pistons move 12 blocks, TNT does not break
+   LIMITS    no container reading for comparators, no entity pushing except the player and the local mobs, pistons move 12 blocks, TNT does not break
              chests / furnaces / beds / doors. Sticky piston, comparator, observer, TNT and sensor recipes use stand-in items
              (this game has no slime, quartz or gunpowder): see RS_RECIPES below, one line each. ---- */
 (function(){
@@ -21991,6 +22010,34 @@ function openUpgrades(g){
       }
     }
   }
+  // Local mobs (cows, pigs, zombies) are pushed like the player: a mob whose body overlaps a cell the piston just filled is moved out of
+  // it along the push direction. If something solid is right behind it, it is lifted onto the top of the pushed block instead, and if
+  // that is blocked too it stays put. Downward pushes are skipped, like the player's. Remote players' mobs are ghosts: their own client pushes them.
+  function shoveMobs(cells, F){
+    const g = E.g; if(!g || F[1] < 0 || !g._mobSize) return;
+    for(const m of (g.animals || []).concat(g.hostiles || [])){
+      if(!m.pos || !Number.isFinite(m.pos.x + m.pos.y + m.pos.z) || !g._mobReady(m.pos.x, m.pos.y, m.pos.z)) continue;
+      const [r, h] = g._mobSize(m);
+      let pushed = false;
+      for(let pass = 0; pass <= PUSH_LIMIT + 1; pass++){   // one move clears every cell the body overlaps; a pass repeats if that lands it in the next filled cell
+        const hit = cells.filter(c=> m.pos.x+r > c[0] && m.pos.x-r < c[0]+1 && m.pos.y+h > c[1] && m.pos.y < c[1]+1 && m.pos.z+r > c[2] && m.pos.z-r < c[2]+1);
+        if(!hit.length) break;
+        let nx = m.pos.x, ny = m.pos.y, nz = m.pos.z;
+        if(F[0]) nx = F[0] > 0 ? Math.max(...hit.map(c=> c[0] + 1 + r + 0.001)) : Math.min(...hit.map(c=> c[0] - r - 0.001));
+        else if(F[2]) nz = F[2] > 0 ? Math.max(...hit.map(c=> c[2] + 1 + r + 0.001)) : Math.min(...hit.map(c=> c[2] - r - 0.001));
+        else ny = Math.max(...hit.map(c=> c[1] + 1));
+        const top = Math.max(...hit.map(c=> c[1] + 1));
+        let free = !g._mobBodyBlocked(nx, ny, nz, r, h);
+        if(!free && F[1] === 0){ nx = m.pos.x; nz = m.pos.z; ny = top; free = !g._mobBodyBlocked(nx, ny, nz, r, h); }
+        if(!free) break;
+        m.pos.set(nx, ny, nz); pushed = true;
+      }
+      if(pushed){
+        if(m.group) m.group.position.copy(m.pos);
+        if(F[1] > 0) m.vy = Math.max(m.vy || 0, 0);   // do not sink back into the block that just lifted it
+      }
+    }
+  }
   function pistonExtend(x,y,z,r){
     const plan = pushPlan(x,y,z,r.s); if(!plan) return false;
     const F = D6[r.s], moved = [];
@@ -22005,6 +22052,7 @@ function openUpgrades(g){
     moved.push([x+F[0], y+F[1], z+F[2]]);
     rsSet(x,y,z, RS.piston(r.sticky, r.s, true));
     shovePlayer(moved, F);
+    shoveMobs(moved, F);
     sfxPiston(x,y,z);
     return true;
   }
