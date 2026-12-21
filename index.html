@@ -3717,7 +3717,7 @@ const JUKEBOX = (function(){
        center = optional item id: adds a recipe of 8 coal around that item. Without it the disc is creative-inventory only.
      Example:  { name:'Midnight_Rain', file:'Midnight_Rain.mp3', title:'Midnight Rain', color:'#5a6fd6', center:115 },
      Free ids allow at most MAX_CUSTOM_DISCS entries. A bad entry keeps its slot (so later ids never shift) but stays silent; the reason is in the console. */
-  const DISC_DIRS = ['assets/discs/', 'assets/music/', 'assets/Music/', 'assets/Sounds/'];
+  const DISC_DIRS = ['assets/music/discs/'];
   const MAX_CUSTOM_DISCS = 64;
   const CUSTOM_DISCS = [
   ];
@@ -3789,25 +3789,28 @@ Object.getOwnPropertyNames(BLOCKS).map(Number).filter(id=>BLOCKS[id] && BLOCKS[i
    Ids are stored in worlds and Firebase and must never change or be reused. Blocks and items share ALL_DEFS, so both live in one range.
    Free range found by scanning the whole file: nothing above 7172 is used anywhere (farming and jukebox end there). Chosen: 7200-7299.
      Blocks: 7200 brass_sand   7201 cog_stone   7202 gear_block   7203 copper_ore   7204 copper_block
-             7205 cut_copper   7206 copper_glass   7207 steam_vent   7208 brass_block
-     Items:  7220 raw_copper   7221 copper_ingot   7222 clockwork_gear
-     Free for later: 7209-7219, 7223-7299.
+             7205 cut_copper   7206 copper_glass   7207 steam_vent   7208 brass_block   7209 brass_lamp
+     Items:  7220 raw_copper   7221 copper_ingot   7222 clockwork_gear   7223 brass_ingot
+     Free for later: 7210-7219, 7224-7299.
    The dimension is a REGION of the same world (x from DIM.MIN_X to DIM.MAX_X), not a second world: every x_y_z keyed system
    (blockDiffs, Firebase blocks, chests, furnaces, carvings) then works unchanged. Overworld x maps to x + DIM.OFFSET_X.
    Everything here is data and pure functions; the behaviour (portal use, sky, vents, hooks) is in the CLOCKWORK DUNES (behaviour) script. */
 const CLOCKWORK = (function(){
   const ID = {
     BRASS_SAND:7200, COG_STONE:7201, GEAR_BLOCK:7202, COPPER_ORE:7203, COPPER_BLOCK:7204,
-    CUT_COPPER:7205, COPPER_GLASS:7206, STEAM_VENT:7207, BRASS_BLOCK:7208,
-    RAW_COPPER:7220, COPPER_INGOT:7221, CLOCKWORK_GEAR:7222
+    CUT_COPPER:7205, COPPER_GLASS:7206, STEAM_VENT:7207, BRASS_BLOCK:7208, BRASS_LAMP:7209, CHRONO_CRYSTAL:7210, SPRING_PAD:7211, RIVET_PLATE:7212, BRASS_GRATE:7213, COPPER_PIPE:7214, CLOCK_TILE:7215, MENDING_COG:7216, SHOCK_COIL:7217, STEAM_CUSHION:7218,
+    RAW_COPPER:7220, COPPER_INGOT:7221, CLOCKWORK_GEAR:7222, BRASS_INGOT:7223
   };
   const DIM = { OFFSET_X:2000000, MIN_X:1500000, MAX_X:2500000, ENTRY_LIMIT:490000 };
-  // Swappable in one place: what opens the portal. exitNeedsKey=false lets an empty hand leave from the dunes side.
-  const PORTAL = { keyItem:ID.CLOCKWORK_GEAR, frameBlock:ID.COPPER_BLOCK, exitNeedsKey:false, frameW:4, frameH:5 };
+  // Swappable in one place: what opens the portal. frameBlock = overworld entry frame (42 = stone_bricks: cheap, and copper only exists inside the dunes),
+  // exitFrameBlock = frames inside the dunes (the stamped waygate and any frame you build there). exitNeedsKey=false lets an empty hand leave from the dunes side.
+  // consumeKeyOnEnter=true would use up one key item per trip into the dunes (never in creative, never when leaving).
+  const PORTAL = { keyItem:ID.CLOCKWORK_GEAR, frameBlock:42, exitFrameBlock:ID.COPPER_BLOCK, exitNeedsKey:false, consumeKeyOnEnter:false, frameW:4, frameH:5 };
   const TERRAIN = {
     baseY:40, sandDepth:3,
     ruinCell:40, ruinChance:0.45, ruinHalf:4, ruinFlatMargin:2, wallH:4,
     ventCell:24, ventChance:0.30,
+    towerCell:96, towerChance:0.30, towerHalf:2, towerFlat:2, towerLevel:7,
     oreThreshold:0.89
   };
   const T = TERRAIN;
@@ -3886,6 +3889,13 @@ const CLOCKWORK = (function(){
     TP.cw_cog_stone(ctx, seed);
     ctx.fillStyle = '#b8873a'; ctx.fillRect(0,0,16,2);
   };
+  TP.cw_brass_lamp = (ctx, seed)=>{
+    paintNoise(ctx, '#d6a93c', seed, { variance:6 });
+    ctx.fillStyle = '#9c7424'; ctx.fillRect(0,0,16,2); ctx.fillRect(0,14,16,2); ctx.fillRect(0,0,2,16); ctx.fillRect(14,0,2,16);
+    ctx.fillStyle = '#ffd77a'; ctx.fillRect(3,3,10,10);
+    ctx.fillStyle = '#fff2c0'; ctx.fillRect(5,5,6,6);
+    ctx.fillStyle = '#9c7424'; ctx.fillRect(7,3,2,10); ctx.fillRect(3,7,10,2);
+  };
   TP.cw_brass_block = (ctx, seed)=>{
     paintNoise(ctx, '#d6a93c', seed, { variance:8, speckleChance:0.05, speckleColor:'#f0cf6e', speckleVariance:14 });
     ctx.fillStyle = '#f0cf6e'; ctx.fillRect(0,0,16,1); ctx.fillRect(0,0,1,16);
@@ -3906,6 +3916,49 @@ const CLOCKWORK = (function(){
   addBlock(ID.COPPER_GLASS, { name:'copper_glass', tex:{ all:'stained_glass_copper' }, hardness:0.3, transparent:true });
   addBlock(ID.STEAM_VENT,   { name:'steam_vent',   tex:{ top:'cw_steam_vent_top', side:'cw_steam_vent_side', bottom:'cw_cog_stone' }, hardness:1.5, tool:'pickaxe', steamVent:true });
   addBlock(ID.BRASS_BLOCK,  { name:'brass_block',  tex:{ all:'cw_brass_block' }, hardness:3.0, tool:'pickaxe' });
+  addBlock(ID.BRASS_LAMP,   { name:'brass_lamp',   tex:{ all:'cw_brass_lamp' }, hardness:1.0, tool:'pickaxe', light:14, glows:true });
+  TP.cw_chrono = (ctx, seed)=>{
+    paintNoise(ctx, '#2fb8b0', seed, { variance:26, speckleChance:0.2, speckleColor:'#d8fff6', speckleVariance:20 });
+  };
+  TP.cw_spring = (ctx, seed)=>{
+    paintNoise(ctx, '#8a5a24', seed, { variance:10 });
+    ctx.strokeStyle = '#7ff0e0';
+    for(const r of [2,5]) ctx.strokeRect(7.5-r, 7.5-r, r*2+1, r*2+1);
+  };
+  addBlock(ID.CHRONO_CRYSTAL, { name:'chrono_crystal', tex:{ all:'cw_chrono' }, hardness:2.5, tool:'pickaxe', minTier:1, light:11, glows:true });
+  addBlock(ID.SPRING_PAD,     { name:'spring_pad',     tex:{ all:'cw_spring' }, hardness:1.5, tool:'pickaxe' });
+  TP.cw_rivet = (ctx, seed)=>{
+    paintNoise(ctx, '#a67c35', seed, { variance:9 });
+    ctx.fillStyle = '#e8cd7a';
+    for(const x of [2,12]) for(const y of [2,12]) ctx.fillRect(x, y, 2, 2);
+  };
+  TP.cw_grate = (ctx, seed)=>{
+    paintNoise(ctx, '#8d6a2c', seed, { variance:8 });
+    for(let x=2; x<14; x+=4) for(let y=2; y<14; y+=4) ctx.clearRect(x, y, 2, 2);
+  };
+  TP.cw_pipe = (ctx, seed)=>{
+    paintNoise(ctx, '#6b3d24', seed, { variance:8 });
+    ctx.fillStyle = '#c4713f'; ctx.fillRect(3,0,10,16);
+    ctx.fillStyle = '#eaa06a'; ctx.fillRect(5,0,2,16);
+    ctx.fillStyle = '#7a4527'; ctx.fillRect(2,2,12,2); ctx.fillRect(2,12,12,2);
+  };
+  TP.cw_clock_tile = (ctx, seed)=>{
+    paintNoise(ctx, '#e6d6ac', seed, { variance:7 });
+    ctx.fillStyle = '#5a3d1e';
+    for(const [x,y] of [[7,1],[7,13],[1,7],[13,7]]) ctx.fillRect(x, y, 2, 2);
+    ctx.fillRect(7,4,2,5); ctx.fillRect(9,7,3,2);
+  };
+  addBlock(ID.RIVET_PLATE, { name:'rivet_plate', tex:{ all:'cw_rivet' },      hardness:3.0, tool:'pickaxe' });
+  addBlock(ID.BRASS_GRATE, { name:'brass_grate', tex:{ all:'cw_grate' },      hardness:2.0, tool:'pickaxe', transparent:true });
+  addBlock(ID.COPPER_PIPE, { name:'copper_pipe', tex:{ all:'cw_pipe' },       hardness:2.0, tool:'pickaxe' });
+  addBlock(ID.CLOCK_TILE,  { name:'clock_tile',  tex:{ all:'cw_clock_tile' }, hardness:1.5, tool:'pickaxe' });
+  const pad = (base, mark, draw)=> (ctx, seed)=>{ paintNoise(ctx, base, seed, { variance:9 }); ctx.fillStyle = mark; draw(ctx); };
+  TP.cw_mend = pad('#5d6b4a', '#b8f090', c=>{ c.fillRect(6,3,4,10); c.fillRect(3,6,10,4); });
+  TP.cw_shock = pad('#3a3550', '#8fe8ff', c=>{ for(const y of [2,6,10]) c.fillRect(2,y,12,2); c.fillRect(7,13,2,2); });
+  TP.cw_cushion = pad('#8c4b3a', '#e8c9a0', c=>{ for(const x of [2,7,12]) c.fillRect(x,2,2,12); });
+  addBlock(ID.MENDING_COG,   { name:'mending_cog',   tex:{ all:'cw_mend' },    hardness:2.0, tool:'pickaxe' });
+  addBlock(ID.SHOCK_COIL,    { name:'shock_coil',    tex:{ all:'cw_shock' },   hardness:2.0, tool:'pickaxe', light:7, glows:true });
+  addBlock(ID.STEAM_CUSHION, { name:'steam_cushion', tex:{ all:'cw_cushion' }, hardness:1.0, tool:'pickaxe' });
   function addItem(id, name, extra){
     const d = Object.assign({ id, name, isItem:true, icon:name }, extra || {});
     ITEMS[id] = d; ALL_DEFS[id] = d;
@@ -3913,11 +3966,12 @@ const CLOCKWORK = (function(){
   addItem(ID.RAW_COPPER, 'raw_copper');
   addItem(ID.COPPER_INGOT, 'copper_ingot');
   addItem(ID.CLOCKWORK_GEAR, 'clockwork_gear', { portalKey:true });
+  addItem(ID.BRASS_INGOT, 'brass_ingot');
 
   // inventory tabs (glass goes to Glass by name; the rest of the blocks land in Building)
   INV_NATURE_TERRAIN.add(ID.BRASS_SAND); INV_NATURE_TERRAIN.add(ID.COG_STONE);
   INV_NATURE_ORES.add(ID.COPPER_ORE);
-  INV_UTILITY_BLOCKS.add(ID.STEAM_VENT);
+  INV_UTILITY_BLOCKS.add(ID.STEAM_VENT); INV_UTILITY_BLOCKS.add(ID.BRASS_LAMP);
 
   /* ---------- region and coordinate mapping (pure) ---------- */
   function inDunes(wx){ return wx >= DIM.MIN_X && wx < DIM.MAX_X; }
@@ -3964,13 +4018,181 @@ const CLOCKWORK = (function(){
     if(dx*dx + dz*dz > 9) return false;
     return ihash3(wx, 33, wz, seed + 5304) < 0.55;
   }
+  /* ---------- clockwork towers: 5x5 copper shafts with steam-vent floors (ride the vents up, floor by floor) ---------- */
+  const towerCache = new Map();
+  const towerHoleDz = k => (k & 1) ? -1 : 1;    // the hole in floor k; the vent that reaches it sits in floor k-1 at the same cell
+  function towerForCell(seed, gx, gz){
+    const key = seed + ':' + gx + ',' + gz;
+    let t = towerCache.get(key);
+    if(t !== undefined) return t;
+    t = null;
+    if(ihash3(gx, 40, gz, seed + 5501) < T.towerChance){
+      const span = T.towerCell - 28;
+      const cx = gx*T.towerCell + 14 + Math.floor(ihash3(gx, 41, gz, seed + 5502) * span);
+      const cz = gz*T.towerCell + 14 + Math.floor(ihash3(gx, 42, gz, seed + 5503) * span);
+      let clear = true;
+      for(let ox = Math.floor((cx - 14)/T.ruinCell); ox <= Math.floor((cx + 14)/T.ruinCell); ox++)
+        for(let oz = Math.floor((cz - 14)/T.ruinCell); oz <= Math.floor((cz + 14)/T.ruinCell); oz++){
+          const r = ruinForCell(seed, ox, oz);
+          if(r && Math.abs(r.cx - cx) <= 13 && Math.abs(r.cz - cz) <= 13) clear = false;
+        }
+      if(clear) t = { cx, cz, groundY: baseHeight(seed, cx, cz), levels: 2 + Math.floor(ihash3(gx, 43, gz, seed + 5504) * 2) };
+    }
+    if(towerCache.size > 2000) towerCache.clear();
+    towerCache.set(key, t);
+    return t;
+  }
+  // dx, dz from the tower centre, dy above the ground floor level. Floors sit at dy = level*k (k = 1..levels).
+  function towerBlock(t, dx, dy, dz){
+    const R = T.towerHalf, L = T.towerLevel, K = t.levels, top = L*K, ax = Math.abs(dx), az = Math.abs(dz);
+    if(ax > R || az > R || dy < 0) return 0;
+    if(dy === top + 3) return (ax === R && az === R) ? ID.GEAR_BLOCK : ID.CUT_COPPER;
+    if(dy > top + 3) return 0;
+    if(ax === R || az === R){
+      if(ax === R && az === R) return ID.GEAR_BLOCK;
+      if(dz === -R && dx === 0 && dy < 2) return 0;                          // doorway (leads onto the first vent)
+      if(dy === top + 2 && (dx === 0 || dz === 0)) return ID.BRASS_LAMP;     // beacons on all four sides
+      if((dx === 0 || dz === 0) && dy % L === 3) return ID.COPPER_GLASS;
+      if(dy % L === L - 1) return ID.COPPER_BLOCK;
+      return ID.CUT_COPPER;
+    }
+    // interior 3x3
+    if(dy % L === 0 && dy > 0){
+      const k = dy / L;
+      if(k > K) return 0;
+      if(dx === 0 && dz === towerHoleDz(k)) return 0;
+      if(k < K && dx === 0 && dz === towerHoleDz(k + 1)) return ID.STEAM_VENT;
+      return ID.CUT_COPPER;
+    }
+    if(dy % L === 1 && dx === 0 && dz === 0) return ID.BRASS_LAMP;
+    if(dy === top + 1 && ax === 1 && az === 1) return ID.BRASS_BLOCK;         // the reward on the top floor
+    return 0;
+  }
+  /* ---------- giant half-buried clock dials (pure, seeded) ---------- */
+  const DIAL = { cell:112, chance:0.45, minR:9, maxR:14, maxLean:0.25 };
+  const dialCache = new Map();
+  function dialForCell(seed, gx, gz){
+    const key = seed + ':' + gx + ',' + gz;
+    let c = dialCache.get(key);
+    if(c !== undefined) return c;
+    c = null;
+    const rnd = n => ihash3(gx, n, gz, seed + 5601);
+    if(rnd(50) < DIAL.chance){
+      const span = DIAL.cell - 48;
+      const cx = gx*DIAL.cell + 24 + Math.floor(rnd(51) * span), cz = gz*DIAL.cell + 24 + Math.floor(rnd(52) * span);
+      const R = DIAL.minR + Math.floor(rnd(53) * (DIAL.maxR - DIAL.minR + 1));
+      const reach = R + 6;
+      let clear = true;
+      for(let x = cx - reach; x <= cx + reach; x += 4) for(let z = cz - reach; z <= cz + reach; z += 4){
+        const r = ruinForCell(seed, Math.floor(x/T.ruinCell), Math.floor(z/T.ruinCell));
+        const t = towerForCell(seed, Math.floor(x/T.towerCell), Math.floor(z/T.towerCell));
+        if((r && Math.abs(r.cx - x) <= 6 && Math.abs(r.cz - z) <= 6) || (t && Math.abs(t.cx - x) <= 5 && Math.abs(t.cz - z) <= 5)) clear = false;
+      }
+      if(clear) c = { cx, cz, R, cy: baseHeight(seed, cx, cz) + Math.floor(rnd(54) * 3), axis: rnd(55) < 0.5 ? 0 : 1,
+        lean: (rnd(56)*2 - 1) * DIAL.maxLean, hour: (rnd(57)*2 - 1) * 1.4, minute: rnd(58) * Math.PI * 2 };
+    }
+    if(dialCache.size > 2000) dialCache.clear();
+    dialCache.set(key, c);
+    return c;
+  }
+  // distance from (u,v) to the clock hand that starts at the hub
+  function handDist(u, v, angle, len){
+    const x = Math.sin(angle), y = Math.cos(angle), k = Math.max(0, Math.min(len, u*x + v*y));
+    return Math.hypot(u - x*k, v - y*k);
+  }
+  function dialBlock(c, wx, wy, wz){
+    const u = c.axis === 0 ? wx - c.cx : wz - c.cz, v = wy - c.cy;
+    const w = (c.axis === 0 ? wz - c.cz : wx - c.cx) - Math.round(v * c.lean);
+    const d = Math.hypot(u, v), aw = Math.abs(w), R = c.R;
+    if(aw > 1 || d > R + 1.7) return 0;
+    if(d > R + 0.5) return (w === 0 && Math.cos(Math.atan2(u, v) * 16) > 0.4) ? ID.GEAR_BLOCK : 0;   // cog teeth
+    if(d > R - 1.5) return ID.BRASS_BLOCK;
+    if(w === 0) return ID.CUT_COPPER;
+    if(d < 1.6) return ID.GEAR_BLOCK;
+    if(handDist(u, v, c.hour, R*0.45) < 0.8 || handDist(u, v, c.minute, R*0.7) < 0.6) return ID.COG_STONE;
+    for(let k = 0; k < 12; k++){
+      const a = k * Math.PI / 6;
+      if(Math.hypot(u - Math.sin(a)*(R - 3), v - Math.cos(a)*(R - 3)) < (k % 3 ? 0.75 : 1.2)) return ID.BRASS_LAMP;
+    }
+    return 0;
+  }
+  /* ---------- landmarks (pure, seeded): 0 giant cog, 1 pendulum arch, 2 steam chimney ---------- */
+  const MARK = { cell:72, chance:0.6, reach:10 };
+  const markCache = new Map();
+  function markForCell(seed, gx, gz){
+    const key = seed + ':' + gx + ',' + gz;
+    let m = markCache.get(key);
+    if(m !== undefined) return m;
+    m = null;
+    const rnd = n => ihash3(gx, n, gz, seed + 5701);
+    if(rnd(60) < MARK.chance){
+      const span = MARK.cell - 28;
+      const cx = gx*MARK.cell + 14 + Math.floor(rnd(61)*span), cz = gz*MARK.cell + 14 + Math.floor(rnd(62)*span);
+      let clear = true;
+      for(let x = cx - 12; x <= cx + 12; x += 4) for(let z = cz - 12; z <= cz + 12; z += 4){
+        const r = ruinForCell(seed, Math.floor(x/T.ruinCell), Math.floor(z/T.ruinCell));
+        const t = towerForCell(seed, Math.floor(x/T.towerCell), Math.floor(z/T.towerCell));
+        const c = dialForCell(seed, Math.floor(x/DIAL.cell), Math.floor(z/DIAL.cell));
+        if((r && Math.abs(r.cx-x) <= 5 && Math.abs(r.cz-z) <= 5) || (t && Math.abs(t.cx-x) <= 4 && Math.abs(t.cz-z) <= 4) ||
+           (c && Math.hypot(c.cx-x, c.cz-z) <= c.R)) clear = false;
+      }
+      if(clear) m = { cx, cz, gy: baseHeight(seed, cx, cz), type: Math.floor(rnd(63)*3), axis: rnd(64) < 0.5 ? 0 : 1, size: Math.floor(rnd(65)*4) };
+    }
+    if(markCache.size > 2000) markCache.clear();
+    markCache.set(key, m);
+    return m;
+  }
+  // returns a block id, 0 = leave terrain alone, -1 = carve to air
+  function markBlock(m, wx, wy, wz){
+    const u = m.axis === 0 ? wx - m.cx : wz - m.cz, w = m.axis === 0 ? wz - m.cz : wx - m.cx, v = wy - m.gy;
+    if(m.type === 0){
+      const R = 6 + m.size, c = v - 2, d = Math.hypot(u, c);
+      if(Math.abs(w) > 1 || d > R + 2) return 0;
+      if(d < 1.5) return ID.CHRONO_CRYSTAL;
+      if(d > R) return Math.cos(Math.atan2(u, c)*10) > 0.3 ? ID.COPPER_BLOCK : 0;
+      if(d > R - 2 || d < 3) return ID.COPPER_BLOCK;
+      return (Math.abs(u) < 1 || Math.abs(c) < 1) ? ID.COPPER_PIPE : ID.BRASS_GRATE;
+    }
+    if(m.type === 1){
+      const H = 13 + m.size, au = Math.abs(u);
+      if(v < -3 || v > H + 1) return 0;
+      if(au >= 6 && au <= 7 && Math.abs(w) <= 1) return v % 5 === 4 ? ID.GEAR_BLOCK : ID.COG_STONE;
+      if(v >= H && au <= 7 && w === 0) return ID.RIVET_PLATE;
+      if(w !== 0) return 0;
+      const d = Math.hypot(u, v - 5);
+      if(d < 1) return ID.CHRONO_CRYSTAL;
+      if(d < 3.2) return ID.CLOCK_TILE;
+      return (u === 0 && v > 5 && v < H) ? ID.COPPER_PIPE : 0;
+    }
+    const H = 12 + m.size*2, d = Math.hypot(u, w);
+    if(d > 3.4 || v < -3 || v > H) return 0;
+    if(d > 2.4){
+      if(u === 0 && w < 0 && v >= 0 && v < 2) return -1;          // doorway
+      if(v === H) return (u === 0 || w === 0) ? ID.CHRONO_CRYSTAL : ID.BRASS_BLOCK;
+      return v % 6 === 5 ? ID.RIVET_PLATE : (u === 0 || w === 0) ? ID.COPPER_PIPE : ID.COG_STONE;
+    }
+    if(v === -1) return d < 1 ? ID.STEAM_VENT : ID.CUT_COPPER;
+    return v >= 0 ? -1 : 0;
+  }
   // h = first air block above the ground (blocks with y < h are solid)
   function column(seed, wx, wz){
-    let h = baseHeight(seed, wx, wz), ruin = null;
-    const r = ruinForCell(seed, Math.floor(wx / T.ruinCell), Math.floor(wz / T.ruinCell));
-    const reach = T.ruinHalf + T.ruinFlatMargin;
-    if(r && Math.abs(wx - r.cx) <= reach && Math.abs(wz - r.cz) <= reach){ h = r.groundY; ruin = r; }
-    return { h, ruin, vent: !ruin && ventAt(seed, wx, wz) };
+    let h = baseHeight(seed, wx, wz), ruin = null, tower = null;
+    const t = towerForCell(seed, Math.floor(wx / T.towerCell), Math.floor(wz / T.towerCell));
+    const treach = T.towerHalf + T.towerFlat;
+    if(t && Math.abs(wx - t.cx) <= treach && Math.abs(wz - t.cz) <= treach){ h = t.groundY; tower = t; }
+    else {
+      const r = ruinForCell(seed, Math.floor(wx / T.ruinCell), Math.floor(wz / T.ruinCell));
+      const reach = T.ruinHalf + T.ruinFlatMargin;
+      if(r && Math.abs(wx - r.cx) <= reach && Math.abs(wz - r.cz) <= reach){ h = r.groundY; ruin = r; }
+    }
+    let dial = dialForCell(seed, Math.floor(wx / DIAL.cell), Math.floor(wz / DIAL.cell));
+    if(dial){
+      const u = Math.abs(dial.axis === 0 ? wx - dial.cx : wz - dial.cz), w = Math.abs(dial.axis === 0 ? wz - dial.cz : wx - dial.cx);
+      if(u > dial.R + 2 || w > 6) dial = null;
+    }
+    let mark = markForCell(seed, Math.floor(wx / MARK.cell), Math.floor(wz / MARK.cell));
+    if(mark && (Math.abs(wx - mark.cx) > MARK.reach || Math.abs(wz - mark.cz) > MARK.reach)) mark = null;
+    return { h, ruin, tower, dial, mark, vent: !ruin && !tower && ventAt(seed, wx, wz) };
   }
   function height(seed, wx, wz){ return column(seed, wx, wz).h; }
   function oreAt(seed, wx, wy, wz){ return vnoise3(wx*0.12, wy*0.22, wz*0.12, seed + 5401) > T.oreThreshold; }
@@ -3978,6 +4200,7 @@ const CLOCKWORK = (function(){
   function ruinBlock(r, dx, dy, dz){
     const R = T.ruinHalf, ax = Math.abs(dx), az = Math.abs(dz);
     if(ax > R || az > R || dy < 0) return 0;
+    if(dx === 0 && dz === 0 && dy === 0) return ID.BRASS_LAMP;               // a lit brazier in every ruin
     if(ax === R && az === R){
       const h = r.pillar[(dx < 0 ? 0 : 1) + (dz < 0 ? 0 : 2)];
       return dy < h ? ID.GEAR_BLOCK : 0;
@@ -3998,12 +4221,21 @@ const CLOCKWORK = (function(){
     if(wy < minY) return 0;
     if(wy === minY) return BEDROCK_ID;
     const h = col.h;
+    if(col.dial){ const id = dialBlock(col.dial, wx, wy, wz); if(id) return id; }
+    if(col.mark){ const id = markBlock(col.mark, wx, wy, wz); if(id) return id < 0 ? 0 : id; }
     if(wy < h){
       const depth = h - 1 - wy;
       if(depth === 0){
         if(col.ruin){
           const dx = wx - col.ruin.cx, dz = wz - col.ruin.cz;
           if(Math.abs(dx) <= T.ruinHalf && Math.abs(dz) <= T.ruinHalf) return ((dx + dz) & 1) ? ID.COG_STONE : ID.CUT_COPPER;
+        }
+        if(col.tower){
+          const dx = wx - col.tower.cx, dz = wz - col.tower.cz, R = T.towerHalf;
+          if(Math.abs(dx) <= R && Math.abs(dz) <= R){
+            if(dx === 0 && dz === towerHoleDz(1)) return ID.STEAM_VENT;           // first vent, just inside the doorway
+            return ID.CUT_COPPER;
+          }
         }
         if(col.vent) return ID.STEAM_VENT;
       }
@@ -4012,6 +4244,7 @@ const CLOCKWORK = (function(){
       return ID.COG_STONE;
     }
     if(col.ruin) return ruinBlock(col.ruin, wx - col.ruin.cx, wy - h, wz - col.ruin.cz);
+    if(col.tower) return towerBlock(col.tower, wx - col.tower.cx, wy - h, wz - col.tower.cz);
     return 0;
   }
   function fillChunk(seed, chunk){
@@ -4033,14 +4266,14 @@ const CLOCKWORK = (function(){
     }
     return { ring, inner };
   }
-  // getBlock(x,y,z) -> id, isOpen(id) -> bool. Returns the frame that contains the clicked block, or null.
-  function findPortalFrame(getBlock, isOpen, hx, hy, hz){
+  // getBlock(x,y,z) -> id, isOpen(id) -> bool, frameId = block the ring must be made of. Returns the frame that contains the clicked block, or null.
+  function findPortalFrame(getBlock, isOpen, hx, hy, hz, frameId){
     const W = PORTAL.frameW, H = PORTAL.frameH;
     for(let axis=0; axis<2; axis++) for(let i=0;i<W;i++) for(let j=0;j<H;j++){
       const x0 = axis === 0 ? hx - i : hx, z0 = axis === 0 ? hz : hz - i, y0 = hy - j;
       const cells = frameCells(axis, x0, y0, z0);
       if(!cells.ring.some(c => c[0] === hx && c[1] === hy && c[2] === hz)) continue;
-      if(cells.ring.every(c => getBlock(c[0], c[1], c[2]) === PORTAL.frameBlock) &&
+      if(cells.ring.every(c => getBlock(c[0], c[1], c[2]) === frameId) &&
          cells.inner.every(c => isOpen(getBlock(c[0], c[1], c[2])))) return { axis, x0, y0, z0 };
     }
     return null;
@@ -4054,7 +4287,7 @@ const CLOCKWORK = (function(){
     const gy = column(seed, ax, az).h, edits = [], ringKeys = new Set();
     const cells = frameCells(0, ax - 1, gy, az);
     const put = (x, y, z, id)=>{ if(getBlock(x, y, z) !== id) edits.push([x, y, z, id]); };
-    for(const c of cells.ring){ ringKeys.add(c.join('_')); put(c[0], c[1], c[2], PORTAL.frameBlock); }
+    for(const c of cells.ring){ ringKeys.add(c.join('_')); put(c[0], c[1], c[2], PORTAL.exitFrameBlock); }
     for(let x=ax-3; x<=ax+4; x++) for(let z=az-4; z<=az+4; z++){
       for(let y=gy; y<=gy+6; y++) if(!ringKeys.has(x + '_' + y + '_' + z)) put(x, y, z, 0);
       if(!isSolid(getBlock(x, gy-1, z))) put(x, gy-1, z, ID.COG_STONE);
@@ -4062,9 +4295,10 @@ const CLOCKWORK = (function(){
     return { edits, groundY: gy, arrival: { x: ax + 1.0, y: gy, z: az + 3.0 } };
   }
 
-  return { ID, DIM, PORTAL, TERRAIN, inDunes, chunkInDunes, toDunes, fromDunes, waygateAnchor,
-           baseHeight, column, height, blockAt, fillChunk, ruinBlock,
-           frameCells, findPortalFrame, frameCenter, planWaygate };
+  const SUNRISE_T = 0.04;   // 0 = sun on the horizon, 0.25 = noon
+  return { SUNRISE_T, ID, DIM, PORTAL, TERRAIN, inDunes, chunkInDunes, toDunes, fromDunes, waygateAnchor,
+           baseHeight, column, height, blockAt, fillChunk, ruinBlock, towerForCell, towerBlock, towerHoleDz,
+           frameCells, findPortalFrame, frameCenter, planWaygate, dialForCell, dialBlock, markForCell, markBlock };
 })();
 /* ---- CLOCKWORK DUNES (defs) end ---- */
 
@@ -15607,7 +15841,7 @@ class Game{
           if(hdist > 2.2) m.windup = null;
           else if(m.windup <= 0){
             m.windup = null; m.attackCD = 1.0;
-            if(hdist < 1.7 && Math.abs(dy) < 1.7) this.damage(ZOMBIE_DAMAGE, 'Slain by a zombie');
+            if(hdist < 1.7 && Math.abs(dy) < 1.7) this.damage(ZOMBIE_DAMAGE*(m.dmgMul||1), 'Slain by a zombie');
           }
         }
       } else {
@@ -15626,7 +15860,7 @@ class Game{
       let walkX = 0, walkZ = 0;
       if(speed > 0){
         const st = this._mobSteer(m, wishX, wishZ);
-        if(st){ walkX = st.dx*speed; walkZ = st.dz*speed; if(st.jump && m.onGround) m.vy = 8; }
+        if(st){ walkX = st.dx*speed*(m.speedMul||1); walkZ = st.dz*speed*(m.speedMul||1); if(st.jump && m.onGround) m.vy = 8; }
         else if(m.aggro === false) m.wanderT = 0; // boxed in: pick a new direction
       }
       for(const o of this.hostiles){
@@ -15690,7 +15924,7 @@ class Game{
       const radius = kind==='hostile' ? 0.45 : 0.55;
       for(const m of list){
         for(const hy of heights){
-          const center = m.pos.clone(); center.y += hy;
+          const center = m.pos.clone(); center.y += hy*(m.sizeMul||1);
           const toMob = center.clone().sub(origin);
           const t = toMob.dot(dir);
           if(t<0 || t>bestT) continue;
@@ -18279,7 +18513,8 @@ class Game{
       this.ambient.color.set(0x9fb8d8); // restore the normal sky-blue ambient tint
     }
 
-    const t = this.dayTime;
+    // the Dunes are locked at sunrise; the world clock itself keeps running for everywhere else
+    const t = (WORLD_TYPE === 'default' && CLOCKWORK.inDunes(this.pos.x)) ? CLOCKWORK.SUNRISE_T : this.dayTime;
     // sun angle: full circle over the day, so it's below the horizon at night
     const angle = t*Math.PI*2 - Math.PI/2; // -PI/2 at t=0 (dawn, rising in the east)
     const sunHeight = Math.sin(angle); // -1..1, negative = below horizon
@@ -21143,7 +21378,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
    playback starts on the first tap / click / key press. */
 (function(){
   const TRACKS = [
-    { title:'Little Worlds', file:'Little_Worlds.mp3' },
+    { title:'Little Worlds', file:'Little_Worlds.mp3', alt:'Little Worlds.mp3' },
     { title:'After Glow',    file:'After_glow.mp3' },
     { title:'Relaxing Hill', file:'Relaxing_hill.mp3' },
     { title:'Old Memories',     file:'Old_Memories.mp3' },
@@ -21159,8 +21394,19 @@ window.addEventListener('DOMContentLoaded', ()=>{
     { title:'Crystal Lights',   file:'Crystal_Lights.mp3' },
     { title:'Glass Hallways',   file:'Glass_Hallways.mp3' },
     { title:'Stay A Bit Longer', file:'Stay_A_Bit_Longer.mp3' },
+    { title:'Closer',           file:'Closer.mp3' },
+    { title:'Lost Horizons',    file:'Lost_Horizons.mp3' },
+    { title:'Waves And Caves',  file:'Waves_And_Caves.mp3' },
   ];
-  const DIRS = ['assets/music/', 'assets/Music/', 'assets/Sounds/', 'assets/', 'music/', ''];
+  // Clockworks songs: list them like the ones above, or leave this empty and name the files 1.mp3, 2.mp3, ... (no gaps).
+  const CLOCKWORKS_TRACKS = [];
+  const autoNumber = !CLOCKWORKS_TRACKS.length;
+  if(autoNumber) for(let n=1; n<=64; n++) CLOCKWORKS_TRACKS.push({ title:'Clockworks ' + n, file:n + '.mp3' });
+  const DIMS = {
+    overworld:  { tracks:TRACKS, dirs:['assets/music/overworld/', 'assets/Music/overworld/', 'music/overworld/', 'assets/music/', ''] },
+    clockworks: { tracks:CLOCKWORKS_TRACKS, dirs:['assets/music/clockworks/', 'assets/Music/clockworks/', 'music/clockworks/'], numbered:autoNumber },
+  };
+  let dim = 'overworld', gen = 0;                     // gen: drops a search that a newer one replaced
   const found = {};                                   // file -> url, or false when no folder has it
   const titleEl = document.getElementById('musicTitle');
   const say = (t)=>{ if(titleEl) titleEl.textContent = t; };
@@ -21178,12 +21424,14 @@ window.addEventListener('DOMContentLoaded', ()=>{
     });
   }
   async function locate(tr){
-    if(tr.file in found) return found[tr.file];
-    for(const d of DIRS){
-      const url = d + tr.file;
-      if(await probe(url)) return (found[tr.file] = url);
+    const key = dim + '/' + tr.file, dirs = DIMS[dim].dirs;
+    if(key in found) return found[key];
+    for(const d of dirs){
+      for(const name of tr.alt ? [tr.file, tr.alt] : [tr.file]){
+        if(await probe(d + name)) return (found[key] = d + name);
+      }
     }
-    return (found[tr.file] = false);
+    return (found[key] = false);
   }
 
   const audio = new Audio();
@@ -21194,20 +21442,30 @@ window.addEventListener('DOMContentLoaded', ()=>{
   let idx = Math.floor(Math.random()*TRACKS.length);  // start somewhere different each visit
   let started = false, wantPlay = false, loading = null, held = false;   // held: the Bad Apple song owns the speakers
 
+  // numbered folders are read once, up to the first missing number
+  async function trim(d){
+    if(!d.numbered) return;
+    let n = 0;
+    while(n < d.tracks.length && await locate(d.tracks[n])) n++;
+    d.tracks.length = n; d.numbered = false;
+  }
   // Point the player at track i (or the next one that exists in that direction).
   function load(i, dir){
-    const n = TRACKS.length;
+    const mine = ++gen, d = DIMS[dim];
     loading = (async ()=>{
-      for(let k=0; k<n; k++){
+      await trim(d);
+      const n = d.tracks.length;
+      for(let k=0; k<n && mine===gen; k++){
         const j = (((i + dir*k) % n) + n) % n;
-        const url = await locate(TRACKS[j]);
+        const url = await locate(d.tracks[j]);
+        if(mine !== gen) return false;
         if(url){
           idx = j; audio.src = url;
-          say(TRACKS[j].title + '  (' + (j+1) + '/' + n + ')');
+          say(d.tracks[j].title + '  (' + (j+1) + '/' + n + ')');
           return true;
         }
       }
-      say('Music files not found. Put them in assets/music/');
+      if(mine === gen) say('No songs found in assets/music/' + dim + '/');
       return false;
     })();
     return loading;
@@ -21224,7 +21482,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
 
   audio.addEventListener('ended', ()=>{ step(+1); });
   audio.addEventListener('error', ()=>{            // a song that dies mid-way is skipped
-    const tr = TRACKS[idx]; if(tr) found[tr.file] = false;
+    const tr = DIMS[dim].tracks[idx]; if(tr) found[dim + '/' + tr.file] = false;
     if(audio.getAttribute('src')) step(+1);
   });
 
@@ -21256,6 +21514,16 @@ window.addEventListener('DOMContentLoaded', ()=>{
   const prev = document.getElementById('musicPrev'), next = document.getElementById('musicNext');
   if(prev) prev.addEventListener('click', ()=> step(-1));
   if(next) next.addEventListener('click', ()=> step(+1));
+  // switch playlists when the player changes dimension (the menu and every other world count as overworld)
+  setInterval(()=>{
+    const g = typeof gameInstance !== 'undefined' ? gameInstance : null;
+    const now = g && g.pos && WORLD_TYPE === 'default' && CLOCKWORK.inDunes(g.pos.x) ? 'clockworks' : 'overworld';
+    if(now === dim) return;
+    dim = now;
+    audio.pause(); audio.removeAttribute('src');
+    load(Math.floor(Math.random() * (DIMS[dim].tracks.length || 1)), +1).then(ok=>{ if(ok && !document.hidden) play(); });
+  }, 1000);
+
   window.vfMusic = {
     volume(){ return vol; },                                   // 0..100, the same slider the playlist uses
     hold(){ held = true; audio.pause(); },
@@ -24488,8 +24756,9 @@ J.DISCS.forEach((d, i)=>{
 const CW = CLOCKWORK, ID = CW.ID, P = Game.prototype, W = World.prototype;
 const active = ()=> WORLD_TYPE === 'default';
 const STEAM_VENT_LAUNCH_SPEED = 20;     // blocks/s upward (gravity here is 22, jump is 8): roughly 9 blocks of height
+const SPRING_PAD_LAUNCH_SPEED = 28;     // Dunes only, like the vents
 const STEAM_VENT_COOLDOWN = 0.4;        // seconds between launches
-const GEAR_ANIM_FRAMES = 8, GEAR_ANIM_STEP = 0.2;   // seconds per frame
+const GEAR_ANIM_FRAMES = 4, GEAR_ANIM_STEP = 0.2;   // seconds per frame
 const DUNES_FOG_FAR = 110;
 
 /* ---------- recipes and smelting (the game's own tables) ---------- */
@@ -24500,9 +24769,23 @@ SMELT_RECIPES[ID.RAW_COPPER] = { out:ID.COPPER_INGOT, count:1, time:6 };
   RECIPES.push({ pattern:[[I,I,I],[I,I,I],[I,I,I]], out:{id:B, count:1} });
   RECIPES.push({ pattern:[[B,0,0],[0,0,0],[0,0,0]], out:{id:I, count:9}, shapeless:true, inputs:[B] });
   RECIPES.push({ pattern:[[B,B,0],[B,B,0],[0,0,0]], out:{id:ID.CUT_COPPER, count:4} });
-  // the portal key is made from overworld iron, so copper is something you earn inside the dunes: iron_ingot (113) on the four sides, raw_iron (117) in the middle
-  const IRON_INGOT = 113, RAW_IRON = 117;
-  RECIPES.push({ pattern:[[0,IRON_INGOT,0],[IRON_INGOT,RAW_IRON,IRON_INGOT],[0,IRON_INGOT,0]], out:{id:ID.CLOCKWORK_GEAR, count:1} });
+  // the portal key stays cheap and overworld-only (copper only exists inside the dunes): cobblestone (4) on the four sides, raw_iron (117) in the middle
+  const COBBLESTONE = 4, RAW_IRON = 117, COAL = 116, TORCH = 41;
+  RECIPES.push({ pattern:[[0,COBBLESTONE,0],[COBBLESTONE,RAW_IRON,COBBLESTONE],[0,COBBLESTONE,0]], out:{id:ID.CLOCKWORK_GEAR, count:1} });
+  // brass: two copper ingots and a coal make two brass ingots; ingots make blocks and lamps
+  const BI = ID.BRASS_INGOT;
+  RECIPES.push({ pattern:[[I,I,0],[COAL,0,0],[0,0,0]], out:{id:BI, count:2} });
+  RECIPES.push({ pattern:[[BI,BI,BI],[BI,BI,BI],[BI,BI,BI]], out:{id:ID.BRASS_BLOCK, count:1} });
+  RECIPES.push({ pattern:[[ID.BRASS_BLOCK,0,0],[0,0,0],[0,0,0]], out:{id:BI, count:9}, shapeless:true, inputs:[ID.BRASS_BLOCK] });
+  RECIPES.push({ pattern:[[0,ID.CHRONO_CRYSTAL,0],[I,I,I],[0,0,0]], out:{id:ID.SPRING_PAD, count:2} });
+  RECIPES.push({ pattern:[[BI,0,BI],[0,0,0],[BI,0,BI]], out:{id:ID.RIVET_PLATE, count:8} });
+  RECIPES.push({ pattern:[[BI,0,BI],[0,BI,0],[BI,0,BI]], out:{id:ID.BRASS_GRATE, count:8} });
+  RECIPES.push({ pattern:[[I,0,I],[I,0,I],[I,0,I]], out:{id:ID.COPPER_PIPE, count:6} });
+  RECIPES.push({ pattern:[[0,BI,0],[BI,ID.CLOCKWORK_GEAR,BI],[0,BI,0]], out:{id:ID.CLOCK_TILE, count:4} });
+  RECIPES.push({ pattern:[[0,I,0],[I,ID.CLOCKWORK_GEAR,I],[0,I,0]], out:{id:ID.MENDING_COG, count:1} });
+  RECIPES.push({ pattern:[[I,I,I],[I,ID.CHRONO_CRYSTAL,I],[I,I,I]], out:{id:ID.SHOCK_COIL, count:2} });
+  RECIPES.push({ pattern:[[I,I,I],[0,ID.CHRONO_CRYSTAL,0],[0,0,0]], out:{id:ID.STEAM_CUSHION, count:4} });
+  RECIPES.push({ pattern:[[0,BI,0],[BI,TORCH,BI],[0,BI,0]], out:{id:ID.BRASS_LAMP, count:1} });
 })();
 
 /* ---------- item icons (assets/items/<name>.png still overrides through the icon cache) ---------- */
@@ -24526,6 +24809,12 @@ makeIcon(ID.COPPER_INGOT, g=>{
   g.fillStyle = '#c8743c'; g.fillRect(3,7,10,3);
   g.fillStyle = '#8f4e27'; g.fillRect(3,10,10,1);
   g.fillStyle = '#f2b37f'; g.fillRect(6,5,3,1); g.fillRect(4,7,2,1);
+});
+makeIcon(ID.BRASS_INGOT, g=>{
+  g.fillStyle = '#f0cf6e'; g.fillRect(5,5,8,2);
+  g.fillStyle = '#d6a93c'; g.fillRect(3,7,10,3);
+  g.fillStyle = '#9c7424'; g.fillRect(3,10,10,1);
+  g.fillStyle = '#fff0a8'; g.fillRect(6,5,3,1); g.fillRect(4,7,2,1);
 });
 makeIcon(ID.CLOCKWORK_GEAR, g=>{
   const r = mulberry32(91);
@@ -24552,6 +24841,12 @@ W.generateChunk = function(chunk){
       this.pendingEdits.delete(pk);
       chunk.dirty = true; this.dirtyVersion++;
     }
+  }
+  if(this.blockHook){
+    const S = CHUNK_SIZE;
+    chunk.blocks.forEach((id, i)=>{
+      if(BLOCKS[id] && BLOCKS[id].glows) this.blockHook(chunk.cx*S + i%S, chunk.cy*S + Math.floor(i/(S*S)), chunk.cz*S + Math.floor(i/S)%S, 0, id);
+    });
   }
 };
 W.heightAt = function(wx, wz){
@@ -24616,20 +24911,30 @@ P._cwLeaveDunes = function(frame){
 P._cwPortalUse = function(){
   if(!active() || this.crouching) return false;     // sneak-click keeps placing blocks against the frame
   const hit = this.raycastBlock(6);
-  if(!hit || this.world.getBlock(hit.x, hit.y, hit.z) !== CW.PORTAL.frameBlock) return false;
-  const held = this.selectedBlock, inDim = CW.inDunes(hit.x);
+  if(!hit) return false;
+  const inDim = CW.inDunes(hit.x), frameId = inDim ? CW.PORTAL.exitFrameBlock : CW.PORTAL.frameBlock;
+  if(this.world.getBlock(hit.x, hit.y, hit.z) !== frameId) return false;
+  const held = this.selectedBlock;
   const hasKey = held === CW.PORTAL.keyItem && (GAME_MODE === 'creative' || (this.inventoryCounts[held] || 0) > 0);
   const heldIsBlock = held > 0 && !!BLOCKS[held];
   const exitByHand = inDim && !CW.PORTAL.exitNeedsKey && !heldIsBlock;
   if(!hasKey && !exitByHand) return false;
   const w = this.world;
-  const frame = CW.findPortalFrame((x, y, z)=> w.getBlock(x, y, z), isOpenId, hit.x, hit.y, hit.z);
+  const frame = CW.findPortalFrame((x, y, z)=> w.getBlock(x, y, z), isOpenId, hit.x, hit.y, hit.z, frameId);
   if(!frame){
-    if(hasKey) this.showCenterMsg('The frame needs a 4x5 ring of copper blocks (corners optional) with an open middle', 2600);
+    if(hasKey) this.showCenterMsg('The frame needs a 4x5 ring of stone bricks (corners optional) with an open middle', 2600);
     return hasKey;
   }
   this._swingOnce();
-  if(inDim) this._cwLeaveDunes(frame); else this._cwEnterDunes(frame);
+  if(inDim){ this._cwLeaveDunes(frame); return true; }
+  this._cwEnterDunes(frame);
+  if(CW.PORTAL.consumeKeyOnEnter && GAME_MODE !== 'creative' && this.inventoryCounts[held] < INF_COUNT && --this.inventoryCounts[held] <= 0){
+    delete this.inventoryCounts[held];      // same removal as the cushion placement code
+    const slot = this.hotbar.indexOf(held);
+    if(slot !== -1) this.hotbar[slot] = 0;
+    this.selectedBlock = 0;
+  }
+  this.updateHotbarUI();
   return true;
 };
 const placeBlockBase = P.placeBlock;
@@ -24708,7 +25013,7 @@ P.updateDayNight = function(delta){
     return;
   }
   this._cwInDunes = true;
-  const angle = this.dayTime * Math.PI * 2 - Math.PI/2;
+  const angle = CW.SUNRISE_T * Math.PI * 2 - Math.PI/2;
   const df = Math.max(0, Math.min(1, Math.sin(angle) * 1.6 + 0.25));
   const sky = new THREE.Color(0x1a0e07).lerp(new THREE.Color(0x9a6a32), df);
   this.scene.background = sky; this.scene.fog.color = sky;
@@ -24781,16 +25086,28 @@ function playHiss(){
 /* ---------- gear texture animation (skipped when a PNG exists for gear_block) ---------- */
 const GEAR_SLOT_KEY = ID.GEAR_BLOCK + '_all';
 let gearPngPresent = false, gearFrames = null, gearFrame = 0, gearClock = 0;
+const gearPngFrames = [];   // optional art: assets/blocks/<id>_1.png, <id>_2.png, ... (read until the first missing number)
+(function probeFrame(n){
+  if(n > GEAR_ANIM_FRAMES) return;
+  const im = new Image();
+  im.onload = ()=>{ gearPngFrames.push(im); probeFrame(n + 1); };
+  im.src = 'assets/blocks/' + ID.GEAR_BLOCK + '_' + n + '.png';
+})(1);
 (function probeGearPng(){
   const im = new Image();
   im.onload = ()=>{ gearPngPresent = true; };
   im.src = 'assets/blocks/' + ID.GEAR_BLOCK + '_all.png';
 })();
 function animateGear(dt){
-  if(gearPngPresent) return;
+  if(gearPngPresent && !gearPngFrames.length) return;   // a lone <id>_all.png stays static
   gearClock += dt;
   if(gearClock < GEAR_ANIM_STEP) return;
   gearClock = 0;
+  if(gearPngFrames.length){
+    gearFrame = (gearFrame + 1) % gearPngFrames.length;
+    BlockAtlas.setImage(GEAR_SLOT_KEY, gearPngFrames[gearFrame]);
+    return;
+  }
   if(!gearFrames){
     gearFrames = [];
     for(let f=0; f<GEAR_ANIM_FRAMES; f++){
@@ -24806,6 +25123,10 @@ function animateGear(dt){
 /* ---------- per-frame tick (after the game's own movement step) ---------- */
 const updateMovementBase = P.updateMovement;
 P.updateMovement = function(delta){
+  if(active() && CW.inDunes(this.pos.x) && this._fallPeakY != null){
+    const x = Math.floor(this.pos.x), z = Math.floor(this.pos.z), y = Math.floor(this.pos.y);
+    for(let d=0; d<=3; d++) if(this.world.getBlock(x, y-d, z) === ID.STEAM_CUSHION){ this._fallPeakY = null; break; }
+  }
   updateMovementBase.call(this, delta);
   if(this._cwPuffs) this._cwPuffs.update(delta);
   if(!active() || !CW.inDunes(this.pos.x)) return;
@@ -24814,10 +25135,19 @@ P.updateMovement = function(delta){
   if(this._cwVentFlight){
     if(this.onGround) this._cwVentFlight = false; else this._fallPeakY = null;   // no fall damage for the ride back down
   }
+  // mending cog: standing on it repairs the held tool, 1 point per half second
+  const onCog = this.onGround && this.world.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y - 0.05), Math.floor(this.pos.z)) === ID.MENDING_COG;
+  this._cwMendT = onCog ? (this._cwMendT || 0) + delta : 0;
+  if(this._cwMendT >= 0.5){
+    this._cwMendT = 0;
+    const id = this.selectedBlock, it = ITEMS[id], cur = this.toolDurability[id];
+    if(it && it.durability && cur !== undefined && cur < it.durability) this.toolDurability[id] = cur + 1;
+  }
   if(this.flying || this._cwVentCd > 0 || !this.onGround) return;
   const bx = Math.floor(this.pos.x), bz = Math.floor(this.pos.z), by = Math.floor(this.pos.y - 0.05);
-  if(this.world.getBlock(bx, by, bz) !== ID.STEAM_VENT) return;
-  this.vel.y = STEAM_VENT_LAUNCH_SPEED; this.onGround = false;
+  const under = this.world.getBlock(bx, by, bz);
+  if(under !== ID.STEAM_VENT && under !== ID.SPRING_PAD) return;
+  this.vel.y = under === ID.SPRING_PAD ? SPRING_PAD_LAUNCH_SPEED : STEAM_VENT_LAUNCH_SPEED; this.onGround = false;
   this._cwVentCd = STEAM_VENT_COOLDOWN; this._cwVentFlight = true; this._fallPeakY = null;
   this._cwPuffs = this._cwPuffs || new SteamPuffs(this.scene);
   this._cwPuffs.emit(bx + 0.5, by + 1.05, bz + 0.5);
@@ -24825,6 +25155,290 @@ P.updateMovement = function(delta){
 };
 })();
 /* ---- CLOCKWORK DUNES (behaviour) end ---- */
+
+/* ---- COGLINGS: the Dunes hostile. Reuses the zombie AI, collision, combat and net sync; any "zombie" inside the Dunes is drawn as a Cogling,
+   so other players' mobs need no protocol change. ---- */
+(function(){
+'use strict';
+const CW = CLOCKWORK, ID = CW.ID, P = Game.prototype;
+const CAP = 10, SPAWN_EVERY = 1.5, U = 1.8/32;
+const inDim = x => WORLD_TYPE === 'default' && CW.inDunes(x);
+const glow = new THREE.MeshBasicMaterial({ color:0xffb020 });
+const cube = new THREE.BoxGeometry(1, 1, 1);
+let brassMat = null;
+const brassTex = ()=> brassMat || (brassMat = skinMat('cog', 'brass'));
+function piece(parent, mat, w, h, d, x, y, z){
+  const m = new THREE.Mesh(cube, mat);
+  m.scale.set(w*U, h*U, d*U); m.position.set(x*U, y*U, z*U);
+  parent.add(m); return m;
+}
+/* ---------- 8x8 pixel textures. '.' base, 'd' dark, 'l' light, 'a' accent ---------- */
+const ART = {
+  face:  ['llllllll','l......d','l......d','l......d','l......d','l.dddd.d','l.alal.d','dddddddd'],
+  head:  ['llllllll','l.d..d.d','l......d','laaaaaad','ld....dd','l......d','l.d..d.d','dddddddd'],
+  body:  ['llllllll','ld....dd','l.aaaa.d','l.addd.d','l.addd.d','l......d','ld.aa.dd','dddddddd'],
+  limb:  ['lllldddd','l......d','dddddddd','l..ll..d','l..ll..d','dddddddd','laaaaaad','dddddddd'],
+  shell: ['lll.dlll','l..ad..d','l...d..d','l.a.d.ad','l...d..d','l..ad..d','l...da.d','dddddddd'],
+  cog:   ['l..ll..d','.llllld.','.ll..ld.','ll.aa.ld','ll.aa.dd','.ll..dd.','.llddd..','d..dd..d']
+};
+const PAL = {
+  cogling:  { '.':'#b5742a', d:'#6b3f16', l:'#e6ab52', a:'#4fd6c8' },
+  tick:     { '.':'#93a3aa', d:'#4a575e', l:'#cfdde0', a:'#e0a030' },
+  colossus: { '.':'#74431c', d:'#35200f', l:'#a86a30', a:'#d9b04a' },
+  beetle:   { '.':'#a8782a', d:'#4a3216', l:'#dcb558', a:'#2fa89c' },
+  brass:    { '.':'#d8a83a', d:'#7d5a18', l:'#f7d878', a:'#fff0b0' }
+};
+const texCache = new Map();
+function tex8(art, pal){
+  const key = art + '_' + pal;
+  let t = texCache.get(key);
+  if(t) return t;
+  const c = document.createElement('canvas'); c.width = c.height = 8;
+  const g = c.getContext('2d');
+  ART[art].forEach((row, y)=>{ for(let x=0; x<8; x++){ g.fillStyle = PAL[pal][row[x]]; g.fillRect(x, y, 1, 1); } });
+  t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+  texCache.set(key, t);
+  return t;
+}
+// one material per mesh: the hit flash tints and restores each mesh separately
+const skinMat = (art, pal)=> new THREE.MeshLambertMaterial({ map: tex8(art, pal) });
+// swap a skin-atlas UV box for a plain box of the same size, so one 8x8 tile covers each face
+function retile(o, art, pal){
+  o.geometry.computeBoundingBox();
+  const b = o.geometry.boundingBox, size = b.getSize(new THREE.Vector3()), mid = b.getCenter(new THREE.Vector3());
+  o.geometry = new THREE.BoxGeometry(size.x, size.y, size.z).translate(mid.x, mid.y, mid.z);
+  o.material = skinMat(art, pal);
+  delete o.userData._origColor;
+}
+function dressRig(m, type){
+  const done = new Set(), flash = [];
+  const part = (root, art)=>{ if(root) root.traverse(o=>{
+    if(!o.isMesh || done.has(o)) return;
+    done.add(o);
+    if(o.material.transparent){ o.visible = false; return; }   // outer clothing layer of the player rig
+    retile(o, art, type); flash.push(o);
+  }); };
+  part(m.parts.head, 'head');
+  for(const n of ['armL','armR','legL','legR']) part(m.parts[n], 'limb');
+  part(m.parts.body, 'body');
+  part(m.group, 'body');
+  m.parts.flashMeshes = flash;   // the hit flash needs the meshes themselves, not their pivot groups
+}
+
+// Variant comes from the net id, which the owner and every ghost share.
+const KINDS = {
+  cogling:  { name:'Cogling',        hp:8,  size:1,    speed:1,   dmg:1 },
+  tick:     { name:'Tin Tick',       hp:4,  size:0.65, speed:1.4, dmg:0.5 },
+  colossus: { name:'Brass Colossus', hp:24, size:1.35, speed:0.6, dmg:2 }
+};
+function kindOf(m){
+  const n = parseInt(m.isGhost ? m.id : m.netId, 36) || 0;
+  return n % 7 === 0 ? 'colossus' : n % 3 === 1 ? 'tick' : 'cogling';
+}
+function beetle(m){
+  if(m._cog) return;
+  for(const c of m.group.children.slice()) m.group.remove(c);
+    const body = piece(m.group, skinMat('shell', 'beetle'), 11, 6, 13, 0, 8, 0);
+  const head = piece(m.group, skinMat('head', 'beetle'), 7, 5, 5, 0, 8, -9);
+  piece(head, glow, 0.2, 0.3, 0.1, -0.25, 0.1, -0.52); piece(head, glow, 0.2, 0.3, 0.1, 0.25, 0.1, -0.52);
+  const legs = [[-5,-4],[5,-4],[5,4],[-5,4]].map(([x,z])=>{
+    const g = new THREE.Group(); g.position.set(x*U, 6*U, z*U); m.group.add(g);
+    piece(g, skinMat('limb', 'beetle'), 2, 6, 2, 0, -3, 0); return g;
+  });
+  const key = new THREE.Group(); key.position.set(0, 13*U, 2*U); m.group.add(key);
+  piece(key, brassTex(), 1, 4, 1, 0, 0, 0); piece(key, brassTex(), 6, 2, 1, 0, 3, 0);
+  m.parts = { body, head, legs, flashMeshes:[body, head, ...legs.map(g=>g.children[0])] };
+  m._cog = { key, beetle:true };
+}
+function skin(m){
+  if(m._cog) return;
+  const type = kindOf(m), k = KINDS[type];
+  m.sizeMul = k.size; m.speedMul = k.speed; m.dmgMul = k.dmg; m.cogName = k.name;
+  if(!m.isGhost){ m.health = m.maxHealth = k.hp; }
+  m.group.scale.setScalar(k.size);
+  dressRig(m, type);
+  if(m.parts.head) piece(m.parts.head, skinMat('face', type), 8, 8, 0.2, 0, 4, -4.05);
+  if(m.parts.head){ piece(m.parts.head, glow, 2, 2, 1, -2, 4, -4.3); piece(m.parts.head, glow, 2, 2, 1, 2, 4, -4.3); }
+  const gear = new THREE.Group(); gear.position.set(0, 18*U, -4.6*U); m.group.add(gear);
+  piece(gear, brassTex(), 5, 1.5, 1, 0, 0, 0); piece(gear, brassTex(), 1.5, 5, 1, 0, 0, 0);
+  const key = new THREE.Group(); key.position.set(0, 19*U, 5*U); m.group.add(key);
+  piece(key, brassTex(), 1, 1, 5, 0, 0, 0); piece(key, brassTex(), 7, 3, 1, 0, 0, 3);
+  if(type === 'colossus') for(const x of [-6, 6]) piece(m.group, brassTex(), 3, 9, 3, x, 28, 1);   // shoulder stacks
+  m._cog = { gear, key };
+}
+
+const spawnBase = P.trySpawnMobs;
+P.trySpawnMobs = function(delta){
+  if(!inDim(this.pos.x)) return spawnBase.apply(this, arguments);
+  this._cogT = (this._cogT || 0) + (delta || 0.016);
+  if(this._cogT < SPAWN_EVERY) return;
+  this._cogT = 0;
+  const wantBeetle = this.animals.filter(m=> m.kind === 'pig' && inDim(m.pos.x)).length < 6 && Math.random() < 0.4;
+  if(!wantBeetle && this.hostiles.length >= CAP) return;
+  const a = Math.random()*Math.PI*2, r = 16 + Math.random()*20;
+  const x = Math.floor(this.pos.x + Math.cos(a)*r), z = Math.floor(this.pos.z + Math.sin(a)*r);
+  if(!inDim(x)) return;
+  const y = CW.height(this.world.seed, x, z);
+  if(!this._mobReady(x, y, z) || !this.isSolidAt(x, y-1, z) || this._mobBodyBlocked(x+0.5, y, z+0.5)) return;
+  if(wantBeetle) this.spawnAnimal(x+0.5, y, z+0.5, 'pig');   // drawn as a Brass Beetle
+  else this.spawnHostile(x+0.5, y, z+0.5, true);             // persist: no daylight burning
+};
+
+const updateBase = P.updateMobs;
+P.updateMobs = function(delta){
+  updateBase.apply(this, arguments);
+  const all = this.hostiles.slice();
+  if(this._ghostMobs) for(const g of this._ghostMobs.values()) if(g.kind === 'zombie') all.push(g);
+  for(const m of all){
+    if(!inDim(m.pos.x)) continue;
+    skin(m);
+    m._cog.key.rotation.z += delta * (m.aggro ? 9 : 2.5);
+    m._cog.gear.rotation.z -= delta * 3;
+  }
+  for(let i=this.hostiles.length-1; i>=0; i--){
+    const m = this.hostiles[i];
+    if(!inDim(m.pos.x) || this.world.getBlock(Math.floor(m.pos.x), Math.floor(m.pos.y - 0.05), Math.floor(m.pos.z)) !== ID.SHOCK_COIL){ m._shockT = 0; continue; }
+    m._shockT = (m._shockT || 0) + delta;
+    if(m._shockT < 0.8) continue;
+    m._shockT = 0; m.health -= 2; m.hitFlashT = 0.15; this.setMobFlash(m, true);
+    if(m.health <= 0){ this.scene.remove(m.group); this.hostiles.splice(i, 1); }
+  }
+  const bugs = this.animals.slice();
+  if(this._ghostMobs) for(const g of this._ghostMobs.values()) if(g.kind === 'pig') bugs.push(g);
+  for(const m of bugs){
+    if(m.kind !== 'pig' || !inDim(m.pos.x)) continue;
+    beetle(m);
+    m._cog.key.rotation.y += delta * 4;
+  }
+};
+
+const attackBase = P.attackMob;
+P.attackMob = function(hit){
+  const mob = hit && hit.mob, alive = !!mob && mob.health > 0;
+  const isBug = !!(mob && mob._cog && mob._cog.beetle);
+  let r;
+  if(isBug){   // no raw meat from a machine
+    const give = this._giveOrDrop;
+    this._giveOrDrop = ()=>{};
+    try{ r = attackBase.apply(this, arguments); } finally { this._giveOrDrop = give; }
+    if(alive && mob.health <= 0){
+      if(GAME_MODE === 'survival') this._giveOrDrop(ID.COPPER_INGOT, 1);
+      this.showCenterMsg('Brass Beetle dismantled', 1200);
+    }
+    return r;
+  }
+  r = attackBase.apply(this, arguments);
+  if(alive && mob.health <= 0 && mob._cog){
+    if(GAME_MODE === 'survival') this._giveOrDrop(Math.random() < 0.25 ? ID.CLOCKWORK_GEAR : ID.RAW_COPPER, 1);
+    this.showCenterMsg(mob.cogName + ' defeated', 1200);
+  }
+  return r;
+};
+
+const damageBase = P.damage;
+P.damage = function(amount, reason){
+  if(reason === 'Slain by a zombie' && inDim(this.pos.x)) return damageBase.call(this, amount, 'Slain by a Dunes machine');
+  return damageBase.apply(this, arguments);
+};
+})();
+/* ---- COGLINGS end ---- */
+
+/* ---- COIL LASERS: right-click one Shock Coil, then another, to link them (again to unlink). Crouch to place blocks against a coil.
+   Links are stored in this browser per world; they are not synced to other players. ---- */
+(function(){
+'use strict';
+const CW = CLOCKWORK, ID = CW.ID, P = Game.prototype;
+const MAX_LEN = 16, MAX_LINKS = 32, DMG = 3, EVERY = 0.5, RADIUS = 0.4;
+const geo = new THREE.BoxGeometry(1, 1, 1);
+const mat = new THREE.MeshBasicMaterial({ color:0x6ff6ff, transparent:true, opacity:0.85 });
+const keyOf = g => 'vf_coils_' + WORLD_ID + '_' + g.world.seed;
+const same = (a, b)=> a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+const isPoint = c => Array.isArray(c) && c.length === 3 && c.every(Number.isFinite);
+function links(g){
+  const key = keyOf(g);
+  if(g._coilKey === key) return g._coils;
+  if(g._coils) for(const l of g._coils) if(l.mesh) g.scene.remove(l.mesh);
+  let saved = [];
+  try{ saved = JSON.parse(localStorage.getItem(key)) || []; }catch(e){}
+  g._coilKey = key; g._coilFirst = null;
+  g._coils = (Array.isArray(saved) ? saved : []).filter(l=> l && isPoint(l.a) && isPoint(l.b)).slice(0, MAX_LINKS).map(l=>({ a:l.a, b:l.b }));
+  return g._coils;
+}
+function save(g){
+  try{ localStorage.setItem(g._coilKey, JSON.stringify(g._coils.map(l=>({ a:l.a, b:l.b })))); }catch(e){}
+}
+function drop(g, i){
+  const l = g._coils[i];
+  if(l.mesh) g.scene.remove(l.mesh);
+  g._coils.splice(i, 1); save(g);
+}
+function click(g, c){
+  const list = links(g), first = g._coilFirst;
+  if(!first || same(first, c)){
+    g._coilFirst = first ? null : c;
+    g.showCenterMsg(first ? 'Coil deselected' : 'Coil selected, right-click a second one', 1500);
+    return;
+  }
+  g._coilFirst = null;
+  if(g.world.getBlock(first[0], first[1], first[2]) !== ID.SHOCK_COIL) return g.showCenterMsg('First coil is gone', 1500);
+  const i = list.findIndex(l=> (same(l.a, first) && same(l.b, c)) || (same(l.a, c) && same(l.b, first)));
+  if(i !== -1){ drop(g, i); return g.showCenterMsg('Laser off', 1200); }
+  if(Math.hypot(c[0]-first[0], c[1]-first[1], c[2]-first[2]) > MAX_LEN) return g.showCenterMsg('Too far, 16 blocks max', 1500);
+  if(list.length >= MAX_LINKS) return g.showCenterMsg('Laser limit reached', 1500);
+  list.push({ a:first, b:c }); save(g);
+  g.showCenterMsg('Laser on', 1200);
+}
+
+const placeBase = P.placeBlock;
+P.placeBlock = function(){
+  if(!this.crouching && WORLD_TYPE === 'default' && CW.inDunes(this.pos.x)){
+    const hit = this.raycastBlock(6);
+    if(hit && hit.id === ID.SHOCK_COIL){ this._swingOnce(); click(this, [hit.x, hit.y, hit.z]); return; }
+  }
+  return placeBase.apply(this, arguments);
+};
+
+// distance from point p to segment a-b
+function segDist(p, a, b){
+  const d = [b[0]-a[0], b[1]-a[1], b[2]-a[2]], len2 = d[0]*d[0] + d[1]*d[1] + d[2]*d[2];
+  const t = len2 ? Math.max(0, Math.min(1, ((p[0]-a[0])*d[0] + (p[1]-a[1])*d[1] + (p[2]-a[2])*d[2]) / len2)) : 0;
+  return Math.hypot(p[0]-a[0]-d[0]*t, p[1]-a[1]-d[1]*t, p[2]-a[2]-d[2]*t);
+}
+const updateBase = P.updateMobs;
+P.updateMobs = function(delta){
+  updateBase.apply(this, arguments);
+  const list = links(this), ends = [];
+  for(let i=list.length-1; i>=0; i--){
+    const l = list[i];
+    const gone = c => this._mobReady(c[0], c[1], c[2]) && this.world.getBlock(c[0], c[1], c[2]) !== ID.SHOCK_COIL;
+    if(gone(l.a) || gone(l.b)){ drop(this, i); continue; }
+    const live = this._mobReady(...l.a) && this._mobReady(...l.b);
+    const a = l.a.map(v=>v+0.5), b = l.b.map(v=>v+0.5);
+    if(!l.mesh){
+      l.mesh = new THREE.Mesh(geo, mat);
+      const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
+      l.mesh.position.copy(va).add(vb).multiplyScalar(0.5);
+      l.mesh.scale.set(0.08, 0.08, va.distanceTo(vb));
+      l.mesh.lookAt(vb);
+      this.scene.add(l.mesh);
+    }
+    l.mesh.visible = live;
+    if(live) ends.push([a, b]);
+  }
+  for(let i=this.hostiles.length-1; i>=0; i--){
+    const m = this.hostiles[i];
+    m._laserCd = Math.max(0, (m._laserCd || 0) - delta);
+    if(m._laserCd > 0) continue;
+    const size = m.sizeMul || 1;
+    const touched = ends.some(([a, b])=> [0.2, 0.6, 1.0, 1.4, 1.7].some(h=> segDist([m.pos.x, m.pos.y + h*size, m.pos.z], a, b) < RADIUS));
+    if(!touched) continue;
+    m._laserCd = EVERY; m.health -= DMG; m.hitFlashT = 0.15; this.setMobFlash(m, true);
+    if(m.health <= 0){ this.scene.remove(m.group); this.hostiles.splice(i, 1); }
+  }
+};
+})();
+/* ---- COIL LASERS end ---- */
 </script>
 
 </body>
