@@ -2678,6 +2678,7 @@ const BLOCKS = {
   7216: {name:'mending_cog', tex:{ all:'cw_mend' }, hardness:2.0, tool:'pickaxe'},
   7217: {name:'shock_coil', tex:{ all:'cw_shock' }, hardness:2.0, tool:'pickaxe', light:7, glows:true},
   7218: {name:'steam_cushion', tex:{ all:'cw_cushion' }, hardness:1.0, tool:'pickaxe'},
+  7219: {name:'gear_block_on', tex:{ all:'cw_gear' }, hardness:2.0, tool:'pickaxe', dropId:7202, noInventory:true},
 };
 const LOG_IDS = new Set([6,258,259,260,261,262]);
 const LEAF_IDS = new Set([7,263,264,265,266,267]);
@@ -3818,7 +3819,7 @@ Object.getOwnPropertyNames(BLOCKS).map(Number).filter(id=>BLOCKS[id] && BLOCKS[i
 const CLOCKWORK = (function(){
   const ID = {
     BRASS_SAND:7200, COG_STONE:7201, GEAR_BLOCK:7202, COPPER_ORE:7203, COPPER_BLOCK:7204,
-    CUT_COPPER:7205, COPPER_GLASS:7206, STEAM_VENT:7207, BRASS_BLOCK:7208, BRASS_LAMP:7209, CHRONO_CRYSTAL:7210, SPRING_PAD:7211, RIVET_PLATE:7212, BRASS_GRATE:7213, COPPER_PIPE:7214, CLOCK_TILE:7215, MENDING_COG:7216, SHOCK_COIL:7217, STEAM_CUSHION:7218,
+    CUT_COPPER:7205, COPPER_GLASS:7206, STEAM_VENT:7207, BRASS_BLOCK:7208, BRASS_LAMP:7209, CHRONO_CRYSTAL:7210, SPRING_PAD:7211, RIVET_PLATE:7212, BRASS_GRATE:7213, COPPER_PIPE:7214, CLOCK_TILE:7215, MENDING_COG:7216, SHOCK_COIL:7217, STEAM_CUSHION:7218, GEAR_BLOCK_ON:7219,
     RAW_COPPER:7220, COPPER_INGOT:7221, CLOCKWORK_GEAR:7222, BRASS_INGOT:7223
   };
   const DIM = { OFFSET_X:2000000, MIN_X:1500000, MAX_X:2500000, ENTRY_LIMIT:490000 };
@@ -25081,7 +25082,7 @@ function playHiss(){
 }
 
 /* ---------- gear texture animation (skipped when a PNG exists for gear_block) ---------- */
-const GEAR_SLOT_KEY = ID.GEAR_BLOCK + '_all';
+const GEAR_SLOT_KEY = ID.GEAR_BLOCK_ON + '_all';   // only powered gears animate; frame art is still <7202>_N.png
 let gearPngPresent = false, gearFrames = null, gearFrame = 0, gearClock = 0;
 const gearPngFrames = [];   // optional art: assets/blocks/<id>_1.png, <id>_2.png, ... (read until the first missing number)
 (function probeFrame(n){
@@ -25096,7 +25097,6 @@ const gearPngFrames = [];   // optional art: assets/blocks/<id>_1.png, <id>_2.pn
   im.src = 'assets/blocks/' + ID.GEAR_BLOCK + '_all.png';
 })();
 function animateGear(dt){
-  if(gearPngPresent && !gearPngFrames.length) return;   // a lone <id>_all.png stays static
   gearClock += dt;
   if(gearClock < GEAR_ANIM_STEP) return;
   gearClock = 0;
@@ -25340,6 +25340,57 @@ P.damage = function(amount, reason){
 };
 })();
 /* ---- COGLINGS end ---- */
+
+/* ---- GEAR POWER: a Chrono Crystal touching any face of a gear powers it and every gear connected to it (up to 64). ---- */
+(function(){
+'use strict';
+const CW = CLOCKWORK, ID = CW.ID, P = Game.prototype, W = World.prototype;
+const MAX_TRAIN = 64;
+const NEAR = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+const isGear = id => id === ID.GEAR_BLOCK || id === ID.GEAR_BLOCK_ON;
+
+// remember every change that can affect power; it is handled on the next tick, never inside setBlock
+const setBase = W.setBlock;
+W.setBlock = function(x, y, z, id){
+  const old = this.getBlock(x, y, z);
+  const r = setBase.apply(this, arguments);
+  if(old !== id && (isGear(old) || isGear(id) || old === ID.CHRONO_CRYSTAL || id === ID.CHRONO_CRYSTAL))
+    (this._gearQueue || (this._gearQueue = [])).push([x, y, z]);
+  return r;
+};
+
+function solve(g, start, done){
+  const w = g.world, train = [start], seen = new Set([start.join()]);
+  let powered = false;
+  for(let i=0; i<train.length; i++){
+    const [x, y, z] = train[i];
+    for(const [dx, dy, dz] of NEAR){
+      const n = [x+dx, y+dy, z+dz], id = w.getBlock(n[0], n[1], n[2]);
+      if(id === ID.CHRONO_CRYSTAL) powered = true;
+      else if(isGear(id) && train.length < MAX_TRAIN && !seen.has(n.join())){ seen.add(n.join()); train.push(n); }
+    }
+  }
+  const want = powered ? ID.GEAR_BLOCK_ON : ID.GEAR_BLOCK;
+  for(const c of train){
+    done.add(c.join());
+    if(w.getBlock(c[0], c[1], c[2]) !== want) g._setShaped(c[0], c[1], c[2], want);
+  }
+}
+
+const moveBase = P.updateMovement;
+P.updateMovement = function(delta){
+  moveBase.apply(this, arguments);
+  const q = this.world._gearQueue;
+  if(!q || !q.length) return;
+  const changed = q.splice(0, q.length), done = new Set();
+  for(const [x, y, z] of changed) for(const [dx, dy, dz] of [[0,0,0], ...NEAR]){
+    const c = [x+dx, y+dy, z+dz];
+    if(!done.has(c.join()) && isGear(this.world.getBlock(c[0], c[1], c[2]))) solve(this, c, done);
+  }
+  this.world._gearQueue.length = 0;   // our own on/off swaps need no second pass
+};
+})();
+/* ---- GEAR POWER end ---- */
 
 /* ---- COIL LASERS: right-click one Shock Coil, then another, to link them (again to unlink). Crouch to place blocks against a coil.
    Links are stored in this browser per world; they are not synced to other players. ---- */
