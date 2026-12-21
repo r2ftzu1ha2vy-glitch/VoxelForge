@@ -2658,6 +2658,26 @@ const BLOCKS = {
   7091: {name:'potato_crop_1', tex:{all:'crop_potato_1'}, transparent:true, noCollide:true, meshBoxes:cropLattice(1), boxes:[[0.05,0,0.05,0.95,6/16,0.95]], hardness:0.05, noInventory:true, dropId:277, crop:{key:'potato', ripe:false}},
   7092: {name:'potato_crop_2', tex:{all:'crop_potato_2'}, transparent:true, noCollide:true, meshBoxes:cropLattice(1), boxes:[[0.05,0,0.05,0.95,9/16,0.95]], hardness:0.05, noInventory:true, dropId:277, crop:{key:'potato', ripe:false}},
   7093: {name:'potato_crop_3', tex:{all:'crop_potato_3'}, transparent:true, noCollide:true, meshBoxes:cropLattice(1), boxes:[[0.05,0,0.05,0.95,11/16,0.95]], hardness:0.05, noInventory:true, dropId:277, crop:{key:'potato', ripe:true}},
+  // ---- Clockwork Dunes 7200-7218 (painters and IDs: CLOCKWORK) ----
+  7200: {name:'brass_sand', tex:{ all:'cw_brass_sand' }, hardness:0.5, tool:'shovel'},
+  7201: {name:'cog_stone', tex:{ all:'cw_cog_stone' }, hardness:1.8, tool:'pickaxe'},
+  7202: {name:'gear_block', tex:{ all:'cw_gear' }, hardness:2.0, tool:'pickaxe'},
+  7203: {name:'copper_ore', tex:{ all:'cw_copper_ore' }, hardness:2.5, tool:'pickaxe', minTier:1, dropId:7220},
+  7204: {name:'copper_block', tex:{ all:'cw_copper_block' }, hardness:3.0, tool:'pickaxe', minTier:1},
+  7205: {name:'cut_copper', tex:{ all:'cw_cut_copper' }, hardness:3.0, tool:'pickaxe', minTier:1},
+  7206: {name:'copper_glass', tex:{ all:'stained_glass_copper' }, hardness:0.3, transparent:true},
+  7207: {name:'steam_vent', tex:{ top:'cw_steam_vent_top', side:'cw_steam_vent_side', bottom:'cw_cog_stone' }, hardness:1.5, tool:'pickaxe', steamVent:true},
+  7208: {name:'brass_block', tex:{ all:'cw_brass_block' }, hardness:3.0, tool:'pickaxe'},
+  7209: {name:'brass_lamp', tex:{ all:'cw_brass_lamp' }, hardness:1.0, tool:'pickaxe', light:14, glows:true},
+  7210: {name:'chrono_crystal', tex:{ all:'cw_chrono' }, hardness:2.5, tool:'pickaxe', minTier:1, light:11, glows:true},
+  7211: {name:'spring_pad', tex:{ all:'cw_spring' }, hardness:1.5, tool:'pickaxe'},
+  7212: {name:'rivet_plate', tex:{ all:'cw_rivet' }, hardness:3.0, tool:'pickaxe'},
+  7213: {name:'brass_grate', tex:{ all:'cw_grate' }, hardness:2.0, tool:'pickaxe', transparent:true},
+  7214: {name:'copper_pipe', tex:{ all:'cw_pipe' }, hardness:2.0, tool:'pickaxe'},
+  7215: {name:'clock_tile', tex:{ all:'cw_clock_tile' }, hardness:1.5, tool:'pickaxe'},
+  7216: {name:'mending_cog', tex:{ all:'cw_mend' }, hardness:2.0, tool:'pickaxe'},
+  7217: {name:'shock_coil', tex:{ all:'cw_shock' }, hardness:2.0, tool:'pickaxe', light:7, glows:true},
+  7218: {name:'steam_cushion', tex:{ all:'cw_cushion' }, hardness:1.0, tool:'pickaxe'},
 };
 const LOG_IDS = new Set([6,258,259,260,261,262]);
 const LEAF_IDS = new Set([7,263,264,265,266,267]);
@@ -3903,20 +3923,6 @@ const CLOCKWORK = (function(){
   };
 
   /* ---------- block and item rows (same shape as the JUKEBOX rows) ---------- */
-  function addBlock(id, def){
-    const b = Object.assign({ id, solid:true, transparent:false }, def);
-    BLOCKS[id] = b; ALL_DEFS[id] = b;
-  }
-  addBlock(ID.BRASS_SAND,   { name:'brass_sand',   tex:{ all:'cw_brass_sand' }, hardness:0.5, tool:'shovel' });
-  addBlock(ID.COG_STONE,    { name:'cog_stone',    tex:{ all:'cw_cog_stone' },  hardness:1.8, tool:'pickaxe' });
-  addBlock(ID.GEAR_BLOCK,   { name:'gear_block',   tex:{ all:'cw_gear' },       hardness:2.0, tool:'pickaxe' });
-  addBlock(ID.COPPER_ORE,   { name:'copper_ore',   tex:{ all:'cw_copper_ore' }, hardness:2.5, tool:'pickaxe', minTier:1, dropId:ID.RAW_COPPER });
-  addBlock(ID.COPPER_BLOCK, { name:'copper_block', tex:{ all:'cw_copper_block' }, hardness:3.0, tool:'pickaxe', minTier:1 });
-  addBlock(ID.CUT_COPPER,   { name:'cut_copper',   tex:{ all:'cw_cut_copper' }, hardness:3.0, tool:'pickaxe', minTier:1 });
-  addBlock(ID.COPPER_GLASS, { name:'copper_glass', tex:{ all:'stained_glass_copper' }, hardness:0.3, transparent:true });
-  addBlock(ID.STEAM_VENT,   { name:'steam_vent',   tex:{ top:'cw_steam_vent_top', side:'cw_steam_vent_side', bottom:'cw_cog_stone' }, hardness:1.5, tool:'pickaxe', steamVent:true });
-  addBlock(ID.BRASS_BLOCK,  { name:'brass_block',  tex:{ all:'cw_brass_block' }, hardness:3.0, tool:'pickaxe' });
-  addBlock(ID.BRASS_LAMP,   { name:'brass_lamp',   tex:{ all:'cw_brass_lamp' }, hardness:1.0, tool:'pickaxe', light:14, glows:true });
   TP.cw_chrono = (ctx, seed)=>{
     paintNoise(ctx, '#2fb8b0', seed, { variance:26, speckleChance:0.2, speckleColor:'#d8fff6', speckleVariance:20 });
   };
@@ -3925,8 +3931,6 @@ const CLOCKWORK = (function(){
     ctx.strokeStyle = '#7ff0e0';
     for(const r of [2,5]) ctx.strokeRect(7.5-r, 7.5-r, r*2+1, r*2+1);
   };
-  addBlock(ID.CHRONO_CRYSTAL, { name:'chrono_crystal', tex:{ all:'cw_chrono' }, hardness:2.5, tool:'pickaxe', minTier:1, light:11, glows:true });
-  addBlock(ID.SPRING_PAD,     { name:'spring_pad',     tex:{ all:'cw_spring' }, hardness:1.5, tool:'pickaxe' });
   TP.cw_rivet = (ctx, seed)=>{
     paintNoise(ctx, '#a67c35', seed, { variance:9 });
     ctx.fillStyle = '#e8cd7a';
@@ -3948,17 +3952,10 @@ const CLOCKWORK = (function(){
     for(const [x,y] of [[7,1],[7,13],[1,7],[13,7]]) ctx.fillRect(x, y, 2, 2);
     ctx.fillRect(7,4,2,5); ctx.fillRect(9,7,3,2);
   };
-  addBlock(ID.RIVET_PLATE, { name:'rivet_plate', tex:{ all:'cw_rivet' },      hardness:3.0, tool:'pickaxe' });
-  addBlock(ID.BRASS_GRATE, { name:'brass_grate', tex:{ all:'cw_grate' },      hardness:2.0, tool:'pickaxe', transparent:true });
-  addBlock(ID.COPPER_PIPE, { name:'copper_pipe', tex:{ all:'cw_pipe' },       hardness:2.0, tool:'pickaxe' });
-  addBlock(ID.CLOCK_TILE,  { name:'clock_tile',  tex:{ all:'cw_clock_tile' }, hardness:1.5, tool:'pickaxe' });
   const pad = (base, mark, draw)=> (ctx, seed)=>{ paintNoise(ctx, base, seed, { variance:9 }); ctx.fillStyle = mark; draw(ctx); };
   TP.cw_mend = pad('#5d6b4a', '#b8f090', c=>{ c.fillRect(6,3,4,10); c.fillRect(3,6,10,4); });
   TP.cw_shock = pad('#3a3550', '#8fe8ff', c=>{ for(const y of [2,6,10]) c.fillRect(2,y,12,2); c.fillRect(7,13,2,2); });
   TP.cw_cushion = pad('#8c4b3a', '#e8c9a0', c=>{ for(const x of [2,7,12]) c.fillRect(x,2,2,12); });
-  addBlock(ID.MENDING_COG,   { name:'mending_cog',   tex:{ all:'cw_mend' },    hardness:2.0, tool:'pickaxe' });
-  addBlock(ID.SHOCK_COIL,    { name:'shock_coil',    tex:{ all:'cw_shock' },   hardness:2.0, tool:'pickaxe', light:7, glows:true });
-  addBlock(ID.STEAM_CUSHION, { name:'steam_cushion', tex:{ all:'cw_cushion' }, hardness:1.0, tool:'pickaxe' });
   function addItem(id, name, extra){
     const d = Object.assign({ id, name, isItem:true, icon:name }, extra || {});
     ITEMS[id] = d; ALL_DEFS[id] = d;
