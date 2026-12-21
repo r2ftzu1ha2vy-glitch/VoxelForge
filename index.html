@@ -3785,6 +3785,289 @@ Object.getOwnPropertyNames(BLOCKS).map(Number).filter(id=>BLOCKS[id] && BLOCKS[i
   FURNACE_LIT[base] = id;
 });
 
+/* ---- CLOCKWORK DUNES (defs): second dimension, blocks, items, painters, pure terrain + portal logic ----
+   Ids are stored in worlds and Firebase and must never change or be reused. Blocks and items share ALL_DEFS, so both live in one range.
+   Free range found by scanning the whole file: nothing above 7172 is used anywhere (farming and jukebox end there). Chosen: 7200-7299.
+     Blocks: 7200 brass_sand   7201 cog_stone   7202 gear_block   7203 copper_ore   7204 copper_block
+             7205 cut_copper   7206 copper_glass   7207 steam_vent   7208 brass_block
+     Items:  7220 raw_copper   7221 copper_ingot   7222 clockwork_gear
+     Free for later: 7209-7219, 7223-7299.
+   The dimension is a REGION of the same world (x from DIM.MIN_X to DIM.MAX_X), not a second world: every x_y_z keyed system
+   (blockDiffs, Firebase blocks, chests, furnaces, carvings) then works unchanged. Overworld x maps to x + DIM.OFFSET_X.
+   Everything here is data and pure functions; the behaviour (portal use, sky, vents, hooks) is in the CLOCKWORK DUNES (behaviour) script. */
+const CLOCKWORK = (function(){
+  const ID = {
+    BRASS_SAND:7200, COG_STONE:7201, GEAR_BLOCK:7202, COPPER_ORE:7203, COPPER_BLOCK:7204,
+    CUT_COPPER:7205, COPPER_GLASS:7206, STEAM_VENT:7207, BRASS_BLOCK:7208,
+    RAW_COPPER:7220, COPPER_INGOT:7221, CLOCKWORK_GEAR:7222
+  };
+  const DIM = { OFFSET_X:2000000, MIN_X:1500000, MAX_X:2500000, ENTRY_LIMIT:490000 };
+  // Swappable in one place: what opens the portal. exitNeedsKey=false lets an empty hand leave from the dunes side.
+  const PORTAL = { keyItem:ID.CLOCKWORK_GEAR, frameBlock:ID.COPPER_BLOCK, exitNeedsKey:false, frameW:4, frameH:5 };
+  const TERRAIN = {
+    baseY:40, sandDepth:3,
+    ruinCell:40, ruinChance:0.45, ruinHalf:4, ruinFlatMargin:2, wallH:4,
+    ventCell:24, ventChance:0.30,
+    oreThreshold:0.89
+  };
+  const T = TERRAIN;
+  const BEDROCK_ID = 17;   // BLOCKS[17] is bedrock in this file (checked in the BLOCKS table)
+
+  /* ---------- painters (16x16, work with no PNG; assets/blocks/<id>_<face>.png still overrides) ---------- */
+  const TP = TexturePainters;
+  TP.cw_brass_sand = (ctx, seed)=>{
+    paintNoise(ctx, '#c9a24a', seed, { variance:12, speckleChance:0.16, speckleColor:'#e3c36e', speckleVariance:22 });
+  };
+  TP.cw_cog_stone = (ctx, seed)=>{
+    paintNoise(ctx, '#6d5a47', seed, { variance:12, speckleChance:0.14, speckleColor:'#4d3d2f', speckleVariance:16 });
+    const r = mulberry32(seed + 11);
+    ctx.fillStyle = '#b5651d';
+    for(let i=0;i<5;i++) ctx.fillRect(Math.floor(r()*14)+1, Math.floor(r()*14)+1, 1, 1);
+    ctx.fillStyle = '#8c7a63';
+    ctx.fillRect(7,2,2,1); ctx.fillRect(7,13,2,1); ctx.fillRect(2,7,1,2); ctx.fillRect(13,7,1,2);
+  };
+  // phase (radians) rotates the gear; frame 0 is used as the static fallback texture
+  TP.cw_gear = (ctx, seed, phase)=>{
+    phase = phase || 0;
+    const rnd = mulberry32(seed + 5);
+    for(let y=0;y<16;y++) for(let x=0;x<16;x++){
+      const dx = x + 0.5 - 8, dy = y + 0.5 - 8, r = Math.hypot(dx, dy), th = Math.atan2(dy, dx);
+      let c = shade('#4a3a2a', Math.floor((rnd()-0.5)*14));
+      const tooth = Math.cos(8*(th - phase)) > 0.15;
+      if(r <= 6.9 && (r <= 5.2 || tooth)){
+        c = shade('#a8742f', Math.floor((rnd()-0.5)*20));
+        if(rnd() < 0.12) c = '#9b4a1c';
+        if(r > 2.6 && r <= 4.8 && Math.abs(Math.sin(2*(th - phase))) > 0.35) c = '#3a2c1f';
+        if(r <= 1.2) c = '#2a1f16';
+      }
+      ctx.fillStyle = c; ctx.fillRect(x, y, 1, 1);
+    }
+  };
+  TP.cw_copper_ore = (ctx, seed)=>{
+    paintNoise(ctx, '#6d5a47', seed, { variance:12, speckleChance:0.10, speckleColor:'#4d3d2f', speckleVariance:14 });
+    const r = mulberry32(seed + 3);
+    for(let i=0;i<5;i++){
+      const bx = Math.floor(r()*13)+1, by = Math.floor(r()*13)+1;
+      ctx.fillStyle = shade('#cf7a3e', Math.floor((r()-0.5)*30)); ctx.fillRect(bx, by, 2, 2);
+      if(r() < 0.5){ ctx.fillStyle = '#4fae8a'; ctx.fillRect(bx+2, by+1, 1, 1); }
+    }
+  };
+  TP.cw_copper_block = (ctx, seed)=>{
+    paintNoise(ctx, '#c8743c', seed, { variance:9, speckleChance:0.06, speckleColor:'#4fae8a', speckleVariance:10 });
+    ctx.fillStyle = '#9a5428';
+    ctx.fillRect(0,0,16,1); ctx.fillRect(0,15,16,1); ctx.fillRect(0,0,1,16); ctx.fillRect(15,0,1,16);
+  };
+  TP.cw_cut_copper = (ctx, seed)=>{
+    paintNoise(ctx, '#c47a45', seed, { variance:8, speckleChance:0.05, speckleColor:'#4fae8a', speckleVariance:10 });
+    ctx.fillStyle = '#8f4e27';
+    ctx.fillRect(0,7,16,1); ctx.fillRect(0,15,16,1); ctx.fillRect(7,0,1,16); ctx.fillRect(15,0,1,16);
+    ctx.fillStyle = '#e0955f';
+    ctx.fillRect(0,0,6,1); ctx.fillRect(8,0,6,1); ctx.fillRect(0,8,6,1); ctx.fillRect(8,8,6,1);
+  };
+  // named stained_glass_* on purpose: layerForPaint/alphaForPaint only treat 'glass' and 'stained_glass_*' painters as transparent
+  TP.stained_glass_copper = (ctx)=>{
+    ctx.clearRect(0,0,16,16);
+    ctx.fillStyle = 'rgba(214,128,66,0.5)'; ctx.fillRect(0,0,16,16);
+    ctx.fillStyle = 'rgba(143,78,39,0.95)';
+    ctx.fillRect(0,0,16,1); ctx.fillRect(0,15,16,1); ctx.fillRect(0,0,1,16); ctx.fillRect(15,0,1,16);
+    ctx.fillRect(7,0,2,16); ctx.fillRect(0,7,16,2);
+    ctx.fillStyle = 'rgba(255,235,200,0.55)'; ctx.fillRect(2,2,2,1); ctx.fillRect(2,2,1,2); ctx.fillRect(10,10,2,1);
+  };
+  TP.cw_steam_vent_top = (ctx, seed)=>{
+    paintNoise(ctx, '#3b2f24', seed, { variance:8 });
+    ctx.fillStyle = '#b8873a';
+    ctx.fillRect(0,0,16,2); ctx.fillRect(0,14,16,2); ctx.fillRect(0,0,2,16); ctx.fillRect(14,0,2,16);
+    ctx.fillStyle = '#120c08';
+    for(let y=4;y<=11;y+=3) ctx.fillRect(3,y,10,2);
+    ctx.fillStyle = '#cfc8b8';
+    for(let y=4;y<=11;y+=3) ctx.fillRect(4,y,2,1);
+  };
+  TP.cw_steam_vent_side = (ctx, seed)=>{
+    TP.cw_cog_stone(ctx, seed);
+    ctx.fillStyle = '#b8873a'; ctx.fillRect(0,0,16,2);
+  };
+  TP.cw_brass_block = (ctx, seed)=>{
+    paintNoise(ctx, '#d6a93c', seed, { variance:8, speckleChance:0.05, speckleColor:'#f0cf6e', speckleVariance:14 });
+    ctx.fillStyle = '#f0cf6e'; ctx.fillRect(0,0,16,1); ctx.fillRect(0,0,1,16);
+    ctx.fillStyle = '#9c7424'; ctx.fillRect(0,15,16,1); ctx.fillRect(15,0,1,16);
+  };
+
+  /* ---------- block and item rows (same shape as the JUKEBOX rows) ---------- */
+  function addBlock(id, def){
+    const b = Object.assign({ id, solid:true, transparent:false }, def);
+    BLOCKS[id] = b; ALL_DEFS[id] = b;
+  }
+  addBlock(ID.BRASS_SAND,   { name:'brass_sand',   tex:{ all:'cw_brass_sand' }, hardness:0.5, tool:'shovel' });
+  addBlock(ID.COG_STONE,    { name:'cog_stone',    tex:{ all:'cw_cog_stone' },  hardness:1.8, tool:'pickaxe' });
+  addBlock(ID.GEAR_BLOCK,   { name:'gear_block',   tex:{ all:'cw_gear' },       hardness:2.0, tool:'pickaxe' });
+  addBlock(ID.COPPER_ORE,   { name:'copper_ore',   tex:{ all:'cw_copper_ore' }, hardness:2.5, tool:'pickaxe', minTier:1, dropId:ID.RAW_COPPER });
+  addBlock(ID.COPPER_BLOCK, { name:'copper_block', tex:{ all:'cw_copper_block' }, hardness:3.0, tool:'pickaxe', minTier:1 });
+  addBlock(ID.CUT_COPPER,   { name:'cut_copper',   tex:{ all:'cw_cut_copper' }, hardness:3.0, tool:'pickaxe', minTier:1 });
+  addBlock(ID.COPPER_GLASS, { name:'copper_glass', tex:{ all:'stained_glass_copper' }, hardness:0.3, transparent:true });
+  addBlock(ID.STEAM_VENT,   { name:'steam_vent',   tex:{ top:'cw_steam_vent_top', side:'cw_steam_vent_side', bottom:'cw_cog_stone' }, hardness:1.5, tool:'pickaxe', steamVent:true });
+  addBlock(ID.BRASS_BLOCK,  { name:'brass_block',  tex:{ all:'cw_brass_block' }, hardness:3.0, tool:'pickaxe' });
+  function addItem(id, name, extra){
+    const d = Object.assign({ id, name, isItem:true, icon:name }, extra || {});
+    ITEMS[id] = d; ALL_DEFS[id] = d;
+  }
+  addItem(ID.RAW_COPPER, 'raw_copper');
+  addItem(ID.COPPER_INGOT, 'copper_ingot');
+  addItem(ID.CLOCKWORK_GEAR, 'clockwork_gear', { portalKey:true });
+
+  // inventory tabs (glass goes to Glass by name; the rest of the blocks land in Building)
+  INV_NATURE_TERRAIN.add(ID.BRASS_SAND); INV_NATURE_TERRAIN.add(ID.COG_STONE);
+  INV_NATURE_ORES.add(ID.COPPER_ORE);
+  INV_UTILITY_BLOCKS.add(ID.STEAM_VENT);
+
+  /* ---------- region and coordinate mapping (pure) ---------- */
+  function inDunes(wx){ return wx >= DIM.MIN_X && wx < DIM.MAX_X; }
+  function chunkInDunes(cx){ return inDunes(cx * 16 + 8); }
+  const clampTo = (v, lim)=> Math.max(-lim, Math.min(lim, v));
+  function toDunes(ox, oz){ return { x: Math.round(clampTo(ox, DIM.ENTRY_LIMIT)) + DIM.OFFSET_X, z: Math.round(clampTo(oz, DIM.ENTRY_LIMIT)) }; }
+  function fromDunes(dx, dz){ return { x: dx - DIM.OFFSET_X, z: dz }; }
+  function waygateAnchor(dx, dz){ return { x: Math.round(dx/16)*16, z: Math.round(dz/16)*16 }; }
+
+  /* ---------- terrain (pure, seeded, per column and per voxel; uses the file's own noise helpers) ---------- */
+  function baseHeight(seed, wx, wz){
+    const swell = sfbm2(wx*0.011 + wz*0.004, wz*0.011 - wx*0.004, seed + 5101, 3);
+    const ridge = 1 - Math.abs(sfbm2(wx*0.021, wz*0.017, seed + 5102, 2));
+    const ripple = sfbm2(wx*0.06, wz*0.06, seed + 5103, 2);
+    return Math.round(T.baseY + swell*9 + ridge*ridge*6 + ripple*1.2);
+  }
+  const ruinCache = new Map();
+  function ruinForCell(seed, gx, gz){
+    const key = seed + ':' + gx + ',' + gz;
+    let r = ruinCache.get(key);
+    if(r !== undefined) return r;
+    r = null;
+    if(ihash3(gx, 7, gz, seed + 5201) < T.ruinChance){
+      const span = T.ruinCell - 20;
+      const cx = gx*T.ruinCell + 10 + Math.floor(ihash3(gx, 8, gz, seed + 5202) * span);
+      const cz = gz*T.ruinCell + 10 + Math.floor(ihash3(gx, 9, gz, seed + 5203) * span);
+      const roofed = ihash3(gx, 10, gz, seed + 5204) < 0.6;
+      const pillar = [0,1,2,3].map(k=>{
+        const h = 3 + Math.floor(ihash3(gx, 11 + k, gz, seed + 5205) * 7);
+        return roofed ? Math.max(h, T.wallH + 2) : h;
+      });
+      r = { cx, cz, groundY: baseHeight(seed, cx, cz), roofed, pillar, door: Math.floor(ihash3(gx, 20, gz, seed + 5206) * 4) };
+    }
+    if(ruinCache.size > 4000) ruinCache.clear();
+    ruinCache.set(key, r);
+    return r;
+  }
+  function ventAt(seed, wx, wz){
+    const gx = Math.floor(wx / T.ventCell), gz = Math.floor(wz / T.ventCell);
+    if(ihash3(gx, 30, gz, seed + 5301) >= T.ventChance) return false;
+    const cx = gx*T.ventCell + 4 + Math.floor(ihash3(gx, 31, gz, seed + 5302) * (T.ventCell - 8));
+    const cz = gz*T.ventCell + 4 + Math.floor(ihash3(gx, 32, gz, seed + 5303) * (T.ventCell - 8));
+    const dx = wx - cx, dz = wz - cz;
+    if(dx*dx + dz*dz > 9) return false;
+    return ihash3(wx, 33, wz, seed + 5304) < 0.55;
+  }
+  // h = first air block above the ground (blocks with y < h are solid)
+  function column(seed, wx, wz){
+    let h = baseHeight(seed, wx, wz), ruin = null;
+    const r = ruinForCell(seed, Math.floor(wx / T.ruinCell), Math.floor(wz / T.ruinCell));
+    const reach = T.ruinHalf + T.ruinFlatMargin;
+    if(r && Math.abs(wx - r.cx) <= reach && Math.abs(wz - r.cz) <= reach){ h = r.groundY; ruin = r; }
+    return { h, ruin, vent: !ruin && ventAt(seed, wx, wz) };
+  }
+  function height(seed, wx, wz){ return column(seed, wx, wz).h; }
+  function oreAt(seed, wx, wy, wz){ return vnoise3(wx*0.12, wy*0.22, wz*0.12, seed + 5401) > T.oreThreshold; }
+  // dx, dz from the ruin centre, dy above the ruin floor level
+  function ruinBlock(r, dx, dy, dz){
+    const R = T.ruinHalf, ax = Math.abs(dx), az = Math.abs(dz);
+    if(ax > R || az > R || dy < 0) return 0;
+    if(ax === R && az === R){
+      const h = r.pillar[(dx < 0 ? 0 : 1) + (dz < 0 ? 0 : 2)];
+      return dy < h ? ID.GEAR_BLOCK : 0;
+    }
+    const edge = ax === R || az === R;
+    if(r.roofed && dy === T.wallH) return edge ? ID.COPPER_BLOCK : ID.CUT_COPPER;
+    if(edge && dy < T.wallH){
+      const side = az === R ? (dz < 0 ? 0 : 2) : (dx < 0 ? 3 : 1);
+      const along = az === R ? dx : dz;
+      if(side === r.door && Math.abs(along) <= 1 && dy < 3) return 0;
+      if((dy === 1 || dy === 2) && Math.abs(along) === 2) return ID.COPPER_GLASS;
+      return ID.COG_STONE;
+    }
+    return 0;
+  }
+  function blockAt(seed, col, wx, wy, wz){
+    const minY = MIN_Y;
+    if(wy < minY) return 0;
+    if(wy === minY) return BEDROCK_ID;
+    const h = col.h;
+    if(wy < h){
+      const depth = h - 1 - wy;
+      if(depth === 0){
+        if(col.ruin){
+          const dx = wx - col.ruin.cx, dz = wz - col.ruin.cz;
+          if(Math.abs(dx) <= T.ruinHalf && Math.abs(dz) <= T.ruinHalf) return ((dx + dz) & 1) ? ID.COG_STONE : ID.CUT_COPPER;
+        }
+        if(col.vent) return ID.STEAM_VENT;
+      }
+      if(depth < T.sandDepth) return ID.BRASS_SAND;
+      if(wy > minY + 1 && depth > 3 && oreAt(seed, wx, wy, wz)) return ID.COPPER_ORE;
+      return ID.COG_STONE;
+    }
+    if(col.ruin) return ruinBlock(col.ruin, wx - col.ruin.cx, wy - h, wz - col.ruin.cz);
+    return 0;
+  }
+  function fillChunk(seed, chunk){
+    const S = CHUNK_SIZE, bx = chunk.cx*S, by = chunk.cy*S, bz = chunk.cz*S;
+    for(let lz=0; lz<S; lz++) for(let lx=0; lx<S; lx++){
+      const wx = bx + lx, wz = bz + lz, col = column(seed, wx, wz);
+      for(let ly=0; ly<S; ly++) chunk.blocks[(ly*S + lz)*S + lx] = blockAt(seed, col, wx, by + ly, wz);
+    }
+  }
+
+  /* ---------- portal frame (pure): 4 wide x 5 tall ring of frame blocks, corners optional, open middle ---------- */
+  function frameCells(axis, x0, y0, z0){
+    const ring = [], inner = [], W = PORTAL.frameW, H = PORTAL.frameH;
+    for(let i=0;i<W;i++) for(let j=0;j<H;j++){
+      const edgeI = i === 0 || i === W-1, edgeJ = j === 0 || j === H-1;
+      if(edgeI && edgeJ) continue;
+      const cell = [axis === 0 ? x0 + i : x0, y0 + j, axis === 0 ? z0 : z0 + i];
+      (edgeI || edgeJ ? ring : inner).push(cell);
+    }
+    return { ring, inner };
+  }
+  // getBlock(x,y,z) -> id, isOpen(id) -> bool. Returns the frame that contains the clicked block, or null.
+  function findPortalFrame(getBlock, isOpen, hx, hy, hz){
+    const W = PORTAL.frameW, H = PORTAL.frameH;
+    for(let axis=0; axis<2; axis++) for(let i=0;i<W;i++) for(let j=0;j<H;j++){
+      const x0 = axis === 0 ? hx - i : hx, z0 = axis === 0 ? hz : hz - i, y0 = hy - j;
+      const cells = frameCells(axis, x0, y0, z0);
+      if(!cells.ring.some(c => c[0] === hx && c[1] === hy && c[2] === hz)) continue;
+      if(cells.ring.every(c => getBlock(c[0], c[1], c[2]) === PORTAL.frameBlock) &&
+         cells.inner.every(c => isOpen(getBlock(c[0], c[1], c[2])))) return { axis, x0, y0, z0 };
+    }
+    return null;
+  }
+  function frameCenter(f){
+    const W = PORTAL.frameW;
+    return f.axis === 0 ? { x: f.x0 + W/2, z: f.z0 + 0.5 } : { x: f.x0 + 0.5, z: f.z0 + W/2 };
+  }
+  // Waygate = the frame that is stamped in the dunes at the arrival point. Returns only the cells that differ from getBlock.
+  function planWaygate(seed, ax, az, getBlock, isSolid){
+    const gy = column(seed, ax, az).h, edits = [], ringKeys = new Set();
+    const cells = frameCells(0, ax - 1, gy, az);
+    const put = (x, y, z, id)=>{ if(getBlock(x, y, z) !== id) edits.push([x, y, z, id]); };
+    for(const c of cells.ring){ ringKeys.add(c.join('_')); put(c[0], c[1], c[2], PORTAL.frameBlock); }
+    for(let x=ax-3; x<=ax+4; x++) for(let z=az-4; z<=az+4; z++){
+      for(let y=gy; y<=gy+6; y++) if(!ringKeys.has(x + '_' + y + '_' + z)) put(x, y, z, 0);
+      if(!isSolid(getBlock(x, gy-1, z))) put(x, gy-1, z, ID.COG_STONE);
+    }
+    return { edits, groundY: gy, arrival: { x: ax + 1.0, y: gy, z: az + 3.0 } };
+  }
+
+  return { ID, DIM, PORTAL, TERRAIN, inDunes, chunkInDunes, toDunes, fromDunes, waygateAnchor,
+           baseHeight, column, height, blockAt, fillChunk, ruinBlock,
+           frameCells, findPortalFrame, frameCenter, planWaygate };
+})();
+/* ---- CLOCKWORK DUNES (defs) end ---- */
+
 function hashStr(s){
   let h=0; for(let i=0;i<s.length;i++){ h = (h*31 + s.charCodeAt(i))|0; }
   return h;
@@ -24196,5 +24479,353 @@ J.DISCS.forEach((d, i)=>{
   RECIPES.push({ pattern:[[116,116,116],[116,c,116],[116,116,116]], out:{ id:J.DISC_ITEM + i, count:1 } }); });
 })();
 </script>
+<script>
+/* ---- CLOCKWORK DUNES (behaviour): portal use, terrain hooks, amber sky + sky clock, steam vents, gear animation, recipes ----
+   Loads after everything else; wraps Game / World methods instead of editing them, like the farming and jukebox scripts do.
+   Every hook is gated on WORLD_TYPE === 'default' and on the dunes region, so hub, flat, skyblock and buildbattle run exactly as before. */
+(function(){
+'use strict';
+const CW = CLOCKWORK, ID = CW.ID, P = Game.prototype, W = World.prototype;
+const active = ()=> WORLD_TYPE === 'default';
+const STEAM_VENT_LAUNCH_SPEED = 20;     // blocks/s upward (gravity here is 22, jump is 8): roughly 9 blocks of height
+const STEAM_VENT_COOLDOWN = 0.4;        // seconds between launches
+const GEAR_ANIM_FRAMES = 8, GEAR_ANIM_STEP = 0.2;   // seconds per frame
+const DUNES_FOG_FAR = 110;
+
+/* ---------- recipes and smelting (the game's own tables) ---------- */
+SMELT_RECIPES[ID.COPPER_ORE] = { out:ID.COPPER_INGOT, count:1, time:6 };
+SMELT_RECIPES[ID.RAW_COPPER] = { out:ID.COPPER_INGOT, count:1, time:6 };
+(function addRecipes(){
+  const I = ID.COPPER_INGOT, B = ID.COPPER_BLOCK;
+  RECIPES.push({ pattern:[[I,I,I],[I,I,I],[I,I,I]], out:{id:B, count:1} });
+  RECIPES.push({ pattern:[[B,0,0],[0,0,0],[0,0,0]], out:{id:I, count:9}, shapeless:true, inputs:[B] });
+  RECIPES.push({ pattern:[[B,B,0],[B,B,0],[0,0,0]], out:{id:ID.CUT_COPPER, count:4} });
+  // the portal key is made from overworld iron, so copper is something you earn inside the dunes: iron_ingot (113) on the four sides, raw_iron (117) in the middle
+  const IRON_INGOT = 113, RAW_IRON = 117;
+  RECIPES.push({ pattern:[[0,IRON_INGOT,0],[IRON_INGOT,RAW_IRON,IRON_INGOT],[0,IRON_INGOT,0]], out:{id:ID.CLOCKWORK_GEAR, count:1} });
+})();
+
+/* ---------- item icons (assets/items/<name>.png still overrides through the icon cache) ---------- */
+function makeIcon(id, paint){
+  const c = document.createElement('canvas'); c.width = c.height = 16;
+  paint(c.getContext('2d'));
+  EMBEDDED_ITEM_ICONS[id] = c.toDataURL('image/png');
+}
+makeIcon(ID.RAW_COPPER, g=>{
+  const r = mulberry32(77);
+  for(let y=0;y<16;y++) for(let x=0;x<16;x++){
+    const dx = x + 0.5 - 8, dy = y + 0.5 - 8.5;
+    if(dx*dx/34 + dy*dy/24 < 1 + (r()-0.5)*0.4){
+      g.fillStyle = r() < 0.08 ? '#4fae8a' : shade('#c8743c', Math.floor((r()-0.5)*44));
+      g.fillRect(x, y, 1, 1);
+    }
+  }
+});
+makeIcon(ID.COPPER_INGOT, g=>{
+  g.fillStyle = '#e0955f'; g.fillRect(5,5,8,2);
+  g.fillStyle = '#c8743c'; g.fillRect(3,7,10,3);
+  g.fillStyle = '#8f4e27'; g.fillRect(3,10,10,1);
+  g.fillStyle = '#f2b37f'; g.fillRect(6,5,3,1); g.fillRect(4,7,2,1);
+});
+makeIcon(ID.CLOCKWORK_GEAR, g=>{
+  const r = mulberry32(91);
+  for(let y=0;y<16;y++) for(let x=0;x<16;x++){
+    const dx = x + 0.5 - 8, dy = y + 0.5 - 8, d = Math.hypot(dx, dy), th = Math.atan2(dy, dx);
+    if(d > 7.2 || (d > 5.4 && Math.cos(8*th) <= 0.15) || d <= 1.4) continue;
+    let c = shade('#c8903a', Math.floor((r()-0.5)*20));
+    if(d > 2.6 && d <= 4.8 && Math.abs(Math.sin(2*th)) > 0.35) continue;
+    if(d <= 2.6) c = '#c8743c';
+    g.fillStyle = c; g.fillRect(x, y, 1, 1);
+  }
+});
+
+/* ---------- terrain hooks ---------- */
+const generateChunkBase = W.generateChunk, heightAtBase = W.heightAt, biomeAtBase = W.biomeAt;
+W.generateChunk = function(chunk){
+  if(chunk.generated || !active() || !CW.chunkInDunes(chunk.cx)) return generateChunkBase.call(this, chunk);
+  CW.fillChunk(this.seed, chunk);
+  chunk.generated = true;
+  if(this.pendingEdits){      // player edits recorded before this chunk existed always win over fresh terrain
+    const pk = chunkKey(chunk.cx, chunk.cy, chunk.cz), m = this.pendingEdits.get(pk);
+    if(m){
+      for(const [i, id] of m) chunk.blocks[i] = id;
+      this.pendingEdits.delete(pk);
+      chunk.dirty = true; this.dirtyVersion++;
+    }
+  }
+};
+W.heightAt = function(wx, wz){
+  if(active() && CW.inDunes(wx)) return CW.height(this.seed, wx, wz);
+  return heightAtBase.call(this, wx, wz);
+};
+W.biomeAt = function(wx, wz){
+  if(active() && CW.inDunes(wx)) return 'desert';
+  return biomeAtBase.call(this, wx, wz);
+};
+
+/* ---------- portal use ---------- */
+const isOpenId = id => id === 0 || !!(BLOCKS[id] && BLOCKS[id].solid === false);
+const isSolidId = id => id !== 0 && !isOpenId(id);
+function ensureGenerated(world, x0, x1, y0, y1, z0, z1){
+  const S = CHUNK_SIZE, fl = v => Math.floor(v / S);
+  for(let cx=fl(x0); cx<=fl(x1); cx++) for(let cy=fl(y0); cy<=fl(y1); cy++) for(let cz=fl(z0); cz<=fl(z1); cz++){
+    const ch = world.getChunk(cx, cy, cz, true);
+    if(ch && !ch.generated) world.generateChunk(ch);
+  }
+}
+function applyEdits(g, edits){
+  const upd = {};
+  for(const [x, y, z, id] of edits){
+    g.world.setBlock(x, y, z, id);
+    const k = x + '_' + y + '_' + z;
+    g.blockDiffs[k] = id; upd[k] = id;
+  }
+  if(ONLINE_MODE && edits.length && !g._buildLocked()){
+    fbDB.ref(`worlds/${WORLD_ID}/blocks`).update(upd).catch(err=>{
+      console.error('Clockwork Dunes waygate sync failed:', err);
+      g.showCenterMsg('{{warn}} Sync failed — check Firebase database rules', 2500);
+    });
+  }
+}
+function teleportTo(g, x, y, z, yaw){
+  g.vel.set(0, 0, 0); g._fallPeakY = null; g._cwVentFlight = false;
+  g.pos.set(x, y, z);
+  g.yaw = yaw;
+}
+P._cwEnterDunes = function(frame){
+  const c = CW.frameCenter(frame), d = CW.toDunes(c.x, c.z), a = CW.waygateAnchor(d.x, d.z), w = this.world;
+  const gy = CW.height(w.seed, a.x, a.z);
+  ensureGenerated(w, a.x - 4, a.x + 5, gy - 2, gy + 8, a.z - 5, a.z + 5);
+  const plan = CW.planWaygate(w.seed, a.x, a.z, (x, y, z)=> w.getBlock(x, y, z), isSolidId);
+  applyEdits(this, plan.edits);
+  teleportTo(this, plan.arrival.x, plan.arrival.y, plan.arrival.z, 0);   // yaw 0 looks toward -z (getLookRay), i.e. at the frame
+  this.showCenterMsg('Clockwork Dunes', 1800);
+};
+P._cwLeaveDunes = function(frame){
+  const c = CW.frameCenter(frame), o = CW.fromDunes(c.x, c.z), w = this.world;
+  const ox = Math.round(o.x), oz = Math.round(o.z);
+  const sy = Math.round(w.heightAt(ox, oz));
+  ensureGenerated(w, ox, ox, sy - 8, sy + 12, oz, oz);
+  let ty = sy + 2;
+  for(let y = sy - 6; y <= sy + 10; y++){
+    if(isSolidId(w.getBlock(ox, y - 1, oz)) && isOpenId(w.getBlock(ox, y, oz)) && isOpenId(w.getBlock(ox, y + 1, oz))){ ty = y; break; }
+  }
+  teleportTo(this, ox + 0.5, ty, oz + 0.5, this.yaw);
+  this.showCenterMsg('Overworld', 1500);
+};
+P._cwPortalUse = function(){
+  if(!active() || this.crouching) return false;     // sneak-click keeps placing blocks against the frame
+  const hit = this.raycastBlock(6);
+  if(!hit || this.world.getBlock(hit.x, hit.y, hit.z) !== CW.PORTAL.frameBlock) return false;
+  const held = this.selectedBlock, inDim = CW.inDunes(hit.x);
+  const hasKey = held === CW.PORTAL.keyItem && (GAME_MODE === 'creative' || (this.inventoryCounts[held] || 0) > 0);
+  const heldIsBlock = held > 0 && !!BLOCKS[held];
+  const exitByHand = inDim && !CW.PORTAL.exitNeedsKey && !heldIsBlock;
+  if(!hasKey && !exitByHand) return false;
+  const w = this.world;
+  const frame = CW.findPortalFrame((x, y, z)=> w.getBlock(x, y, z), isOpenId, hit.x, hit.y, hit.z);
+  if(!frame){
+    if(hasKey) this.showCenterMsg('The frame needs a 4x5 ring of copper blocks (corners optional) with an open middle', 2600);
+    return hasKey;
+  }
+  this._swingOnce();
+  if(inDim) this._cwLeaveDunes(frame); else this._cwEnterDunes(frame);
+  return true;
+};
+const placeBlockBase = P.placeBlock;
+P.placeBlock = function(){
+  if(this._cwPortalUse()) return;
+  return placeBlockBase.apply(this, arguments);
+};
+
+/* ---------- other players: hide and ignore anyone who is in the other dimension ---------- */
+const animateOtherPlayersBase = P.animateOtherPlayers;
+P.animateOtherPlayers = function(delta){
+  animateOtherPlayersBase.call(this, delta);
+  if(!active()) return;
+  const mine = CW.inDunes(this.pos.x);
+  for(const p of this.otherPlayers.values()){
+    const same = CW.inDunes(p.group.position.x) === mine;
+    if(!same){ p.group.visible = false; p._cwHidden = true; }
+    else if(p._cwHidden){ p.group.visible = true; p._cwHidden = false; }
+  }
+};
+const raycastPlayerBase = P.raycastPlayer;
+P.raycastPlayer = function(){
+  const hit = raycastPlayerBase.apply(this, arguments);
+  if(hit && active() && CW.inDunes(hit.p.current.x) !== CW.inDunes(this.pos.x)) return null;
+  return hit;
+};
+
+/* ---------- sky: amber light, no sun disc, a clock in the sky ---------- */
+function paintClockBody(){
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), cx = 64, cy = 64;
+  g.fillStyle = '#8f5a22';
+  for(let i=0;i<16;i++){ const a = i/16*Math.PI*2; g.save(); g.translate(cx, cy); g.rotate(a); g.fillRect(-5, -62, 10, 14); g.restore(); }
+  g.beginPath(); g.arc(cx, cy, 54, 0, Math.PI*2); g.fillStyle = '#b8873a'; g.fill();
+  g.beginPath(); g.arc(cx, cy, 46, 0, Math.PI*2); g.fillStyle = '#e8d3a0'; g.fill();
+  g.strokeStyle = '#5b4326'; g.lineWidth = 3;
+  for(let i=0;i<12;i++){ const a = i/12*Math.PI*2; g.beginPath(); g.moveTo(cx + Math.cos(a)*36, cy + Math.sin(a)*36); g.lineTo(cx + Math.cos(a)*44, cy + Math.sin(a)*44); g.stroke(); }
+  return c;
+}
+function paintClockHand(){
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#3a2c1f'; g.fillRect(60, 14, 8, 54);
+  g.beginPath(); g.moveTo(64, 6); g.lineTo(72, 18); g.lineTo(56, 18); g.closePath(); g.fill();
+  g.beginPath(); g.arc(64, 64, 9, 0, Math.PI*2); g.fillStyle = '#b8873a'; g.fill();
+  return c;
+}
+function ensureClock(g){
+  if(g._cwClock) return g._cwClock;
+  const mk = (canvas, order)=>{
+    const tex = new THREE.CanvasTexture(canvas); tex.magFilter = THREE.NearestFilter;
+    // opaque list + alphaTest on purpose: transparent objects are drawn after the terrain and would paint over it
+    const mat = new THREE.MeshBasicMaterial({ map:tex, alphaTest:0.5, depthTest:false, depthWrite:false, fog:false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), mat);
+    m.renderOrder = order; m.frustumCulled = false;
+    return m;
+  };
+  const group = new THREE.Group(), body = mk(paintClockBody(), -5), hand = mk(paintClockHand(), -4);
+  group.add(body); group.add(hand); group.visible = false;
+  g.scene.add(group);
+  g._cwClock = { group, body, hand };
+  return g._cwClock;
+}
+const updateDayNightBase = P.updateDayNight;
+P.updateDayNight = function(delta){
+  updateDayNightBase.call(this, delta);
+  const inDim = active() && CW.inDunes(this.pos.x) && !this._inArchBClearing;
+  if(!inDim){
+    if(this._cwInDunes){
+      this._cwInDunes = false;
+      this.applyGraphicsSettings();                 // restores fog near/far
+      this.ambient.color.set(0x9fb8d8); this.sun.color.setRGB(1, 1, 1);
+      if(this._skyDome) this._skyDome.visible = !!SETTINGS.fancySky && !this._inArchBClearing;
+      if(this._cwClock) this._cwClock.group.visible = false;
+    }
+    return;
+  }
+  this._cwInDunes = true;
+  const angle = this.dayTime * Math.PI * 2 - Math.PI/2;
+  const df = Math.max(0, Math.min(1, Math.sin(angle) * 1.6 + 0.25));
+  const sky = new THREE.Color(0x1a0e07).lerp(new THREE.Color(0x9a6a32), df);
+  this.scene.background = sky; this.scene.fog.color = sky;
+  this.scene.fog.near = 10; this.scene.fog.far = Math.min(this.scene.fog.far, DUNES_FOG_FAR);
+  this.sun.color.set(0xffc27a); this.sun.intensity = Math.min(this.sun.intensity, 0.55 * df + 0.02);
+  this.ambient.color.set(0xb48a58); this.ambient.intensity = 0.22 + 0.30 * df;
+  if(this.moonLight) this.moonLight.intensity = Math.min(this.moonLight.intensity, 0.08);
+  if(this._skyDome) this._skyDome.visible = false;
+  const clock = ensureClock(this), cam = this.camera;
+  const dir = new THREE.Vector3(Math.cos(angle) * 120, Math.sin(angle) * 120 + 20, 40).normalize();
+  clock.group.visible = dir.y > -0.15;
+  clock.group.position.copy(cam.position).addScaledVector(dir, 300);
+  clock.group.lookAt(cam.position);
+  clock.body.rotation.z = this.dayTime * Math.PI * 2 * 3;
+  clock.hand.rotation.z = -this.dayTime * Math.PI * 2;
+  const shadeAmt = 0.35 + 0.65 * df;
+  clock.body.material.color.setScalar(shadeAmt); clock.hand.material.color.setScalar(shadeAmt);
+};
+const updateCloudsBase = P._updateClouds;
+P._updateClouds = function(delta){
+  updateCloudsBase.call(this, delta);
+  if(this.clouds && active() && CW.inDunes(this.pos.x)) this.clouds.visible = false;
+};
+
+/* ---------- steam vents (puffs + hiss) ---------- */
+class SteamPuffs {
+  constructor(scene){
+    this.N = 48; this.pos = new Float32Array(this.N*3); this.vel = new Float32Array(this.N*3); this.life = new Float32Array(this.N); this.next = 0;
+    for(let i=0;i<this.N;i++) this.pos[i*3 + 1] = -10000;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    this.attr = geo.getAttribute('position');
+    this.points = new THREE.Points(geo, new THREE.PointsMaterial({ color:0xf1e6d0, size:0.55, transparent:true, opacity:0.55, depthWrite:false }));
+    this.points.frustumCulled = false;
+    scene.add(this.points);
+  }
+  emit(x, y, z){
+    for(let k=0;k<14;k++){
+      const i = this.next; this.next = (this.next + 1) % this.N;
+      this.pos[i*3] = x + (Math.random()-0.5)*0.5; this.pos[i*3+1] = y; this.pos[i*3+2] = z + (Math.random()-0.5)*0.5;
+      this.vel[i*3] = (Math.random()-0.5)*0.8; this.vel[i*3+1] = 3 + Math.random()*3; this.vel[i*3+2] = (Math.random()-0.5)*0.8;
+      this.life[i] = 0.7 + Math.random()*0.5;
+    }
+  }
+  update(dt){
+    let any = false;
+    for(let i=0;i<this.N;i++){
+      if(this.life[i] <= 0) continue;
+      this.life[i] -= dt; any = true;
+      if(this.life[i] <= 0){ this.pos[i*3 + 1] = -10000; continue; }
+      this.pos[i*3] += this.vel[i*3]*dt; this.pos[i*3+1] += this.vel[i*3+1]*dt; this.pos[i*3+2] += this.vel[i*3+2]*dt;
+    }
+    if(any) this.attr.needsUpdate = true;
+  }
+}
+let audioCtx = null;
+function playHiss(){
+  try{
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if(audioCtx.state === 'suspended') audioCtx.resume();
+    const len = Math.floor(audioCtx.sampleRate * 0.4), buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
+    for(let i=0;i<len;i++) d[i] = (Math.random()*2 - 1) * (1 - i/len);
+    const src = audioCtx.createBufferSource(); src.buffer = buf;
+    const hp = audioCtx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2500;
+    const gain = audioCtx.createGain(); gain.gain.value = 0.18;
+    src.connect(hp); hp.connect(gain); gain.connect(audioCtx.destination); src.start();
+  }catch(e){ /* no audio available: the puffs still show */ }
+}
+
+/* ---------- gear texture animation (skipped when a PNG exists for gear_block) ---------- */
+const GEAR_SLOT_KEY = ID.GEAR_BLOCK + '_all';
+let gearPngPresent = false, gearFrames = null, gearFrame = 0, gearClock = 0;
+(function probeGearPng(){
+  const im = new Image();
+  im.onload = ()=>{ gearPngPresent = true; };
+  im.src = 'assets/blocks/' + ID.GEAR_BLOCK + '_all.png';
+})();
+function animateGear(dt){
+  if(gearPngPresent) return;
+  gearClock += dt;
+  if(gearClock < GEAR_ANIM_STEP) return;
+  gearClock = 0;
+  if(!gearFrames){
+    gearFrames = [];
+    for(let f=0; f<GEAR_ANIM_FRAMES; f++){
+      const c = document.createElement('canvas'); c.width = c.height = 16;
+      TexturePainters.cw_gear(c.getContext('2d'), hashStr(GEAR_SLOT_KEY), f/GEAR_ANIM_FRAMES * (Math.PI*2/8));   // one tooth pitch over the loop
+      gearFrames.push(c);
+    }
+  }
+  gearFrame = (gearFrame + 1) % GEAR_ANIM_FRAMES;
+  BlockAtlas.setImage(GEAR_SLOT_KEY, gearFrames[gearFrame]);
+}
+
+/* ---------- per-frame tick (after the game's own movement step) ---------- */
+const updateMovementBase = P.updateMovement;
+P.updateMovement = function(delta){
+  updateMovementBase.call(this, delta);
+  if(this._cwPuffs) this._cwPuffs.update(delta);
+  if(!active() || !CW.inDunes(this.pos.x)) return;
+  animateGear(delta);
+  this._cwVentCd = Math.max(0, (this._cwVentCd || 0) - delta);
+  if(this._cwVentFlight){
+    if(this.onGround) this._cwVentFlight = false; else this._fallPeakY = null;   // no fall damage for the ride back down
+  }
+  if(this.flying || this._cwVentCd > 0 || !this.onGround) return;
+  const bx = Math.floor(this.pos.x), bz = Math.floor(this.pos.z), by = Math.floor(this.pos.y - 0.05);
+  if(this.world.getBlock(bx, by, bz) !== ID.STEAM_VENT) return;
+  this.vel.y = STEAM_VENT_LAUNCH_SPEED; this.onGround = false;
+  this._cwVentCd = STEAM_VENT_COOLDOWN; this._cwVentFlight = true; this._fallPeakY = null;
+  this._cwPuffs = this._cwPuffs || new SteamPuffs(this.scene);
+  this._cwPuffs.emit(bx + 0.5, by + 1.05, bz + 0.5);
+  playHiss();
+};
+})();
+/* ---- CLOCKWORK DUNES (behaviour) end ---- */
+</script>
+
 </body>
 </html>
