@@ -2718,6 +2718,7 @@ const ITEMS = {
   120: { name:'cooked_meat', isItem:true, icon:'cooked_meat', food:8, sat:12.8 },
   121: { name:'zombie_spawn_egg', isItem:true, icon:'egg_zombie', spawnEgg:'zombie' },
   122: { name:'cow_spawn_egg', isItem:true, icon:'egg_cow', spawnEgg:'cow' },
+  7390: { name:'sheep_spawn_egg', isItem:true, icon:'egg_sheep', spawnEgg:'sheep' },
   123: { name:'pig_spawn_egg', isItem:true, icon:'egg_pig', spawnEgg:'pig' },
   124: { name:'apple', isItem:true, icon:'apple', food:4, sat:2.4 },
   125: { name:'banana', isItem:true, icon:'banana', food:3, sat:1.8 },
@@ -9118,6 +9119,15 @@ function paintMobCell(ctx, r, cx, cy, col, cw=1, ch=1){
   if(w <= 0 || h <= 0) return;
   ctx.fillStyle = col; ctx.fillRect(r[0]+x0, r[1]+y0, w, h);
 }
+// flat speckled pixel skin for the sheep (wool, face, legs)
+const SHEEP_TEX = {};
+function sheepTexture(base, speck){
+  if(SHEEP_TEX[base]) return SHEEP_TEX[base];
+  const c = document.createElement('canvas'); c.width = c.height = 16;
+  const x = c.getContext('2d'); x.fillStyle = base; x.fillRect(0,0,16,16); x.fillStyle = speck;
+  for(let i=0;i<256;i++) if((i*73 + (i>>4)*31) % 11 < 3) x.fillRect(i%16, i>>4, 1, 1);
+  return (SHEEP_TEX[base] = mobTexture(c));
+}
 function mobTexture(canvas){
   const t = new THREE.CanvasTexture(canvas);
   t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
@@ -15147,6 +15157,26 @@ class Game{
       }
       group.add(body, head, snout, earL, earR, tail);
       Object.assign(parts,{ body, head, legs, tail, flashMeshes:[body, head, snout, earL, earR, tailM, ...legMeshes] });
+    } else if(kind==='sheep'){
+      const P = 1/16;
+      const wool = sheepTexture('#eeeae0','#d5d0c3'), skin = sheepTexture('#d8ab92','#c6957c'), eye = sheepTexture('#1d1a18','#1d1a18');
+      // own material per mesh so the red hit flash restores correctly
+      const mk = (w,h,d,map,x,y,z)=>{ const m = new THREE.Mesh(new THREE.BoxGeometry(w*P,h*P,d*P), new THREE.MeshLambertMaterial({ map })); m.position.set(x*P,y*P,z*P); return m; };
+      const body = mk(12,11,16, wool, 0,12.5,1);
+      const head = mk(7,7,7, skin, 0,15.5,-9.5);
+      const extra = [mk(8,3,6, wool, 0,19.5,-8.5), mk(1.5,1.5,.5, eye, -2,16.5,-13.1), mk(1.5,1.5,.5, eye, 2,16.5,-13.1),
+                     mk(3,1.5,2, skin, -4.8,16.5,-8), mk(3,1.5,2, skin, 4.8,16.5,-8)];
+      const tail = new THREE.Group(); tail.position.set(0, 15*P, 9*P);
+      const tailM = mk(4,4,3, wool, 0,0,1); tail.add(tailM);
+      const legMeshes = [], legs = [];
+      for(const [lx,lz] of [[-3.5,-4.5],[3.5,-4.5],[3.5,6.5],[-3.5,6.5]]){
+        const pivot = new THREE.Group(); pivot.position.set(lx*P, 7*P, lz*P);
+        const m = mk(3,7,3, skin, 0,-3.5,0), puff = mk(4,3,4, wool, 0,-1,0);
+        pivot.add(m, puff); group.add(pivot); legs.push(pivot); legMeshes.push(m, puff);
+      }
+      group.add(body, head, tail, ...extra);
+      extra.forEach(m => head.attach(m));
+      Object.assign(parts,{ body, head, legs, tail, flashMeshes:[body, head, tailM, ...extra, ...legMeshes] });
     } else { // hostile: textured zombie built from the standard player rig
       const built = buildPlayerModel(null, getZombieSkinCanvas());
       built.group.traverse(o=>{ if(o.material && o.material.map && !ZOMBIE_SKIN_TEX.includes(o.material.map)) ZOMBIE_SKIN_TEX.push(o.material.map); });
@@ -15311,7 +15341,7 @@ class Game{
         const r = v[id];
         if(!r || !Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.z)) continue;
         const kind = r.k;
-        if(kind!=='cow' && kind!=='pig' && kind!=='zombie') continue;
+        if(kind!=='cow' && kind!=='pig' && kind!=='sheep' && kind!=='zombie') continue;
         if(kind==='zombie' && this._ruleOn('peaceful')) continue; // peaceful: don't draw anyone else's zombies either
         const key = uid + ':' + id;
         seen.add(key);
@@ -15569,25 +15599,21 @@ class Game{
     // Passive animals: keep a small population loosely near the player, on
     // grass, in daylight-agnostic fashion (they just don't like to spawn at
     // night, matching classic survival-game rules).
-    const maxAnimals = 40, maxHostiles = 24; // was 26 / 12
+    const maxAnimals = document.body.classList.contains('mobile-ui') ? 60 : 90, maxHostiles = 24; // was 26 / 12
     const px = Math.floor(this.pos.x), pz = Math.floor(this.pos.z);
-    // Roughly one attempt a second (frame-rate independent). Cows are favoured: the area around you
-    // is topped up to a handful of cows first, then it's mostly cows with the odd pig.
+    // Herds of 2-4 of one kind, four attempts a second, equal odds for cow, pig and sheep.
     this._animalSpawnT = (this._animalSpawnT||0) + (delta||0.016);
-    if(this._animalSpawnT >= 0.25){ // was every 0.5s
+    if(this._animalSpawnT >= 0.25){
       this._animalSpawnT = 0;
-      if(this.animals.length < maxAnimals && !this.isNight && Math.random() < 0.85){
-        let cows = 0, nearCows = 0;
-        for(const a of this.animals) if(a.kind==='cow'){ cows++; if(Math.hypot(a.pos.x-this.pos.x, a.pos.z-this.pos.z) < 48) nearCows++; }
+      if(this.animals.length < maxAnimals && !this.isNight){
         const ang = Math.random()*Math.PI*2, rad = 14 + Math.random()*24;
-        const ax = px + Math.floor(Math.cos(ang)*rad), az = pz + Math.floor(Math.sin(ang)*rad);
-        const biome = this.world.biomeAt(ax,az);
-        if(BIOME_TREES[biome]){
+        const cx = px + Math.floor(Math.cos(ang)*rad), cz = pz + Math.floor(Math.sin(ang)*rad);
+        const kind = ['cow','pig','sheep'][Math.floor(Math.random()*3)];
+        for(let n = 2 + Math.floor(Math.random()*3); n > 0 && this.animals.length < maxAnimals; n--){
+          const ax = cx + Math.floor(Math.random()*7) - 3, az = cz + Math.floor(Math.random()*7) - 3;
+          if(!BIOME_TREES[this.world.biomeAt(ax,az)]) continue;
           const ay = this.world.heightAt(ax,az)+1;
-          if(this.isSolidAt(ax,ay-1,az) && !this.isSolidAt(ax,ay,az)){
-            const wantCow = cows < 24 && (nearCows < 8 || Math.random() < 0.6);
-            this.spawnAnimal(ax+0.5, ay, az+0.5, wantCow ? 'cow' : 'pig');
-          }
+          if(this.isSolidAt(ax,ay-1,az) && !this.isSolidAt(ax,ay,az)) this.spawnAnimal(ax+0.5, ay, az+0.5, kind);
         }
       }
     }
@@ -15610,7 +15636,7 @@ class Game{
     if(kind==='zombie') this.spawnHostile(x,y,z,true); else this.spawnAnimal(x,y,z,kind);
   }
   spawnAnimal(x,y,z,forceKind){
-    const kind = forceKind || (Math.random()<0.5 ? 'cow' : 'pig');
+    const kind = forceKind || ['cow','pig','sheep'][Math.floor(Math.random()*3)];
     const { group, parts } = this.buildMobModel(kind);
     group.position.set(x,y,z);
     this.scene.add(group);
@@ -15767,7 +15793,7 @@ class Game{
   // Shared walk + gravity step for passive animals: real block collision, so they stand on whatever is
   // actually there (hills, water edges, things you built) instead of following the terrain-height formula.
   // [half width, height] of a mob's body. Zombies use the 0.3 / 1.8 defaults of the _mob* collision helpers.
-  _mobSize(m){ return m.kind === 'cow' ? [0.4, 1.3] : m.kind === 'zombie' ? [0.3, 1.8] : [0.3, 0.9]; }
+  _mobSize(m){ return m.kind === 'cow' ? [0.4, 1.3] : m.kind === 'zombie' ? [0.3, 1.8] : m.kind === 'sheep' ? [0.4, 1.2] : [0.3, 0.9]; }
   _moveAnimal(m, wishX, wishZ, speed, dt, r, h){
     if(m.vy === undefined){ m.vy = 0; m.onGround = false; }
     const feetId = this.world.getBlock(Math.floor(m.pos.x), Math.floor(m.pos.y+0.2), Math.floor(m.pos.z));
@@ -15970,7 +15996,8 @@ class Game{
       if(kind==='animal'){
         const raw = 119; // raw_meat
         this._giveOrDrop(raw, 1+Math.floor(Math.random()*2));
-        this.showCenterMsg(mob.kind==='cow' ? 'Cow defeated — raw meat collected' : 'Pig defeated — raw meat collected', 1200);
+        if(mob.kind==='sheep') this._giveOrDrop(31, 1); // wool_white
+        this.showCenterMsg(mob.kind==='cow' ? 'Cow defeated — raw meat collected' : mob.kind==='sheep' ? 'Sheep defeated — raw meat and wool collected' : 'Pig defeated — raw meat collected', 1200);
       } else {
         // small chance of a bit of loose coal, otherwise nothing — hostiles
         // are here for danger/tension, not primarily as a farming loop
@@ -18754,6 +18781,7 @@ const ItemIconPainters = {
   lava_bucket(ctx){ ItemIconPainters._bucket(ctx, '#f08a1c'); },
   egg_zombie(ctx){ ItemIconPainters._egg(ctx,'#4a8a4a','#2a5a7a'); },
   egg_cow(ctx){ ItemIconPainters._egg(ctx,'#e8e0d0','#3a2a20'); },
+  egg_sheep(ctx){ ItemIconPainters._egg(ctx,'#f1ede4','#d9a58c'); },
   egg_pig(ctx){ ItemIconPainters._egg(ctx,'#e8a0a8','#d88090'); },
   raw_meat(ctx){
     ctx.fillStyle='#c95a5a'; ctx.beginPath(); ctx.ellipse(16,16,10,7,0.3,0,Math.PI*2); ctx.fill();
@@ -25139,16 +25167,18 @@ function cwWarp(game, q){
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, IN = calm ? 400 : 1700, OUT = calm ? 300 : 1100;
   const start = performance.now(), m = Math.min(w,h);
   let gone = false, ok = false, opened = 0, shown = 0, hold = null;
-  // share of ALL chunks in render distance that are actually on screen (not merely requested)
+  // share of nearby chunks that are actually on screen (not merely requested)
   const ready = ()=>{
     const st = game._stream, S = CHUNK_SIZE;
     if(!st || st.pcx !== Math.floor(game.pos.x/S) || st.pcz !== Math.floor(game.pos.z/S)) return 0;
     const queued = new Set(game._meshReady.map(r => r.chunk));
-    const drawn = st.chunks.filter(c => c.generated && !c._meshing && !c.dirty && !queued.has(c) &&
+    // only the 5x5 columns around the player gate the reveal; farther ones stream in behind the fog
+    const near = st.chunks.filter(c => Math.abs(c.cx - st.pcx) <= 2 && Math.abs(c.cz - st.pcz) <= 2);
+    const drawn = near.filter(c => c.generated && !c._meshing && !c.dirty && !queued.has(c) &&
       c.mesh && (c.mesh.parent || c.mesh.userData.empty)).length;
-    return st.chunks.length ? drawn / st.chunks.length : 1;
+    return near.length ? drawn / near.length : 1;
   };
-  let fullSince = 0;
+  let fullSince = 0, painted = 0;
   const frame = now =>{
     const t = now - start;
     if(!gone && t >= IN){
@@ -25161,11 +25191,12 @@ function cwWarp(game, q){
       shown = Math.max(shown, part);
       if(ok && hold){ game.pos.set(hold.x, hold.y, hold.z); game.vel.set(0,0,0); game._fallPeakY = null; }  // no falling while hidden
       else if(ok) hold = game.pos.clone();
-      // open only after the world has stayed fully drawn for 0.6 s; 45 s cap so nobody gets stuck
-      fullSince = part >= .999 ? fullSince || t : 0;
-      if(!ok || (fullSince && t - fullSince > 600) || t > IN+45000) opened = t;
+      // open once the nearby world is drawn; 8 s cap so a slow phone never sits there
+      fullSince = part >= .97 ? fullSince || t : 0;
+      if(!ok || (fullSince && t - fullSince > 150) || t > IN+8000) opened = t;
     }
     const k = !gone ? Math.min(1, t/IN) : !opened ? 1 : Math.max(0, 1 - (t-opened)/OUT);
+    if(gone && !opened){ if(now - painted < 66) return requestAnimationFrame(frame); painted = now; }  // ~15 fps while waiting: leave time for chunk building
     const outer = gone ? (1-k)*far*1.15 : 0, inner = gone ? far*2 : far*1.1*(1-Math.min(1,k*1.5));
     px.fill(0);
     if(!calm) for(let y=0;y<h;y++) for(let x=0;x<w;x++){
