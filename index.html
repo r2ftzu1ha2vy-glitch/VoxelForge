@@ -12630,14 +12630,16 @@ class Game{
       // pointerup, touchend and click all lead here; whichever arrives first wins,
       // the others are ignored for 500ms so a tap can never double-toggle.
       const fire = (e)=>{
+        if(e && e.type==='touchend' && e.cancelable) e.preventDefault(); // always: stops the ghost click
         if(e && e.type!=='click'){
           const pt = (e.changedTouches && e.changedTouches[0]) || e;
           if(pt && pt.clientX!==undefined && !inside(pt)) return; // finger slid off the button
         }
         const now = performance.now();
-        if(now - last < 500) return; last = now;
+        if(now - last < 500) return; last = Infinity; // locked while fn runs
         if(e && e.cancelable) e.preventDefault();
         try{ fn(); }catch(err){ console.error('mobile button failed', err); }
+        last = performance.now(); // debounce counts from when fn FINISHED
       };
       el.addEventListener('pointerup', fire);
       el.addEventListener('touchend', fire, {passive:false});
@@ -24907,26 +24909,40 @@ P._cwLeaveDunes = function(frame){
 };
 P._cwPortalUse = function(){
   if(!active() || this.crouching) return false;     // sneak-click keeps placing blocks against the frame
-  const hit = this.raycastBlock(6);
-  if(!hit) return false;
-  const inDim = CW.inDunes(hit.x), frameId = inDim ? CW.PORTAL.exitFrameBlock : CW.PORTAL.frameBlock;
-  if(this.world.getBlock(hit.x, hit.y, hit.z) !== frameId) return false;
+  if(this._cwTravelling) return true;
+  const w = this.world, get = (x, y, z)=> w.getBlock(x, y, z);
+  const inDim = CW.inDunes(this.pos.x), frameId = inDim ? CW.PORTAL.exitFrameBlock : CW.PORTAL.frameBlock;
+  let hit = this.raycastBlock(6), frame = null;
+  const onFrame = !!hit && get(hit.x, hit.y, hit.z) === frameId;
+  if(onFrame) frame = CW.findPortalFrame(get, isOpenId, hit.x, hit.y, hit.z, frameId);
+  else {
+    // aiming through the opening: walk the look ray, then drop to the frame block under it
+    const r = this.getLookRay(), o = r.origin, d = r.dir || r.direction;
+    for(let t = 0.5; d && t <= 6 && !frame; t += 0.25){
+      const x = Math.floor(o.x + d.x*t), y = Math.floor(o.y + d.y*t), z = Math.floor(o.z + d.z*t);
+      if(!isOpenId(get(x, y, z))) break;
+      for(let k = 1; k < CW.PORTAL.frameH; k++){
+        if(get(x, y-k, z) === frameId){ frame = CW.findPortalFrame(get, isOpenId, x, y-k, z, frameId); break; }
+        if(!isOpenId(get(x, y-k, z))) break;
+      }
+    }
+  }
+  if(!onFrame && !frame) return false;
   const held = this.selectedBlock;
   const hasKey = held === CW.PORTAL.keyItem && (GAME_MODE === 'creative' || (this.inventoryCounts[held] || 0) > 0);
   const heldIsBlock = held > 0 && !!BLOCKS[held];
   const exitByHand = inDim && !CW.PORTAL.exitNeedsKey && !heldIsBlock;
   if(!hasKey && !exitByHand) return false;
-  const w = this.world;
-  const frame = CW.findPortalFrame((x, y, z)=> w.getBlock(x, y, z), isOpenId, hit.x, hit.y, hit.z, frameId);
   if(!frame){
     if(hasKey) this.showCenterMsg('The frame needs a 4x5 ring of stone bricks (corners optional) with an open middle', 2600);
     return hasKey;
   }
+  const lit = this._cwLit || (this._cwLit = new Map()), id = [frame.axis, frame.x0, frame.y0, frame.z0].join('_');
+  if(lit.has(id)) return true;                     // already burning: just walk in
   this._swingOnce();
-  if(inDim){ this._cwLeaveDunes(frame); return true; }
-  this._cwEnterDunes(frame);
-  if(CW.PORTAL.consumeKeyOnEnter && GAME_MODE !== 'creative' && this.inventoryCounts[held] < INF_COUNT && --this.inventoryCounts[held] <= 0){
-    delete this.inventoryCounts[held];      // same removal as the cushion placement code
+  cwLight(this, id, frame, frameId, inDim);
+  if(!inDim && CW.PORTAL.consumeKeyOnEnter && GAME_MODE !== 'creative' && this.inventoryCounts[held] < INF_COUNT && --this.inventoryCounts[held] <= 0){
+    delete this.inventoryCounts[held];
     const slot = this.hotbar.indexOf(held);
     if(slot !== -1) this.hotbar[slot] = 0;
     this.selectedBlock = 0;
@@ -24934,6 +24950,259 @@ P._cwPortalUse = function(){
   this.updateHotbarUI();
   return true;
 };
+
+/* ---------- pixel art helpers (16 px per block, hard edges) ---------- */
+const CW_PAL = ['#2a1406','#5a2a0c','#a8561a','#e8922c','#ffd36a','#fff4cc'];
+const CW_BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => v/16 - .47);
+const CW_RGB = CW_PAL.map(h => [1,3,5].map(i => parseInt(h.substr(i,2),16)));
+function cwShade(v, x, y){ return Math.max(0, Math.min(5, Math.floor(v*6 + CW_BAYER[(y&3)*4 + (x&3)]))); }
+function cwGear(g, cx, cy, R, rot, color){
+  g.fillStyle = color;
+  for(let y=-R-2;y<=R+2;y++) for(let x=-R-2;x<=R+2;x++){
+    const r = Math.hypot(x,y), edge = Math.sin((Math.atan2(y,x)+rot)*8) > 0 ? R+2 : R;
+    if(r <= edge && r > R*.55) g.fillRect(cx+x|0, cy+y|0, 1, 1);
+  }
+}
+
+function cwPixelClock(g, cx, cy, R, turn){
+  const dot = (x,y,c,n=1)=>{ g.fillStyle = c; g.fillRect(Math.round(x-n/2), Math.round(y-n/2), n, n); };
+  for(let y=-R;y<=R;y++) for(let x=-R;x<=R;x++){
+    const r = Math.hypot(x,y);
+    if(r <= R) dot(cx+x+.5, cy+y+.5, r > R-2 ? CW_PAL[2] : r > R-3 ? CW_PAL[0] : CW_PAL[5]);
+  }
+  for(let i=0;i<12;i++){ const a = i*Math.PI/6; dot(cx+Math.sin(a)*(R-4), cy-Math.cos(a)*(R-4), CW_PAL[1]); }
+  const hand = (a, len, c)=>{ for(let k=0;k<=len;k++) dot(cx+Math.sin(a)*k, cy-Math.cos(a)*k, c); };
+  hand(turn, R-4, '#8a2f16'); hand(turn/12, Math.round(R*.45), CW_PAL[0]); dot(cx, cy, CW_PAL[3], 2);
+}
+
+/* ---------- in-world portal: liquid face, halo, shockwave and cogs ---------- */
+function cwTexture(w, h){
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const tex = new THREE.CanvasTexture(cv);
+  tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+  return { g:cv.getContext('2d'), tex };
+}
+function cwPlane(w, h, tex, extra){
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial(Object.assign(
+    { map:tex, side:THREE.DoubleSide, transparent:true, depthWrite:false }, extra)));
+}
+// brass cog with rim light, spokes and hub, painted once and spun in 3D
+function cwCogTexture(){
+  const T = cwTexture(32, 32), g = T.g;
+  for(let y=0;y<32;y++) for(let x=0;x<32;x++){
+    const dx = x-15.5, dy = y-15.5, r = Math.hypot(dx,dy), a = Math.atan2(dy,dx);
+    const rim = Math.cos(a*10) > .1 ? 15.6 : 12.8;
+    if(r > rim || (r > 4.5 && r < 9 && Math.abs(Math.sin(a*2)) > .32)) continue;
+    g.fillStyle = CW_PAL[r < 1.8 ? 0 : (r > rim-1.3 || (r > 9 && r < 10.2)) ? (dx+dy < 0 ? 4 : 1) : r < 4.5 ? 4 : dx+dy < 0 ? 3 : 2];
+    g.fillRect(x,y,1,1);
+  }
+  T.tex.needsUpdate = true;
+  return T.tex;
+}
+function cwLight(game, id, frame, frameId, inDim, delay = 0){
+  const face = cwTexture(32, 48), halo = cwTexture(32, 40), wave = cwTexture(32, 32), cog = cwCogTexture();
+  for(let y=0;y<40;y++) for(let x=0;x<32;x++){
+    const v = 1 - Math.hypot((x-15.5)/16, (y-19.5)/20);
+    if(v + CW_BAYER[(y&3)*4+(x&3)]*.3 > .1){ halo.g.fillStyle = v > .4 ? CW_PAL[3] : CW_PAL[2]; halo.g.fillRect(x,y,1,1); }
+  }
+  for(let k=0;k<200;k++){ const a = k*Math.PI/100; wave.g.fillStyle = CW_PAL[4]; wave.g.fillRect(16+Math.cos(a)*14|0, 16+Math.sin(a)*14|0, 2, 2); }
+  halo.tex.needsUpdate = wave.tex.needsUpdate = true;
+  const add = { blending:THREE.AdditiveBlending };
+  const group = new THREE.Group(), surface = cwPlane(2, 3, face.tex), glow = cwPlane(4.6, 5.8, halo.tex, add), ring = cwPlane(3, 3, wave.tex, add);
+  group.add(glow, surface, ring);
+  // meshed cog clusters on the top corners and one pair low down, on both faces of the frame
+  const cogs = [];
+  for(const face2 of [1,-1]) for(const [x,y,size,speed] of [[-1.55,2.05,1.7,1],[-.55,2.62,.9,-1.9],[1.6,2.1,1.35,-1.25],[1.75,-1.8,1.5,.9],[-1.75,-2,1,-1.4]]){
+    const m = cwPlane(size, size, cog, { alphaTest:.5, depthWrite:true });
+    m.position.set(x, y, face2*(.53 + cogs.length%5*.006));
+    group.add(m); cogs.push({ m, speed:speed*face2, delay:(cogs.length%5)*.09 });
+  }
+  const c = CW.frameCenter(frame);
+  group.position.set(c.x, frame.y0 + CW.PORTAL.frameH/2, c.z);
+  if(frame.axis === 1) group.rotation.y = Math.PI/2;
+  game.scene.add(group);
+  game._cwLit.set(id, { frame, frameId, inDim, face, group, surface, glow, ring, cogs, textures:[face.tex, halo.tex, wave.tex, cog],
+    born:performance.now() + delay, world:game.world });
+  if(!game._cwRaf) game._cwRaf = requestAnimationFrame(now => cwTick(game, now));
+}
+// the face: liquid time pours up into the frame, then swells and ripples with rising sparks
+const CW_SEA = ['#07102e','#10275c','#135a80','#1fa3a8','#7cf0d8','#f2fffb'].map(h => [1,3,5].map(i => parseInt(h.substr(i,2),16)));
+function cwDrawPortal(q, now){
+  const t = (now - q.born)/1000, g = q.face.g;
+  const fill = Math.max(0, Math.min(1, (t-.35)/1.1)), on = fill*fill*(3-2*fill);
+  const img = g.createImageData(32,48), px = img.data;
+  const put = (x, y, c)=>{ if(x<0||x>31||y<0||y>47) return; const i = (y*32+x)*4, v = CW_SEA[c]; px[i]=v[0]; px[i+1]=v[1]; px[i+2]=v[2]; px[i+3]=255; };
+  if(on > 0) for(let x=0;x<32;x++){
+    const level = 50 - on*54 + (on < 1 ? Math.sin(x*.4 + t*11)*2.2 : 0);       // sloshing fill line
+    for(let y=Math.max(0, Math.ceil(level));y<48;y++){
+      const wx = x + Math.sin(y*.19 + t*1.7)*3.5 + Math.sin((x+y)*.09 - t)*2;  // domain warp = liquid flow
+      const wy = y + Math.cos(x*.23 - t*1.3)*3.5;
+      const flow = Math.sin(wx*.27 + t*.9) + Math.sin(wy*.21 - t*1.5) + Math.sin((wx+wy)*.15 + t*.6);
+      const r = Math.hypot(x-15.5, (y-23.5)*.75);
+      const ripple = Math.pow(Math.max(0, Math.sin(r*.62 - t*4.2)), 6);        // drops spreading from the centre
+      const caustic = Math.pow(1 - Math.min(1, Math.abs(flow)), 5);
+      put(x, y, y - level < 1.5 && on < 1 ? 5 : cwShade(.14 + (flow+3)*.055 + caustic*.32 + ripple*.3, x, y));
+    }
+  }
+  if(on >= 1) for(let k=0;k<16;k++){                // four-point sparks drifting upward
+    const u = (t*(.14 + (k%3)*.05) + k*.618)%1;
+    const x = Math.round((k*11.3)%28 + 2 + Math.sin(t*2 + k)*1.5), y = Math.round(47 - u*47);
+    const big = Math.sin(t*5 + k*1.9) > .55;
+    put(x, y, 5);
+    if(big) for(const [ox,oy] of [[1,0],[-1,0],[0,1],[0,-1]]) put(x+ox, y+oy, 4);
+  }
+  g.putImageData(img,0,0);
+  q.face.tex.needsUpdate = true;
+  q.glow.material.opacity = on*(.3 + .1*Math.sin(t*3.5));
+  const w = (t - 1.45)/.7;                                      // shockwave as the iris locks open
+  q.ring.visible = w > 0 && w < 1;
+  q.ring.scale.setScalar(.2 + Math.max(0,w)*2.4); q.ring.material.opacity = 1 - w;
+  for(const c of q.cogs){
+    const u = Math.max(0, Math.min(1, (t - c.delay)/.45));
+    c.m.visible = u > 0;
+    c.m.scale.setScalar(u < 1 ? u*(1 + Math.sin(u*Math.PI)*.45) : 1);   // pop in with overshoot
+    const spin = Math.max(0,t)*.8 + Math.max(0, 1.6-t)*Math.max(0,t)*3;  // wind up fast, settle
+    c.m.rotation.z = Math.floor(spin*c.speed*16)/16;                     // stepped, pixel-style
+  }
+}
+function cwExtinguish(game, id, q){
+  game.scene.remove(q.group);
+  q.group.traverse(o => { if(o.geometry) o.geometry.dispose(); if(o.material) o.material.dispose(); });
+  q.textures.forEach(t => t.dispose());
+  game._cwLit.delete(id);
+}
+function cwTick(game, now){
+  const px = Math.floor(game.pos.x), py = Math.floor(game.pos.y + .1), pz = Math.floor(game.pos.z), w = game.world;
+  let standing = null;
+  for(const [id, q] of game._cwLit){
+    const f = q.frame, c = CW.frameCenter(f), dist = Math.hypot(game.pos.x - c.x, game.pos.z - c.z);
+    const probe = f.axis === 0 ? [f.x0+1, f.y0, f.z0] : [f.x0, f.y0, f.z0+1];
+    // only validate nearby: unloaded chunks read as air
+    if(q.world !== w || (dist < 24 && !CW.findPortalFrame((x,y,z)=> w.getBlock(x,y,z), isOpenId, ...probe, q.frameId))){ cwExtinguish(game, id, q); continue; }
+    const along = f.axis === 0 ? px - f.x0 : pz - f.z0, across = f.axis === 0 ? pz === f.z0 : px === f.x0;
+    if(across && along >= 1 && along <= CW.PORTAL.frameW-2 && py > f.y0 && py < f.y0 + CW.PORTAL.frameH-1) standing = q;
+    if(dist < 64) cwDrawPortal(q, now);
+  }
+  if(!standing) game._cwInside = false;            // step out to re-arm
+  else if(!game._cwInside && !game._cwTravelling && !game.dead && !game.paused && now - standing.born > 1800){
+    game._cwInside = game._cwTravelling = true;
+    cwWarp(game, standing);
+  }
+  game._cwRaf = game._cwLit.size || game._cwTravelling ? requestAnimationFrame(n => cwTick(game, n)) : 0;
+}
+
+/* ---------- travel, then light the portal on the far side ---------- */
+function cwTravel(game, q){
+  const w = game.world, f = q.frame, get = (x,y,z)=> w.getBlock(x,y,z);
+  const lightAt = (frame, frameId, inDim)=>{
+    const id = [frame.axis, frame.x0, frame.y0, frame.z0].join('_');
+    if(!game._cwLit.has(id)) cwLight(game, id, frame, frameId, inDim, 300);
+  };
+  if(!q.inDim){
+    const dir = game.getLookRay().dir;
+    game._cwHome = { frame:f, side:-Math.sign(f.axis === 0 ? dir.z : dir.x) || 1, world:w };
+    game._cwEnterDunes(f);
+    const x = Math.floor(game.pos.x), y = Math.floor(game.pos.y), z = Math.floor(game.pos.z), id = CW.PORTAL.exitFrameBlock;
+    for(let dz=-8;dz<=2;dz++) for(let dx=-4;dx<=4;dx++) for(let dy=-3;dy<=6;dy++){
+      if(get(x+dx,y+dy,z+dz) !== id) continue;
+      const found = CW.findPortalFrame(get, isOpenId, x+dx, y+dy, z+dz, id);
+      if(found){ lightAt(found, id, true); return; }
+    }
+    return;
+  }
+  const home = game._cwHome;
+  if(home && home.world === w){
+    const h = home.frame, c = CW.frameCenter(h), X = Math.floor(c.x), Z = Math.floor(c.z);
+    ensureGenerated(w, X-4, X+4, h.y0-2, h.y0+8, Z-4, Z+4);
+    const id = CW.PORTAL.frameBlock, probe = h.axis === 0 ? [h.x0+1, h.y0, h.z0] : [h.x0, h.y0, h.z0+1];
+    if(CW.findPortalFrame(get, isOpenId, ...probe, id)){
+      for(const side of [home.side, -home.side]) for(const d of [1,2]) for(const y of [h.y0+1, h.y0, h.y0+2]){
+        const nx = h.axis === 0 ? 0 : side, nz = h.axis === 0 ? side : 0, x = c.x + nx*d, z = c.z + nz*d;
+        const bx = Math.floor(x), bz = Math.floor(z);
+        if(isSolidId(get(bx,y-1,bz)) && isOpenId(get(bx,y,bz)) && isOpenId(get(bx,y+1,bz))){
+          teleportTo(game, x, y, z, Math.atan2(-nx, -nz));
+          game.showCenterMsg('Overworld', 1500);
+          lightAt(h, id, false); return;
+        }
+      }
+    }
+  }
+  game._cwLeaveDunes(f);                           // home frame unknown or blocked: old behaviour, nothing to light
+}
+
+/* ---------- screen warp: dithered time tunnel irises shut, then opens on the other side ---------- */
+function cwWarp(game, q){
+  const cv = document.createElement('canvas'), s = 6, w = cv.width = Math.ceil(innerWidth/s), h = cv.height = Math.ceil(innerHeight/s);
+  cv.style.cssText = 'position:fixed;left:0;top:0;width:'+w*s+'px;height:'+h*s+'px;z-index:9999;pointer-events:none;image-rendering:pixelated';
+  document.body.appendChild(cv);
+  const g = cv.getContext('2d'), img = g.createImageData(w,h), px = img.data, far = Math.hypot(w,h)/2, dir = q.inDim ? -1 : 1;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, IN = calm ? 400 : 1700, OUT = calm ? 300 : 1100;
+  const start = performance.now(), m = Math.min(w,h);
+  let gone = false, ok = false, opened = 0, shown = 0, hold = null;
+  // share of ALL chunks in render distance that are actually on screen (not merely requested)
+  const ready = ()=>{
+    const st = game._stream, S = CHUNK_SIZE;
+    if(!st || st.pcx !== Math.floor(game.pos.x/S) || st.pcz !== Math.floor(game.pos.z/S)) return 0;
+    const queued = new Set(game._meshReady.map(r => r.chunk));
+    const drawn = st.chunks.filter(c => c.generated && !c._meshing && !c.dirty && !queued.has(c) &&
+      c.mesh && (c.mesh.parent || c.mesh.userData.empty)).length;
+    return st.chunks.length ? drawn / st.chunks.length : 1;
+  };
+  let fullSince = 0;
+  const frame = now =>{
+    const t = now - start;
+    if(!gone && t >= IN){
+      gone = true;
+      try{ if(!game.dead && game.world === q.world){ cwTravel(game, q); ok = true; } }
+      catch(err){ console.error('portal travel failed', err); }
+    }
+    if(gone && !opened){
+      const part = ok ? ready() : 1;
+      shown = Math.max(shown, part);
+      if(ok && hold){ game.pos.set(hold.x, hold.y, hold.z); game.vel.set(0,0,0); game._fallPeakY = null; }  // no falling while hidden
+      else if(ok) hold = game.pos.clone();
+      // open only after the world has stayed fully drawn for 0.6 s; 45 s cap so nobody gets stuck
+      fullSince = part >= .999 ? fullSince || t : 0;
+      if(!ok || (fullSince && t - fullSince > 600) || t > IN+45000) opened = t;
+    }
+    const k = !gone ? Math.min(1, t/IN) : !opened ? 1 : Math.max(0, 1 - (t-opened)/OUT);
+    const outer = gone ? (1-k)*far*1.15 : 0, inner = gone ? far*2 : far*1.1*(1-Math.min(1,k*1.5));
+    px.fill(0);
+    if(!calm) for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+      const dx = x-w/2, dy = y-h/2, r = Math.hypot(dx,dy) + .5;
+      if(gone ? r < outer : r < inner) continue;
+      const a = Math.atan2(dy,dx)/Math.PI, depth = m/r*2 + t*.006*(1+k*2);
+      const v = .3 + .25*Math.sin(a*Math.PI*6 + depth*1.3*dir) + .2*Math.sin(depth*4) + .3*Math.max(0, 1-r/(m*.35));
+      const edge = gone && r < outer+3, c = CW_RGB[edge ? 5 : cwShade(v,x,y)], i = (y*w+x)*4;
+      px[i] = c[0]; px[i+1] = c[1]; px[i+2] = c[2]; px[i+3] = 255;
+    }
+    g.putImageData(img,0,0);
+    if(calm){ g.fillStyle = 'rgba(90,42,12,'+k+')'; g.fillRect(0,0,w,h); }
+    else {
+      for(let n=0;n<8;n++){                        // gears rushing past the viewer
+        const u = (t*.0007*(1+k) + n/8)%1, a = n*2.4 + t*.001*dir, d = u*u*far*1.3;
+        if(d > outer && k > .5) cwGear(g, w/2+Math.cos(a)*d, h/2+Math.sin(a)*d, 2+u*u*m*.12|0, t*.008*dir, CW_PAL[u > .6 ? 4 : 2]);
+      }
+      const R = Math.round(m*.27*Math.pow(k,1.5));
+      if(R > 5){ cwGear(g, w/2|0, h/2|0, R+4, t*.003*dir, CW_PAL[3]); cwPixelClock(g, w/2|0, h/2|0, R, dir*(k*k*k*60 + Math.max(0, t-IN)*.006)); }
+      const flash = Math.max(0, 1 - Math.abs(t-IN)/220);
+      if(flash){ g.fillStyle = 'rgba(255,244,204,'+flash+')'; g.fillRect(0,0,w,h); }
+    }
+    if(gone && !opened){                            // segmented pixel loading bar
+      const bw = Math.min(62, w-8), x0 = (w-bw)/2|0, y0 = Math.min(h-9, h/2 + m*.27 + 14|0), cells = bw/6|0;
+      g.fillStyle = CW_PAL[0]; g.fillRect(x0-2, y0-12, bw+4, 21);
+      g.fillStyle = CW_PAL[5]; g.font = '8px monospace'; g.textAlign = 'center'; g.fillText('Loading' + '...'.slice(0, 1 + (t/300|0)%3), w/2|0, y0-4);
+      for(let n=0;n<cells;n++){
+        g.fillStyle = n < shown*cells ? CW_PAL[(n + (t/120|0))%cells ? 3 : 5] : CW_PAL[1];
+        g.fillRect(x0 + n*6, y0, 5, 6);
+      }
+    }
+    if(!opened || t < opened+OUT) requestAnimationFrame(frame);
+    else { cv.remove(); game._cwTravelling = false; if(!ok) game._cwInside = false; }
+  };
+  requestAnimationFrame(frame);
+}
+
 const placeBlockBase = P.placeBlock;
 P.placeBlock = function(){
   if(this._cwPortalUse()) return;
