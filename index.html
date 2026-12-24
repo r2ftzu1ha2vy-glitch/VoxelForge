@@ -2749,6 +2749,13 @@ const ITEMS = {
   276: { name:'carrot', isItem:true, icon:'carrot', food:3, sat:3.6, plants:'carrot' },
   277: { name:'potato', isItem:true, icon:'potato', food:1, sat:0.6, plants:'potato' },
   278: { name:'baked_potato', isItem:true, icon:'baked_potato', food:5, sat:6 },
+  143: { name:'paper', isItem:true, icon:'paper' },
+  144: { name:'map', isItem:true, icon:'map' },
+  // ---- clockwork dunes: ids must match CLOCKWORK.ID ----
+  7220: { name:'raw_copper', isItem:true, icon:'raw_copper' },
+  7221: { name:'copper_ingot', isItem:true, icon:'copper_ingot' },
+  7222: { name:'clockwork_gear', isItem:true, icon:'clockwork_gear', portalKey:true },
+  7223: { name:'brass_ingot', isItem:true, icon:'brass_ingot' },
 };
 // Merge ITEMS into a combined lookup so BLOCKS[id] and ITEMS[id] can both be
 // resolved with one table where convenient (definitions, not the placeable list).
@@ -3957,14 +3964,6 @@ const CLOCKWORK = (function(){
   TP.cw_mend = pad('#5d6b4a', '#b8f090', c=>{ c.fillRect(6,3,4,10); c.fillRect(3,6,10,4); });
   TP.cw_shock = pad('#3a3550', '#8fe8ff', c=>{ for(const y of [2,6,10]) c.fillRect(2,y,12,2); c.fillRect(7,13,2,2); });
   TP.cw_cushion = pad('#8c4b3a', '#e8c9a0', c=>{ for(const x of [2,7,12]) c.fillRect(x,2,2,12); });
-  function addItem(id, name, extra){
-    const d = Object.assign({ id, name, isItem:true, icon:name }, extra || {});
-    ITEMS[id] = d; ALL_DEFS[id] = d;
-  }
-  addItem(ID.RAW_COPPER, 'raw_copper');
-  addItem(ID.COPPER_INGOT, 'copper_ingot');
-  addItem(ID.CLOCKWORK_GEAR, 'clockwork_gear', { portalKey:true });
-  addItem(ID.BRASS_INGOT, 'brass_ingot');
 
   // inventory tabs (glass goes to Glass by name; the rest of the blocks land in Building)
   INV_NATURE_TERRAIN.add(ID.BRASS_SAND); INV_NATURE_TERRAIN.add(ID.COG_STONE);
@@ -21596,8 +21595,6 @@ const el = (tag, props, ...kids) => { const e = Object.assign(document.createEle
 
 // paper (3 planks in a column) and map (3 paper in a row)
 const PAPER = 143, MAP = 144;   // 142 is shears
-ITEMS[PAPER] = ALL_DEFS[PAPER] = { name:'paper', isItem:true, icon:'paper' };
-ITEMS[MAP]   = ALL_DEFS[MAP]   = { name:'map', isItem:true, icon:'map' };
 for(const [id, bg, ink] of [[PAPER,'#f4efdc','#c9c2a6'], [MAP,'#d8c590','#4f7d46']]){
   const c = el('canvas', { width:16, height:16 }), x = c.getContext('2d');
   x.fillStyle = bg; x.fillRect(3,2,10,12); x.fillStyle = ink;
