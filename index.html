@@ -3813,6 +3813,8 @@ Object.getOwnPropertyNames(BLOCKS).map(Number).filter(id=>BLOCKS[id] && BLOCKS[i
   FURNACE_LIT[base] = id;
 });
 
+// Worlds that have the Clockwork Dunes and its portal.
+function cwWorld(){ return WORLD_TYPE === 'default' || WORLD_TYPE === 'skyblock'; }
 /* ---- CLOCKWORK DUNES (defs): second dimension, blocks, items, painters, pure terrain + portal logic ----
    Ids are stored in worlds and Firebase and must never change or be reused. Blocks and items share ALL_DEFS, so both live in one range.
    Free range found by scanning the whole file: nothing above 7172 is used anywhere (farming and jukebox end there). Chosen: 7200-7299.
@@ -18307,6 +18309,7 @@ class Game{
     }
     const loop = ()=>{
       if(this._quit) return; // stop the render loop after Save & Quit
+      if(gameInstance !== this){ this._quit = true; return; }   // a newer session replaced this one: it must not keep writing the HUD
       requestAnimationFrame(loop);
       // Everything below is wrapped in try/catch: multiplayer data arrives
       // asynchronously from Firebase, and a single malformed remote update
@@ -18539,7 +18542,7 @@ class Game{
     }
 
     // the Dunes are locked at sunrise; the world clock itself keeps running for everywhere else
-    const t = (WORLD_TYPE === 'default' && CLOCKWORK.inDunes(this.pos.x)) ? CLOCKWORK.SUNRISE_T : this.dayTime;
+    const t = (cwWorld() && CLOCKWORK.inDunes(this.pos.x)) ? CLOCKWORK.SUNRISE_T : this.dayTime;
     // sun angle: full circle over the day, so it's below the horizon at night
     const angle = t*Math.PI*2 - Math.PI/2; // -PI/2 at t=0 (dawn, rising in the east)
     const sunHeight = Math.sin(angle); // -1..1, negative = below horizon
@@ -20301,16 +20304,21 @@ async function resolveServerGameMode(){
   if(assigned) GAME_MODE = assigned;
 }
 
+let VF_LAUNCHING = false;
 async function launchGame(){
+  // a second launch while one is loading (or running) would leave two loops sharing the HUD
+  if(VF_LAUNCHING || (gameInstance && !gameInstance._quit)) return;
+  VF_LAUNCHING = true;
   VFSession.begin();
   enterFullscreen();
   document.getElementById('menuScreen').style.display='none';
   document.getElementById('loadingScreen').style.display='flex';
   startLoadingTips();
-  await syncWorldClock();
-  await resolveServerGameMode();
-
-  gameInstance = new Game();
+  try{
+    await syncWorldClock();
+    await resolveServerGameMode();
+    gameInstance = new Game();
+  } finally { VF_LAUNCHING = false; }   // a failed load must not lock out the next one
 
   if(PENDING_LOAD){
     setLoad(30, 'Restoring your saved world…');
@@ -21543,7 +21551,7 @@ window.addEventListener('DOMContentLoaded', ()=>{
   // switch playlists when the player changes dimension (the menu and every other world count as overworld)
   setInterval(()=>{
     const g = typeof gameInstance !== 'undefined' ? gameInstance : null;
-    const now = g && g.pos && WORLD_TYPE === 'default' && CLOCKWORK.inDunes(g.pos.x) ? 'clockworks' : 'overworld';
+    const now = g && g.pos && cwWorld() && CLOCKWORK.inDunes(g.pos.x) ? 'clockworks' : 'overworld';
     if(now === dim) return;
     dim = now;
     audio.pause(); audio.removeAttribute('src');
@@ -23232,7 +23240,7 @@ P.checkArchCrossing = function(delta){
     this._skyDecorTick();
     this._mineTick(delta);
     this._sandTick(delta);
-    if(this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
+    if(!CLOCKWORK.inDunes(this.pos.x) && this.pos.y < SKY_FLOOR_Y - 30){   // void safety net: back to the island, nothing lost
       teleport(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z);
       this.showCenterMsg('Back on your island', 1400);
     } else if(!this._travelling && !this.dead && this.onGround){
@@ -24774,11 +24782,11 @@ J.DISCS.forEach((d, i)=>{
 <script>
 /* ---- CLOCKWORK DUNES (behaviour): portal use, terrain hooks, amber sky + sky clock, steam vents, gear animation, recipes ----
    Loads after everything else; wraps Game / World methods instead of editing them, like the farming and jukebox scripts do.
-   Every hook is gated on WORLD_TYPE === 'default' and on the dunes region, so hub, flat, skyblock and buildbattle run exactly as before. */
+   Every hook is gated on cwWorld() (default and skyblock) and on the dunes region, so hub, flat and buildbattle run exactly as before. */
 (function(){
 'use strict';
 const CW = CLOCKWORK, ID = CW.ID, P = Game.prototype, W = World.prototype;
-const active = ()=> WORLD_TYPE === 'default';
+const active = ()=> cwWorld();
 const STEAM_VENT_LAUNCH_SPEED = 20;     // blocks/s upward (gravity here is 22, jump is 8): roughly 9 blocks of height
 const SPRING_PAD_LAUNCH_SPEED = 28;     // Dunes only, like the vents
 const STEAM_VENT_COOLDOWN = 0.4;        // seconds between launches
@@ -24929,7 +24937,8 @@ P._cwLeaveDunes = function(frame){
   for(let y = sy - 6; y <= sy + 10; y++){
     if(isSolidId(w.getBlock(ox, y - 1, oz)) && isOpenId(w.getBlock(ox, y, oz)) && isOpenId(w.getBlock(ox, y + 1, oz))){ ty = y; break; }
   }
-  teleportTo(this, ox + 0.5, ty, oz + 0.5, this.yaw);
+  if(WORLD_TYPE === 'skyblock') teleportTo(this, SKY_SPAWN.x, SKY_SPAWN.y, SKY_SPAWN.z, SKY_SPAWN.yaw);   // the mapped spot is void
+  else teleportTo(this, ox + 0.5, ty, oz + 0.5, this.yaw);
   this.showCenterMsg('Overworld', 1500);
 };
 P._cwPortalUse = function(){
@@ -25456,7 +25465,7 @@ P.updateMovement = function(delta){
 'use strict';
 const CW = CLOCKWORK, ID = CW.ID, P = Game.prototype;
 const CAP = 10, SPAWN_EVERY = 1.5, U = 1.8/32;
-const inDim = x => WORLD_TYPE === 'default' && CW.inDunes(x);
+const inDim = x => cwWorld() && CW.inDunes(x);
 const glow = new THREE.MeshBasicMaterial({ color:0xffb020 });
 const cube = new THREE.BoxGeometry(1, 1, 1);
 let brassMat = null;
@@ -25692,7 +25701,7 @@ function click(g, c){
 
 const placeBase = P.placeBlock;
 P.placeBlock = function(){
-  if(!this.crouching && WORLD_TYPE === 'default' && CW.inDunes(this.pos.x)){
+  if(!this.crouching && cwWorld() && CW.inDunes(this.pos.x)){
     const hit = this.raycastBlock(6);
     if(hit && hit.id === ID.SHOCK_COIL){ this._swingOnce(); click(this, [hit.x, hit.y, hit.z]); return; }
   }
