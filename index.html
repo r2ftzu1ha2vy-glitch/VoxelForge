@@ -12292,6 +12292,7 @@ class Game{
       return true;
     }
     if(low === '/clear'){ document.getElementById('chatBox').innerHTML = ''; return true; }
+    if(low === '/zdebug'){ vfPosTrace(this); return true; }
     if(low === '/pos'){
       this.addChatLine('System', `You are at X ${this.pos.x.toFixed(1)}  Y ${this.pos.y.toFixed(1)}  Z ${this.pos.z.toFixed(1)}`);
       return true;
@@ -17874,6 +17875,7 @@ class Game{
     }
   }
 
+
   _fmtPos(x,y,z){
     const f = (n)=> Number.isFinite(n) ? Math.round(n) : '?';
     return `X ${f(x)}  Y ${f(y)}  Z ${f(z)}`;
@@ -20304,6 +20306,34 @@ async function resolveServerGameMode(){
   if(assigned) GAME_MODE = assigned;
 }
 
+// /zdebug: on-screen trace of position jumps, for phones (no console). Records which code wrote the new value.
+function vfPosTrace(g){
+  if(g._posTrace){ g._posTrace(); return; }
+  const box = document.createElement('div'), log = [], p = g.pos;
+  box.style.cssText = 'position:fixed;left:8px;top:35%;max-width:62vw;z-index:9998;pointer-events:none;background:#000c;color:#9f9;font:10px/1.35 monospace;white-space:pre-wrap;padding:6px';
+  document.body.appendChild(box);
+  const at = ()=> [p.x, p.y, p.z].map(n => n.toFixed(1)).join(' ');
+  for(const k of ['x','y','z']){
+    let v = p[k];
+    Object.defineProperty(p, k, { configurable:true, enumerable:true, get:()=> v, set:n =>{
+      if(Math.abs(n - v) > 0.6){
+        const by = String(new Error().stack).split('\n').slice(2, 7).map(s => s.trim().replace(/\(?https?:[^ ]*\/([^\/ )]*)\)?/, '$1')).join(' < ');
+        log.push(k + ' ' + v.toFixed(1) + ' -> ' + n.toFixed(1) + '  ' + by);
+        if(log.length > 6) log.shift();
+      }
+      v = n;
+    }});
+  }
+  const timer = setInterval(()=>{
+    if(g._quit){ g._posTrace(); return; }
+    box.textContent = 'zdebug 1  now ' + at() + '  vel ' + [g.vel.x, g.vel.y, g.vel.z].map(n => n.toFixed(1)).join(' ') +
+      (g === gameInstance ? '' : '  STALE SESSION') + '\n' + log.join('\n');
+  }, 200);
+  g._posTrace = ()=>{
+    clearInterval(timer); box.remove(); g._posTrace = null;
+    for(const k of ['x','y','z']) Object.defineProperty(p, k, { configurable:true, enumerable:true, writable:true, value:p[k] });
+  };
+}
 let VF_LAUNCHING = false;
 async function launchGame(){
   // a second launch while one is loading (or running) would leave two loops sharing the HUD
