@@ -26226,5 +26226,158 @@ function sbOpen(g, bx, by, bz){
   };
 }
 </script>
+<script>
+(()=>{
+const TEAMS=[{n:'Red',id:32,c:0xb5352f,d:[1,0]},{n:'Blue',id:33,c:0x3a5fc9,d:[-1,0]},{n:'Yellow',id:34,c:0xe8d23a,d:[0,1]},{n:'Green',id:35,c:0x4f9a3f,d:[0,-1]}];
+const FLOOR=31, SIZE={Solos:1,Duos:2,Squads:4};
+const MAPS={Classic:{gap:26,r:5,mid:6},Islets:{gap:22,r:4,mid:3,islets:true},Fortress:{gap:32,r:6,mid:8,walls:true}};
+let S=null;
+const el=(t,css,txt,p=document.body)=>{const e=document.createElement(t);e.style.cssText=css;e.textContent=txt||'';p.appendChild(e);return e;};
+const box='position:fixed;z-index:99999;background:#1c2233;color:#fff;font:14px sans-serif;padding:8px;border:2px solid #fff;';
+const menu=el('div',box+'top:8px;left:50%;transform:translateX(-50%)');
+const pick=o=>{const s=el('select','margin-right:6px','',menu);Object.keys(o).forEach(k=>el('option','',k,s));return s;};
+const mode=pick(SIZE), map=pick(MAPS);
+el('button','','Start bedwars',menu).onclick=e=>{e.target.blur();start();};
+const hud=el('div',box+'top:56px;left:8px;display:none');
+const info=el('div','white-space:pre','',hud);
+const btn=(t,f)=>{el('button','margin:2px',t,hud).onclick=e=>{e.target.blur();f();};};
+const say=t=>gameInstance._say(t);
+const set=(x,y,z,id)=>gameInstance.world.setBlock(x,y,z,id);
+const get=(x,y,z)=>gameInstance.world.getBlock(x,y,z);
+const disc=(cx,cz,r,y)=>{for(let x=-r;x<=r;x++)for(let z=-r;z<=r;z++)set(cx+x,y,cz+z,FLOOR);};
+
+function buy(cost,fn){ if(!S||S.iron<cost) return; S.iron-=cost; fn(); }
+const wool=()=>buy(4,()=>gameInstance._giveItem(TEAMS[0].id,16));
+const sharp=()=>buy(12,()=>S.dmg+=3);
+const armor=()=>buy(16,()=>S.armor=Math.min(0.6,S.armor+0.2));
+btn('J: 16 wool (4)',wool); btn('K: sharper (12)',sharp); btn('L: armor (16)',armor); btn('F: hit',()=>hit()); btn('Quit match',()=>stop('Match left.'));
+
+function start(){
+  const g=gameInstance;
+  if(!g||ONLINE_MODE||WORLD_TYPE!=='flat'||GAME_MODE!=='survival'){ alert('Open a NEW offline superflat survival world first.'); return; }
+  if(S) stop('Restarting.');
+  const m=MAPS[map.value], Y=MAX_Y-24, damage=g.damage;
+  S={m,Y,iron:8,dmg:6,armor:0,t:0,ready:false,bots:[],beds:[true,true,true,true],dead:0,hitCd:0,damage};
+  g.pos.set(0.5,Y+3,0.5); g.vel.set(0,0,0);
+  g.hotbar=g.hotbar.map(()=>0); g.inventoryCounts={}; g.updateHotbarUI();
+  g.damage=function(a,cause){
+    if(!S||this.dead) return damage.call(this,a,cause);
+    a*=1-S.armor;
+    if(a>=this.health) return down();
+    return damage.call(this,a,cause);
+  };
+  hud.style.display='block';
+  say('Loading the arena...');
+  const match=S; setTimeout(()=>{ if(S===match) build(); },3000);
+  S.last=performance.now(); requestAnimationFrame(loop);
+}
+function build(){
+  const {m,Y}=S, n=SIZE[mode.value];
+  for(let x=-45;x<=45;x++)for(let z=-45;z<=45;z++)for(let y=Y;y<=Y+5;y++) if(get(x,y,z)) set(x,y,z,0);
+  disc(0,0,m.mid,Y);
+  if(m.islets) for(const [a,b] of [[1,1],[1,-1],[-1,1],[-1,-1]]) disc(a*12,b*12,2,Y);
+  TEAMS.forEach((t,i)=>{
+    const cx=t.d[0]*m.gap, cz=t.d[1]*m.gap; disc(cx,cz,m.r,Y);
+    t.bed=[[cx,Y+1,cz],[cx+Math.abs(t.d[1]),Y+1,cz+Math.abs(t.d[0])]];
+    t.bed.forEach(p=>set(...p,t.id));
+    t.spawn=[cx-t.d[0]*3+0.5,Y+1,cz-t.d[1]*3+0.5];
+    if(m.walls) for(let k=-3;k<=3;k++) for(let y=1;y<=2;y++) set(cx-t.d[0]*4+t.d[1]*k,Y+y,cz-t.d[1]*4+t.d[0]*k,t.id);
+    for(let j=i?0:1;j<n;j++) S.bots.push(makeBot(i,j));
+  });
+  home(); gameInstance._giveItem(TEAMS[0].id,32); S.ready=true;
+  say('You are Red. Protect your bed, break the others!');
+}
+function makeBot(team,j){
+  const mesh=new THREE.Group(), mat=new THREE.MeshLambertMaterial({color:TEAMS[team].c});
+  const body=new THREE.Mesh(new THREE.BoxGeometry(0.6,1.2,0.4),mat); body.position.y=0.6;
+  const head=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.5),new THREE.MeshLambertMaterial({color:0xf1c7a5})); head.position.y=1.45;
+  mesh.add(body,head); gameInstance.scene.add(mesh);
+  const b={team,j,mesh,p:mesh.position}; revive(b); return b;
+}
+function revive(b){
+  const s=TEAMS[b.team].spawn; b.p.set(s[0]+(b.j%2),s[1],s[2]+(b.j>>1));
+  Object.assign(b,{hp:20,out:false,wait:0,cd:1,kx:0,kz:0,kt:0,chew:0,vy:0}); b.mesh.visible=true;
+}
+function kill(b){ b.mesh.visible=false; b.out=true; b.wait=S.beds[b.team]?5:Infinity; }
+function home(){ const g=gameInstance; g.pos.set(TEAMS[0].spawn[0],S.Y+2.5,TEAMS[0].spawn[2]); g.vel.set(0,0,0); g._fallPeakY=null; }
+function down(){
+  if(S.dead) return;
+  if(!S.beds[0]) return stop('Final death. You lose.');
+  S.dead=4; gameInstance.health=gameInstance.maxHealth; gameInstance.updateHealthUI(); home(); say('You died! Respawning...');
+}
+function hit(){
+  if(!S||!S.ready||S.dead||S.hitCd>0) return;
+  const {origin,dir}=gameInstance.getLookRay(); S.hitCd=0.45;
+  for(const b of S.bots){
+    if(b.out||!b.team) continue;
+    const v=b.p.clone(); v.y+=1; v.sub(origin);
+    const d=v.dot(dir);
+    if(d<0||d>4||v.addScaledVector(dir,-d).length()>0.8) continue;
+    b.hp-=S.dmg; b.kx=dir.x*9; b.kz=dir.z*9; b.kt=0.25;
+    if(b.hp<=0){ kill(b); S.iron+=4; }
+    return;
+  }
+}
+function think(b,dt){
+  if(b.out){ b.wait-=dt; if(b.wait<=0) revive(b); return; }
+  const Y=S.Y;
+  if(b.vy<0||b.p.y<Y+1){ b.vy-=20*dt; b.p.y+=b.vy*dt; if(b.p.y<Y-8) kill(b); return; }
+  if(b.kt>0){ b.kt-=dt; b.p.x+=b.kx*dt; b.p.z+=b.kz*dt;
+    if(b.kt<=0&&!get(Math.floor(b.p.x),Y,Math.floor(b.p.z))) b.vy=-0.1; return; }
+  b.cd-=dt;
+  const me=gameInstance.pos;
+  let foe=null, best=7;
+  for(const o of S.bots) if(!o.out&&o.team!==b.team){ const d=o.p.distanceTo(b.p); if(d<best){best=d;foe=o;} }
+  if(b.team&&!S.dead&&me.distanceTo(b.p)<best){ best=me.distanceTo(b.p); foe='me'; }
+  let goal=foe==='me'?me:foe&&foe.p;
+  const live=[0,1,2,3].filter(i=>i!==b.team&&S.beds[i]);
+  if(!goal){
+    if(S.t<30) return;                          // grace period before bots push out
+    if(live.length){ const bed=TEAMS[live[(b.team+b.j)%live.length]].bed[0]; goal={x:bed[0]+0.5,z:bed[2]+0.5,i:TEAMS.findIndex(t=>t.bed[0]===bed)}; }
+    else { const o=S.bots.find(o=>!o.out&&o.team!==b.team); goal=o?o.p:b.team?me:null; }
+    if(!goal) return;
+  }
+  const dx=goal.x-b.p.x, dz=goal.z-b.p.z, d=Math.hypot(dx,dz);
+  b.mesh.rotation.y=Math.atan2(dx,dz);
+  if(d>1.6){
+    b.p.x+=dx/d*2.6*dt; b.p.z+=dz/d*2.6*dt;
+    const x=Math.floor(b.p.x), z=Math.floor(b.p.z); if(!get(x,Y,z)) set(x,Y,z,TEAMS[b.team].id);
+  } else if(foe){
+    if(b.cd>0) return; b.cd=1;
+    if(foe==='me') gameInstance.damage(3,'Slain by a bot');
+    else { foe.hp-=4; if(foe.hp<=0) kill(foe); }
+  } else if(goal.i!==undefined){
+    b.chew+=dt; if(b.chew>4){ S.beds[goal.i]=false; TEAMS[goal.i].bed.forEach(p=>set(...p,0)); say(TEAMS[goal.i].n+' bed destroyed!'); b.chew=0; }
+  }
+}
+function loop(now){
+  if(!S) return;
+  const dt=Math.min(0.05,(now-S.last)/1000); S.last=now;
+  const g=gameInstance;
+  if(S.ready&&document.getElementById('menuScreen').style.display==='none'){
+    S.t+=dt; S.hitCd-=dt; S.iron+=dt; g.hunger=g.maxHunger||20;
+    if(S.dead){ S.dead=Math.max(0,S.dead-dt); home(); }
+    else if(g.pos.y<S.Y-7) down();
+    if(!S) return;
+    TEAMS.forEach((t,i)=>{ if(S.beds[i]&&t.bed.some(p=>get(...p)!==t.id)){
+      if(i===0) t.bed.forEach(p=>set(...p,t.id));
+      else { S.beds[i]=false; say(t.n+' bed destroyed!'); } } });
+    for(const b of S.bots){ think(b,dt); if(!S) return; }
+    const alive=TEAMS.map((t,i)=>S.beds[i]||S.bots.some(b=>b.team===i&&!b.out)||(!i));
+    if(alive.filter(Boolean).length===1) return stop('VICTORY! Red wins.');
+    info.textContent=`Iron: ${Math.floor(S.iron)}\n`+TEAMS.map((t,i)=>`${t.n}: ${S.beds[i]?'bed':'no bed'}, ${S.bots.filter(b=>b.team===i&&!b.out).length+(i?0:1)} alive`).join('\n');
+  }
+  if(!S.ready){ g.pos.set(0.5,S.Y+3,0.5); g.vel.set(0,0,0); g._fallPeakY=null; }
+  requestAnimationFrame(loop);
+}
+function stop(msg){
+  if(!S) return;
+  S.bots.forEach(b=>gameInstance.scene.remove(b.mesh));
+  gameInstance.damage=S.damage; S=null; hud.style.display='none'; say(msg);
+}
+addEventListener('keydown',e=>{ if(!S||e.repeat) return; ({KeyJ:wool,KeyK:sharp,KeyL:armor,KeyF:hit})[e.code]?.(); },true);
+addEventListener('mousedown',e=>{ if(S&&e.button===0){ if(document.pointerLockElement) hit(); } },true);
+})();
+</script>
 </body>
 </html>
