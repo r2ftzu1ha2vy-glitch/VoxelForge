@@ -25894,12 +25894,20 @@ function sbOpen(g, bx, by, bz){
   if(!g.canEditGamemodes() || GAME_MODE !== 'creative' || g._buildLocked()){ g.showCenterMsg('Structure blocks need creative mode and owner rights', 1800); return; }
   if(document.pointerLockElement) document.exitPointerLock();
   const el = document.createElement('div'); el.id = 'sbPanel';
-  el.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10000;background:#222c;color:#fff;border:2px solid #888;padding:12px;font:13px monospace;max-height:90vh;overflow:auto;width:min(320px,92vw);box-sizing:border-box';
-  const num = (id,v)=> '<input data-k="' + id + '" type="number" value="' + v + '" style="width:30%">';
-  el.innerHTML = '<b>Structure Block</b><br>Offset X Y Z<br>' + num('ox',1) + num('oy',0) + num('oz',1) +
-    '<br><br><b>Load</b><br><input data-k="file" type="file" style="width:100%"><br><label><input data-k="air" type="checkbox" checked> Place air</label><br><button data-k="load">Import</button>' +
-    '<br><br><b>Save</b><br>Size X Y Z<br>' + num('w',5) + num('h',5) + num('l',5) + '<br><input data-k="name" value="structure" maxlength="32" style="width:100%"><br><button data-k="save">Export</button>' +
-    '<br><br><button data-k="show">Show box</button> <button data-k="close">Close</button><div data-k="msg" style="color:#fc6;margin-top:6px"></div>';
+  el.style.cssText = 'position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(8,10,18,.55)';
+  const num = (id,v,tag)=> '<label style="flex:1;min-width:0;font-size:11px">' + tag + '<input class="vf-input" data-k="' + id + '" type="number" value="' + v + '" style="width:100%;box-sizing:border-box"></label>';
+  const row = s => '<div style="display:flex;gap:8px;margin:4px 0 10px">' + s + '</div>';
+  el.innerHTML = '<div class="panel-box" style="max-width:580px;width:92%;max-height:92vh;overflow:auto;box-sizing:border-box"><h2>Structure Block</h2>' +
+    '<div>Offset</div>' + row(num('ox',1,'X') + num('oy',0,'Y') + num('oz',1,'Z')) +
+    '<div style="color:var(--vf-orange)">Load</div>' +
+    '<input data-k="file" type="file" style="display:none">' +
+    row('<button class="vf-btn" data-k="pick" style="flex:none;width:auto">Choose file</button><span data-k="fname" style="flex:1;min-width:0;align-self:center;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">No file</span>') +
+    '<label style="display:block"><input data-k="air" type="checkbox" checked style="accent-color:var(--vf-orange)"> Place air</label>' +
+    row('<button class="vf-btn primary" data-k="load">Import</button>') +
+    '<div style="color:var(--vf-orange)">Save</div>' + row(num('w',5,'Width') + num('h',5,'Height') + num('l',5,'Length')) +
+    '<input class="vf-input" data-k="name" value="structure" maxlength="32" style="width:100%;box-sizing:border-box">' +
+    row('<button class="vf-btn green" data-k="save">Export</button><button class="vf-btn" data-k="show">Show box</button><button class="vf-btn" data-k="close">Close</button>') +
+    '<div data-k="msg" style="color:var(--vf-orange)"></div></div>';
   document.body.appendChild(el);
   for(const t of ['keydown','keyup','mousedown','touchstart','wheel','contextmenu']) el.addEventListener(t, e => e.stopPropagation());
   const q = k => el.querySelector('[data-k="' + k + '"]');
@@ -25913,8 +25921,10 @@ function sbOpen(g, bx, by, bz){
     g.scene.add(g._sbBox);
   };
   const run = fn => ()=>{ q('msg').textContent = ''; try{ if(g !== gameInstance || g._quit) throw new Error('World closed'); fn(); }catch(e){ q('msg').textContent = e.message; } };
+  q('pick').onclick = ()=> q('file').click();
   q('file').onchange = async ()=>{
     loaded = null; const f = q('file').files[0]; if(!f) return;
+    q('fname').textContent = f.name;
     try{
       if(!/\.vfstruct$/i.test(f.name)) throw new Error('Pick a .vfstruct file');
       if(f.size > 2e6) throw new Error('File is larger than 2 MB');
