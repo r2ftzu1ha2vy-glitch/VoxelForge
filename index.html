@@ -2663,6 +2663,7 @@ const BLOCKS = {
   7201: {name:'cog_stone', tex:{ all:'cw_cog_stone' }, hardness:1.8, tool:'pickaxe'},
   7202: {name:'gear_block', tex:{ all:'cw_gear' }, hardness:2.0, tool:'pickaxe'},
   7203: {name:'copper_ore', tex:{ all:'cw_copper_ore' }, hardness:2.5, tool:'pickaxe', minTier:1, dropId:7220},
+  7300: {name:'structure_block', tex:{ all:'structure_block' }, hardness:1.0, creativeOnly:true},
   7204: {name:'copper_block', tex:{ all:'cw_copper_block' }, hardness:3.0, tool:'pickaxe', minTier:1},
   7205: {name:'cut_copper', tex:{ all:'cw_cut_copper' }, hardness:3.0, tool:'pickaxe', minTier:1},
   7206: {name:'copper_glass', tex:{ all:'stained_glass_copper' }, hardness:0.3, transparent:true},
@@ -3835,7 +3836,7 @@ const CLOCKWORK = (function(){
   // Swappable in one place: what opens the portal. frameBlock = overworld entry frame (42 = stone_bricks: cheap, and copper only exists inside the dunes),
   // exitFrameBlock = frames inside the dunes (the stamped waygate and any frame you build there). exitNeedsKey=false lets an empty hand leave from the dunes side.
   // consumeKeyOnEnter=true would use up one key item per trip into the dunes (never in creative, never when leaving).
-  const PORTAL = { keyItem:ID.CLOCKWORK_GEAR, frameBlock:42, exitFrameBlock:ID.COPPER_BLOCK, exitNeedsKey:false, consumeKeyOnEnter:false, frameW:4, frameH:5 };
+  const PORTAL = { keyItem:ID.CLOCKWORK_GEAR, frameBlock:42, exitFrameBlock:ID.COPPER_BLOCK, exitNeedsKey:false, consumeKeyOnEnter:false, frameW:4, frameH:5, maxSide:23 };   // frameW/H = minimum outer size
   const TERRAIN = {
     baseY:40, sandDepth:3,
     ruinCell:40, ruinChance:0.45, ruinHalf:4, ruinFlatMargin:2, wallH:4,
@@ -3860,6 +3861,7 @@ const CLOCKWORK = (function(){
     ctx.fillRect(7,2,2,1); ctx.fillRect(7,13,2,1); ctx.fillRect(2,7,1,2); ctx.fillRect(13,7,1,2);
   };
   // phase (radians) rotates the gear; frame 0 is used as the static fallback texture
+  TP.structure_block = ctx=>{ ctx.fillStyle='#3b2f4a'; ctx.fillRect(0,0,16,16); ctx.fillStyle='#b9a6d6'; ctx.fillRect(2,2,12,12); ctx.fillStyle='#3b2f4a'; ctx.fillRect(4,4,8,8); ctx.fillStyle='#fff'; ctx.fillRect(6,6,4,4); };
   TP.cw_gear = (ctx, seed, phase)=>{
     phase = phase || 0;
     const rnd = mulberry32(seed + 5);
@@ -4255,8 +4257,8 @@ const CLOCKWORK = (function(){
   }
 
   /* ---------- portal frame (pure): 4 wide x 5 tall ring of frame blocks, corners optional, open middle ---------- */
-  function frameCells(axis, x0, y0, z0){
-    const ring = [], inner = [], W = PORTAL.frameW, H = PORTAL.frameH;
+  function frameCells(axis, x0, y0, z0, W = PORTAL.frameW, H = PORTAL.frameH){
+    const ring = [], inner = [];
     for(let i=0;i<W;i++) for(let j=0;j<H;j++){
       const edgeI = i === 0 || i === W-1, edgeJ = j === 0 || j === H-1;
       if(edgeI && edgeJ) continue;
@@ -4267,18 +4269,34 @@ const CLOCKWORK = (function(){
   }
   // getBlock(x,y,z) -> id, isOpen(id) -> bool, frameId = block the ring must be made of. Returns the frame that contains the clicked block, or null.
   function findPortalFrame(getBlock, isOpen, hx, hy, hz, frameId){
-    const W = PORTAL.frameW, H = PORTAL.frameH;
-    for(let axis=0; axis<2; axis++) for(let i=0;i<W;i++) for(let j=0;j<H;j++){
-      const x0 = axis === 0 ? hx - i : hx, z0 = axis === 0 ? hz : hz - i, y0 = hy - j;
-      const cells = frameCells(axis, x0, y0, z0);
-      if(!cells.ring.some(c => c[0] === hx && c[1] === hy && c[2] === hz)) continue;
-      if(cells.ring.every(c => getBlock(c[0], c[1], c[2]) === frameId) &&
-         cells.inner.every(c => isOpen(getBlock(c[0], c[1], c[2])))) return { axis, x0, y0, z0 };
+    const MAX = PORTAL.maxSide;
+    for(let axis=0; axis<2; axis++){
+      const at = (a, y)=> axis === 0 ? getBlock(a, y, hz) : getBlock(hx, y, a);
+      const ha = axis === 0 ? hx : hz;
+      // try every cell around the clicked block as a point of the opening, then measure the opening from it
+      for(const da of [0,1,-1]) for(const dy of [1,0,-1]){
+        let a = ha + da, y = hy + dy;
+        if(!isOpen(at(a, y))) continue;
+        let n = 0;
+        while(n++ < MAX && isOpen(at(a, y-1))) y--;
+        n = 0;
+        while(n++ < MAX && isOpen(at(a-1, y))) a--;
+        let iw = 0, ih = 0;
+        while(iw < MAX && isOpen(at(a+iw, y))) iw++;
+        while(ih < MAX && isOpen(at(a, y+ih))) ih++;
+        const w = iw + 2, h = ih + 2;
+        if(w < PORTAL.frameW || h < PORTAL.frameH || w > MAX || h > MAX) continue;
+        const x0 = axis === 0 ? a-1 : hx, z0 = axis === 0 ? hz : a-1, y0 = y-1;
+        const cells = frameCells(axis, x0, y0, z0, w, h);
+        const touches = Math.abs(ha - (a-1 + (w-1)/2)) <= (w-1)/2 && hy >= y0 && hy <= y0 + h-1;
+        if(touches && cells.ring.every(c => getBlock(c[0], c[1], c[2]) === frameId) &&
+           cells.inner.every(c => isOpen(getBlock(c[0], c[1], c[2])))) return { axis, x0, y0, z0, w, h };
+      }
     }
     return null;
   }
   function frameCenter(f){
-    const W = PORTAL.frameW;
+    const W = f.w;
     return f.axis === 0 ? { x: f.x0 + W/2, z: f.z0 + 0.5 } : { x: f.x0 + 0.5, z: f.z0 + W/2 };
   }
   // Waygate = the frame that is stamped in the dunes at the arrival point. Returns only the cells that differ from getBlock.
@@ -9120,14 +9138,27 @@ function paintMobCell(ctx, r, cx, cy, col, cw=1, ch=1){
   if(w <= 0 || h <= 0) return;
   ctx.fillStyle = col; ctx.fillRect(r[0]+x0, r[1]+y0, w, h);
 }
-// flat speckled pixel skin for the sheep (wool, face, legs)
-const SHEEP_TEX = {};
-function sheepTexture(base, speck){
-  if(SHEEP_TEX[base]) return SHEEP_TEX[base];
-  const c = document.createElement('canvas'); c.width = c.height = 16;
-  const x = c.getContext('2d'); x.fillStyle = base; x.fillRect(0,0,16,16); x.fillStyle = speck;
-  for(let i=0;i<256;i++) if((i*73 + (i>>4)*31) % 11 < 3) x.fillRect(i%16, i>>4, 1, 1);
-  return (SHEEP_TEX[base] = mobTexture(c));
+// ---- Sheep: clumped cream wool, tan face with eyes and muzzle, dark hooves. Flat colours only. ----
+let SHEEP_TEX = null;
+function getSheepTexture(){
+  if(SHEEP_TEX) return SHEEP_TEX;
+  const c = makeCanvas(64), x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  const dot = (r, cx, cy, col, cw, ch)=> paintMobCell(x, r, cx, cy, col, cw, ch);
+  const WOOL = '#f0ebe0', SHADE = '#d6cebd', SKIN = '#c99a80', PINK = '#e9a5a0', DARK = '#2c2420', EYE = '#17100c';
+  // a few big patches, same method as the cow's, so both come out equally blocky
+  const fleece = (px,py,pz,face)=> face !== 'bottom' && mobNoise(px*0.2+5, py*0.22+1, pz*0.18+8, 23) > 0.58 ? SHADE : WOOL;
+  const box = (u,v,w,h,d,fn)=>{ const r = MOB_R(u,v,w,h,d); paintMobBox(x, r, w,h,d, fn); return r; };
+  box(0,0,12,10,16, fleece);                                      // body
+  const head = box(0,28,8,8,6, ()=> SKIN);
+  dot(head.front, 0,1,EYE); dot(head.front, 3,1,EYE);
+  const mz = box(30,42,6,3,2, ()=> PINK);                         // muzzle and nostrils
+  dot(mz.front, 0,0,'#8f4f52'); dot(mz.front, 2,0,'#8f4f52');
+  box(28,28,10,2,6, fleece);                                      // wool cap
+  box(48,48,3,2,1, ()=> SKIN);                                    // ears
+  box(48,42,4,4,2, fleece);                                       // tail
+  box(0,42,4,8,4, (px,py,pz,face)=> (face === 'bottom' || py < -2) ? DARK : (face !== 'top' && py < 0) ? SKIN : WOOL);   // legs
+  return (SHEEP_TEX = mobTexture(c));
 }
 function mobTexture(canvas){
   const t = new THREE.CanvasTexture(canvas);
@@ -15161,20 +15192,19 @@ class Game{
       Object.assign(parts,{ body, head, legs, tail, flashMeshes:[body, head, snout, earL, earR, tailM, ...legMeshes] });
     } else if(kind==='sheep'){
       const P = 1/16;
-      const wool = sheepTexture('#eeeae0','#d5d0c3'), skin = sheepTexture('#d8ab92','#c6957c'), eye = sheepTexture('#1d1a18','#1d1a18');
-      // own material per mesh so the red hit flash restores correctly
-      const mk = (w,h,d,map,x,y,z)=>{ const m = new THREE.Mesh(new THREE.BoxGeometry(w*P,h*P,d*P), new THREE.MeshLambertMaterial({ map })); m.position.set(x*P,y*P,z*P); return m; };
-      const body = mk(12,11,16, wool, 0,12.5,1);
-      const head = mk(7,7,7, skin, 0,15.5,-9.5);
-      const extra = [mk(8,3,6, wool, 0,19.5,-8.5), mk(1.5,1.5,.5, eye, -2,16.5,-13.1), mk(1.5,1.5,.5, eye, 2,16.5,-13.1),
-                     mk(3,1.5,2, skin, -4.8,16.5,-8), mk(3,1.5,2, skin, 4.8,16.5,-8)];
+      const tex = getSheepTexture();
+      // own material per mesh (shared texture) so the red hit flash restores correctly
+      const mk = (w,h,d,u,v,x,y,z)=>{ const m = new THREE.Mesh(skinBox(w*P,h*P,d*P,MOB_R(u,v,w,h,d),0), new THREE.MeshLambertMaterial({ map: tex })); m.position.set(x*P,y*P,z*P); return m; };
+      const body = mk(12,10,16, 0,0, 0,12.5,1);
+      const head = mk(8,8,6, 0,28, 0,15.5,-10);
+      const extra = [mk(10,2,6, 28,28, 0,20,-9), mk(6,3,2, 30,42, 0,13,-14), mk(3,2,1, 48,48, -5.4,17.5,-8.5), mk(3,2,1, 48,48, 5.4,17.5,-8.5)];
       const tail = new THREE.Group(); tail.position.set(0, 15*P, 9*P);
-      const tailM = mk(4,4,3, wool, 0,0,1); tail.add(tailM);
+      const tailM = mk(4,4,2, 48,42, 0,0,1); tail.add(tailM);
       const legMeshes = [], legs = [];
-      for(const [lx,lz] of [[-3.5,-4.5],[3.5,-4.5],[3.5,6.5],[-3.5,6.5]]){
-        const pivot = new THREE.Group(); pivot.position.set(lx*P, 7*P, lz*P);
-        const m = mk(3,7,3, skin, 0,-3.5,0), puff = mk(4,3,4, wool, 0,-1,0);
-        pivot.add(m, puff); group.add(pivot); legs.push(pivot); legMeshes.push(m, puff);
+      for(const [lx,lz] of [[-4,-4.5],[4,-4.5],[4,6.5],[-4,6.5]]){
+        const pivot = new THREE.Group(); pivot.position.set(lx*P, 8*P, lz*P);
+        const m = mk(4,8,4, 0,42, 0,-4,0);
+        pivot.add(m); group.add(pivot); legs.push(pivot); legMeshes.push(m);
       }
       group.add(body, head, tail, ...extra);
       extra.forEach(m => head.attach(m));
@@ -21778,6 +21808,7 @@ function runHistory(g, undo){
   finishEdit(g, changes, changed, (changed ? `${undo ? 'Undid' : 'Redid'} ${plural(changed)}.` : 'Nothing changed.')
     + (skipped ? ` ${skipped} skipped (chunk not loaded).` : ''));
 }
+window.VFEdit = { setCell, finishEdit, fillHist, UNDO_MAX, FILL_MAX };   // used by the structure block
 // ---- Mineplex hub runtime: floating signs, the SKYBLOCK pad, and travel between the hub and your private island ----
 // The hub itself is generated with the world (see buildHubPlan), so there is nothing to build by command any more.
 function makeHubSign(l){
@@ -24985,7 +25016,7 @@ P._cwPortalUse = function(){
     for(let t = 0.5; d && t <= 6 && !frame; t += 0.25){
       const x = Math.floor(o.x + d.x*t), y = Math.floor(o.y + d.y*t), z = Math.floor(o.z + d.z*t);
       if(!isOpenId(get(x, y, z))) break;
-      for(let k = 1; k < CW.PORTAL.frameH; k++){
+      for(let k = 1; k < CW.PORTAL.maxSide; k++){
         if(get(x, y-k, z) === frameId){ frame = CW.findPortalFrame(get, isOpenId, x, y-k, z, frameId); break; }
         if(!isOpenId(get(x, y-k, z))) break;
       }
@@ -25082,7 +25113,8 @@ function cwLight(game, id, frame, frameId, inDim, delay = 0){
     group.add(m); cogs.push({ m, speed:speed*face2, delay:(cogs.length%5)*.09 });
   }
   const c = CW.frameCenter(frame);
-  group.position.set(c.x, frame.y0 + CW.PORTAL.frameH/2, c.z);
+  group.position.set(c.x, frame.y0 + frame.h/2, c.z);
+  group.scale.set((frame.w-2)/2, (frame.h-2)/3, 1);   // art is drawn for the 2x3 opening
   if(frame.axis === 1) group.rotation.y = Math.PI/2;
   game.scene.add(group);
   game._cwLit.set(id, { frame, frameId, inDim, face, group, surface, glow, ring, cogs, textures:[face.tex, halo.tex, wave.tex, cog],
@@ -25144,7 +25176,7 @@ function cwTick(game, now){
     // only validate nearby: unloaded chunks read as air
     if(q.world !== w || (dist < 24 && !CW.findPortalFrame((x,y,z)=> w.getBlock(x,y,z), isOpenId, ...probe, q.frameId))){ cwExtinguish(game, id, q); continue; }
     const along = f.axis === 0 ? px - f.x0 : pz - f.z0, across = f.axis === 0 ? pz === f.z0 : px === f.x0;
-    if(across && along >= 1 && along <= CW.PORTAL.frameW-2 && py > f.y0 && py < f.y0 + CW.PORTAL.frameH-1) standing = q;
+    if(across && along >= 1 && along <= f.w-2 && py > f.y0 && py < f.y0 + f.h-1) standing = q;
     if(dist < 64) cwDrawPortal(q, now);
   }
   if(!standing) game._cwInside = false;            // step out to re-arm
@@ -25177,7 +25209,8 @@ function cwTravel(game, q){
   const home = game._cwHome;
   if(home && home.world === w){
     const h = home.frame, c = CW.frameCenter(h), X = Math.floor(c.x), Z = Math.floor(c.z);
-    ensureGenerated(w, X-4, X+4, h.y0-2, h.y0+8, Z-4, Z+4);
+    const R = Math.ceil(h.w/2) + 2;
+    ensureGenerated(w, X-R, X+R, h.y0-2, h.y0+h.h+2, Z-R, Z+R);
     const id = CW.PORTAL.frameBlock, probe = h.axis === 0 ? [h.x0+1, h.y0, h.z0] : [h.x0, h.y0, h.z0+1];
     if(CW.findPortalFrame(get, isOpenId, ...probe, id)){
       for(const side of [home.side, -home.side]) for(const d of [1,2]) for(const y of [h.y0+1, h.y0, h.y0+2]){
@@ -25780,5 +25813,133 @@ P.updateMobs = function(delta){
 /* ---- COIL LASERS end ---- */
 </script>
 
+<script>
+/* ---- Structure block (7300): import / export .vfstruct (format: VFSTRUCT.md) ---- */
+const SB_ID = 7300, SB_MAX = 48;
+const { setCell, finishEdit, fillHist, UNDO_MAX, FILL_MAX } = window.VFEdit;
+const sbName = id => String((ALL_DEFS[id] || {}).name || id).toLowerCase().replace(/ /g,'_');
+function sbBlockId(v){
+  if(v === 'air' || v === 0) return 0;
+  const id = typeof v === 'number' ? (ALL_DEFS[v] ? v : undefined) : Object.keys(ALL_DEFS).find(k => sbName(k) === String(v).toLowerCase());
+  if(id === undefined) throw new Error('Unknown block: ' + v);
+  return +id;
+}
+// Pure apart from the block registry: text -> { size, cells: Map "x,y,z" -> id }
+function sbParse(text){
+  const d = JSON.parse(text);
+  if(d.format !== 'vfstruct' || d.version !== 1) throw new Error('Not a vfstruct version 1 file');
+  const cells = new Map(), size = [0,0,0];
+  const put = (x,y,z,id)=>{
+    if(![x,y,z].every(n => Number.isInteger(n) && n >= 0 && n < SB_MAX)) throw new Error('Outside 0..' + (SB_MAX-1) + ': ' + [x,y,z]);
+    cells.set(x + ',' + y + ',' + z, id);
+    [x,y,z].forEach((n,i)=> size[i] = Math.max(size[i], n+1));
+  };
+  for(const f of d.fill || []){
+    const id = sbBlockId(f.block), a = f.from, b = f.to;
+    if(![a,b].every(p => Array.isArray(p) && p.length === 3 && p.every(n => Number.isInteger(n) && n >= 0 && n < SB_MAX))) throw new Error('Bad fill from/to');
+    for(let x=Math.min(a[0],b[0]); x<=Math.max(a[0],b[0]); x++)
+    for(let y=Math.min(a[1],b[1]); y<=Math.max(a[1],b[1]); y++)
+    for(let z=Math.min(a[2],b[2]); z<=Math.max(a[2],b[2]); z++) put(x,y,z,id);
+  }
+  const palette = d.palette || {};
+  (d.layers || []).forEach((rows,y)=> rows.forEach((row,z)=> [...row].forEach((ch,x)=>{
+    if(ch === ' ' || ch === '_') return;
+    if(!Object.prototype.hasOwnProperty.call(palette, ch)) throw new Error('No palette entry for "' + ch + '"');
+    put(x,y,z, sbBlockId(palette[ch]));
+  })));
+  if(!cells.size) throw new Error('The structure is empty');
+  return { size, cells };
+}
+function sbLoaded(g, x, y, z){ const c = g.world.getChunk(Math.floor(x/CHUNK_SIZE), Math.floor(y/CHUNK_SIZE), Math.floor(z/CHUNK_SIZE)); return !!(c && c.generated); }
+function sbPlace(g, s, o, withAir){
+  if(o[1] < MIN_Y || o[1] + s.size[1] - 1 > MAX_Y) throw new Error('Outside the build height');
+  const list = [...s.cells].map(([k,id]) => { const p = k.split(',').map((n,i)=> +n + o[i]); return [...p, PLACED_LEAF[id] || id]; });
+  if(!list.every(c => sbLoaded(g, c[0], c[1], c[2]))) throw new Error('Part of the area is not loaded. Move closer.');
+  const changes = {}, rec = []; let n = 0;
+  for(const [x,y,z,id] of list){
+    const cur = g.world.getBlock(x,y,z);
+    if(cur === id || cur === SB_ID || (!id && !withAir)) continue;
+    setCell(g, x, y, z, cur, id, changes, list.length <= 64); rec.push(x,y,z,cur,id); n++;
+  }
+  if(rec.length){ const h = fillHist(g); h.undo.push(rec); if(h.undo.length > UNDO_MAX) h.undo.shift(); h.redo.length = 0; }
+  finishEdit(g, changes, n, 'Structure placed: ' + n + ' blocks. /undo reverts it.');
+}
+function sbExport(g, o, size, name){
+  if(!size.every(n => Number.isInteger(n) && n >= 1 && n <= SB_MAX)) throw new Error('Size must be 1 to ' + SB_MAX);
+  if(size[0]*size[1]*size[2] > FILL_MAX) throw new Error('Too big, the limit is ' + FILL_MAX + ' blocks');
+  const chars = '#ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!$%&*+-=?@^~<>/|:;';
+  const palette = { '.':'air' }, key = new Map([[0,'.']]), layers = [];
+  for(let y=0;y<size[1];y++){
+    const rows = [];
+    for(let z=0;z<size[2];z++){
+      let row = '';
+      for(let x=0;x<size[0];x++){
+        const p = [o[0]+x, o[1]+y, o[2]+z];
+        if(!sbLoaded(g, ...p)) throw new Error('Part of the area is not loaded. Move closer.');
+        let id = g.world.getBlock(...p); if(id === SB_ID) id = 0;
+        if(!key.has(id)){
+          const ch = chars[key.size - 1]; if(!ch) throw new Error('Too many different blocks');
+          key.set(id, ch); palette[ch] = sbBlockId(sbName(id)) === id ? sbName(id) : id;   // duplicate names keep the number
+        }
+        row += key.get(id);
+      }
+      rows.push(row);
+    }
+    layers.push(rows);
+  }
+  return JSON.stringify({ format:'vfstruct', version:1, name, palette, layers }, null, 1);
+}
+function sbOpen(g, bx, by, bz){
+  if(document.getElementById('sbPanel')) return;
+  if(!g.canEditGamemodes() || GAME_MODE !== 'creative' || g._buildLocked()){ g.showCenterMsg('Structure blocks need creative mode and owner rights', 1800); return; }
+  if(document.pointerLockElement) document.exitPointerLock();
+  const el = document.createElement('div'); el.id = 'sbPanel';
+  el.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10000;background:#222c;color:#fff;border:2px solid #888;padding:12px;font:13px monospace;max-height:90vh;overflow:auto;width:min(320px,92vw);box-sizing:border-box';
+  const num = (id,v)=> '<input data-k="' + id + '" type="number" value="' + v + '" style="width:30%">';
+  el.innerHTML = '<b>Structure Block</b><br>Offset X Y Z<br>' + num('ox',1) + num('oy',0) + num('oz',1) +
+    '<br><br><b>Load</b><br><input data-k="file" type="file" style="width:100%"><br><label><input data-k="air" type="checkbox" checked> Place air</label><br><button data-k="load">Import</button>' +
+    '<br><br><b>Save</b><br>Size X Y Z<br>' + num('w',5) + num('h',5) + num('l',5) + '<br><input data-k="name" value="structure" maxlength="32" style="width:100%"><br><button data-k="save">Export</button>' +
+    '<br><br><button data-k="show">Show box</button> <button data-k="close">Close</button><div data-k="msg" style="color:#fc6;margin-top:6px"></div>';
+  document.body.appendChild(el);
+  for(const t of ['keydown','keyup','mousedown','touchstart','wheel','contextmenu']) el.addEventListener(t, e => e.stopPropagation());
+  const q = k => el.querySelector('[data-k="' + k + '"]');
+  const vec = (...k)=> k.map(n => Number(q(n).value));
+  const origin = ()=>{ const v = vec('ox','oy','oz'); if(!v.every(Number.isInteger)) throw new Error('Offset must be whole numbers'); return [bx+v[0], by+v[1], bz+v[2]]; };
+  let loaded = null;
+  const box = (size)=>{
+    if(g._sbBox) g.scene.remove(g._sbBox);
+    const o = origin(), a = new THREE.Vector3(...o);
+    g._sbBox = new THREE.Box3Helper(new THREE.Box3(a, a.clone().add(new THREE.Vector3(...size))), 0xffffff);
+    g.scene.add(g._sbBox);
+  };
+  const run = fn => ()=>{ q('msg').textContent = ''; try{ if(g !== gameInstance || g._quit) throw new Error('World closed'); fn(); }catch(e){ q('msg').textContent = e.message; } };
+  q('file').onchange = async ()=>{
+    loaded = null; const f = q('file').files[0]; if(!f) return;
+    try{
+      if(!/\.vfstruct$/i.test(f.name)) throw new Error('Pick a .vfstruct file');
+      if(f.size > 2e6) throw new Error('File is larger than 2 MB');
+      loaded = sbParse(await f.text()); box(loaded.size);
+      q('msg').textContent = 'Ready: ' + loaded.size.join(' x ');
+    }catch(e){ q('msg').textContent = e.message; }
+  };
+  q('load').onclick = run(()=>{ if(!loaded) throw new Error('Choose a file first'); sbPlace(g, loaded, origin(), q('air').checked); q('msg').textContent = 'Placed'; });
+  q('save').onclick = run(()=>{
+    const name = q('name').value.replace(/[^\w-]/g,'_') || 'structure';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([sbExport(g, origin(), vec('w','h','l'), name)], { type:'application/json' }));
+    a.download = name + '.vfstruct'; a.click(); setTimeout(()=> URL.revokeObjectURL(a.href), 1000);
+  });
+  q('show').onclick = run(()=> box(vec('w','h','l')));
+  q('close').onclick = ()=>{ if(g._sbBox){ g.scene.remove(g._sbBox); g._sbBox = null; } el.remove(); };
+}
+{
+  const base = Game.prototype.placeBlock;
+  Game.prototype.placeBlock = function(){
+    const hit = this.crouching ? null : this.raycastBlock(6);
+    if(hit && hit.id === SB_ID){ sbOpen(this, hit.x, hit.y, hit.z); return; }
+    return base.apply(this, arguments);
+  };
+}
+</script>
 </body>
 </html>
