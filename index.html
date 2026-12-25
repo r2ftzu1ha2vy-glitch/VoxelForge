@@ -5761,7 +5761,7 @@ function buildHubPlan() {
   const SPAWN = { x: 0, z: 27 };
   const stations = [
     { key: 'skyblock',    x: 0,   z: -27, pad: 197, accent: 219, title: 'SKYBLOCK',     sub: 'STEP ON THE PAD TO PLAY', color: '#ffd84a', live: true },
-    { key: 'bedwars',     x: -21, z: -17, pad: 228, accent: 212, title: 'BEDWARS',      sub: 'COMING SOON',             color: '#ff7a7a', live: false },
+    { key: 'bedwars',     x: -21, z: -17, pad: 228, accent: 212, title: 'BEDWARS',      sub: 'STEP ON THE PAD TO PLAY', color: '#ff7a7a', live: true },
     { key: 'buildbattle', x: 21,  z: -17, pad: 228, accent: 220, title: 'BUILD BATTLE', sub: 'STEP ON THE PAD TO PLAY', color: '#8dff9a', live: true },
   ];
   const gardens = [[-17, 17], [17, 17]];
@@ -23553,13 +23553,14 @@ P.checkArchCrossing = function(delta){
     if(!this._hubSigns) this._hubSigns = plan.labels.map(l => { const t = makeHubSign(l); this.scene.add(t.sp); return t; });
     if(this._travelling || this.dead || !this.onGround) return;
     const q = this.pos;
-    let onSkyPad = false, onBBPad = false;
+    let onSkyPad = false, onBBPad = false, onBWPad = false;
     for(const pad of plan.pads){
       if(q.x >= pad.minX && q.x < pad.maxX && q.z >= pad.minZ && q.z < pad.maxZ && Math.abs(q.y - pad.topY) < 0.35){
-        if(pad.key === 'skyblock') onSkyPad = true; else if(pad.key === 'buildbattle') onBBPad = true;
+        if(pad.key === 'skyblock') onSkyPad = true; else if(pad.key === 'buildbattle') onBBPad = true; else if(pad.key === 'bedwars') onBWPad = true;
       }
     }
     if(onSkyPad) enterSkyblock(this); else this._slotLatch = false;   // the picker opens once per visit to the pad
+    if(onBWPad) enterBedwars(this); else this._bwLatch = false;
     if(onBBPad) enterBuildBattle(this); else this._bbLatch = false;   // Build Battle starts once per visit to its pad
   } else if(WORLD_TYPE === 'skyblock'){
     this._skyDecorTick();
@@ -26234,10 +26235,20 @@ const MAPS={Classic:{gap:26,r:5,mid:6},Islets:{gap:22,r:4,mid:3,islets:true},For
 let S=null;
 const el=(t,css,txt,p=document.body)=>{const e=document.createElement(t);e.style.cssText=css;e.textContent=txt||'';p.appendChild(e);return e;};
 const box='position:fixed;z-index:99999;background:#1c2233;color:#fff;font:14px sans-serif;padding:8px;border:2px solid #fff;';
-const menu=el('div',box+'top:8px;left:50%;transform:translateX(-50%)');
+const menu=el('div',box+'top:8px;left:50%;transform:translateX(-50%);display:none');
 const pick=o=>{const s=el('select','margin-right:6px','',menu);Object.keys(o).forEach(k=>el('option','',k,s));return s;};
 const mode=pick(SIZE), map=pick(MAPS);
 el('button','','Start bedwars',menu).onclick=e=>{e.target.blur();start();};
+el('button','margin-left:6px','Back to Mineplex',menu).onclick=()=>{ stop('Match left.'); vfTravel(gameInstance,()=>joinRoom(MINEPLEX.sid)); };
+setInterval(()=>{ const here=gameInstance&&!ONLINE_MODE&&String(WORLD_ID).startsWith('bedwars_')&&document.getElementById('menuScreen').style.display==='none';
+  menu.style.display=here&&!S?'block':'none'; if(!here&&S) stop('Match left.'); },300);
+window.enterBedwars=g=>{
+  if(g._bwLatch) return; g._bwLatch=true; g.showCenterMsg('Starting Bedwars...',4000);
+  vfTravel(g,async()=>{ await WorldStore.ready;
+    startLoadedWorld({ worldId:'bedwars_'+PLAYER_ID, worldName:'Bedwars', seed:1, mode:'survival', worldType:'flat', name:PLAYER_NAME, palette:PLAYER_PALETTE,
+      pos:{x:0.5,y:8,z:0.5}, yaw:0, pitch:0, hotbar:[0,0,0,0,0,0,0,0,0], selectedBlock:0, inventoryCounts:{}, blockDiffs:{}, carvings:{}, savedAt:Date.now() });
+  });
+};
 const hud=el('div',box+'top:56px;left:8px;display:none');
 const info=el('div','white-space:pre','',hud);
 const btn=(t,f)=>{el('button','margin:2px',t,hud).onclick=e=>{e.target.blur();f();};};
@@ -26254,7 +26265,7 @@ btn('J: 16 wool (4)',wool); btn('K: sharper (12)',sharp); btn('L: armor (16)',ar
 
 function start(){
   const g=gameInstance;
-  if(!g||ONLINE_MODE||WORLD_TYPE!=='flat'||GAME_MODE!=='survival'){ alert('Open a NEW offline superflat survival world first.'); return; }
+  if(!g||ONLINE_MODE||WORLD_TYPE!=='flat'||GAME_MODE!=='survival'){ alert('Step on the Bedwars pad in Mineplex first.'); return; }
   if(S) stop('Restarting.');
   const m=MAPS[map.value], Y=MAX_Y-24, damage=g.damage;
   S={m,Y,iron:8,dmg:6,armor:0,t:0,ready:false,bots:[],beds:[true,true,true,true],dead:0,hitCd:0,damage};
