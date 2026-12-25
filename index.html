@@ -2445,6 +2445,13 @@ function buildBlockTexture(name, seed){
 // Cross-shaped cut-out lattice for a crop that is h of a block tall (used by the crop rows in BLOCKS). The crop rows draw it at h = 1 (full height) so the
 // whole 16x16 tile, built-in art or a skin, maps onto the plant; the plant's real height lives in each row's boxes (click / collision box).
 const cropLattice = (h)=> [[0, 0, 0.25, 1, h, 0.252], [0, 0, 0.75, 1, h, 0.752], [0.25, 0, 0, 0.252, h, 1], [0.75, 0, 0, 0.752, h, 1]];
+// Redstone dust has 1296 states (81 wire shapes x 16 power levels), so its rows are written by this one line per state.
+// id = 5000 + shape*16 + level.
+const redstoneDustRows = ()=>{
+  const rows = {};
+  for(let shape = 0; shape < 81; shape++) for(let lvl = 0; lvl < 16; lvl++) rows[5000 + shape*16 + lvl] = {name:'redstone_dust', hardness:0, dropId:5000, transparent:true, solid:false, noCollide:true, rs:{k:'dust', lvl}};
+  return rows;
+};
 const BLOCKS = {
   0: {name:'air', transparent:true, solid:false, hardness:0},
   // ---- terrain, building and utility blocks (20 = barrier; 21-23 get door/stair shapes in SHAPE) ----
@@ -2634,9 +2641,9 @@ const BLOCKS = {
   4013: {name:'cushion_cyan', tex:{all:'cushion_cyan'}, cushion:13, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
   4014: {name:'cushion_purple', tex:{all:'cushion_purple'}, cushion:14, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
   4015: {name:'cushion_brown', tex:{all:'cushion_brown'}, cushion:15, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
-  4050: {name:'redstone_lamp', tex:{all:'redstone_lamp'}, hardness:0.3, lamp:true},
+  4050: {name:'redstone_lamp', tex:{all:'redstone_lamp'}, hardness:0.3, lamp:true, rs:{k:'lamp', lit:false}, rsGroup:true},
   4052: {name:'lever', tex:{all:'lever'}, hardness:0.3, transparent:true, noCollide:true, solid:false}, // shapes and on/off variants: LEVER
-  4051: {name:'redstone_lamp_lit', tex:{all:'redstone_lamp_on'}, hardness:0.3, lamp:true, light:14, glows:true, dropId:4050, noInventory:true},
+  4051: {name:'redstone_lamp_lit', tex:{all:'redstone_lamp_on'}, hardness:0.3, lamp:true, light:14, glows:true, dropId:4050, noInventory:true, rs:{k:'lamp', lit:true}},
   // ---- farming: farmland 7000-7001 and one block per growth stage (next stage = id + 1). Ids are stored in saves and must match FARMING. ----
   // farmland is 15/16 of a block tall and solid, drops dirt; the wet one is chosen by the game (noInventory)
   7000: {name:'farmland', tex:{top:'farmland_top', bottom:'dirt', side:'dirt'}, transparent:true, boxes:[[0,0,0,1,15/16,1]], hardness:0.6, tool:'shovel', dropId:2, farmland:true},
@@ -2679,7 +2686,304 @@ const BLOCKS = {
   7216: {name:'mending_cog', tex:{ all:'cw_mend' }, hardness:2.0, tool:'pickaxe'},
   7217: {name:'shock_coil', tex:{ all:'cw_shock' }, hardness:2.0, tool:'pickaxe', light:7, glows:true},
   7218: {name:'steam_cushion', tex:{ all:'cw_cushion' }, hardness:1.0, tool:'pickaxe'},
+  // ---- redstone 5000-6721: name, hardness, drops and state of every part live HERE. Textures are here too; shapes are added by REDSTONE. ----
+  // Directions: -X west, +X east, -Z north, +Z south.
+  // -- dust --
+  ...redstoneDustRows(),
+  // -- redstone block and ore --
+  6300: {name:'redstone_block', tex:{all:'redstone_block'}, hardness:5, tool:'pickaxe', transparent:false, solid:true, rs:{k:'rblock'}},
+  6301: {name:'redstone_ore', tex:{all:'redstone_ore'}, hardness:3, tool:'pickaxe', minTier:2, dropId:5000, dropCount:4, transparent:false, solid:true},
+  // -- torches --
+  6310: {name:'redstone_torch', tex:{all:'rs_torch_on'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, light:7, glows:true, rs:{k:'torch', lit:true, s:0}},   // standing, lit
+  6311: {name:'redstone_torch', tex:{all:'rs_torch_off'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, rs:{k:'torch', lit:false, s:0}},   // standing, unlit
+  6312: {name:'redstone_torch', tex:{all:'rs_torch_on'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, light:7, glows:true, rs:{k:'torch', lit:true, s:2}},   // on the wall -X (west) of it, lit
+  6313: {name:'redstone_torch', tex:{all:'rs_torch_off'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, rs:{k:'torch', lit:false, s:2}},   // on the wall -X (west) of it, unlit
+  6314: {name:'redstone_torch', tex:{all:'rs_torch_on'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, light:7, glows:true, rs:{k:'torch', lit:true, s:3}},   // on the wall +X (east) of it, lit
+  6315: {name:'redstone_torch', tex:{all:'rs_torch_off'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, rs:{k:'torch', lit:false, s:3}},   // on the wall +X (east) of it, unlit
+  6316: {name:'redstone_torch', tex:{all:'rs_torch_on'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, light:7, glows:true, rs:{k:'torch', lit:true, s:4}},   // on the wall -Z (north) of it, lit
+  6317: {name:'redstone_torch', tex:{all:'rs_torch_off'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, rs:{k:'torch', lit:false, s:4}},   // on the wall -Z (north) of it, unlit
+  6318: {name:'redstone_torch', tex:{all:'rs_torch_on'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, light:7, glows:true, rs:{k:'torch', lit:true, s:5}},   // on the wall +Z (south) of it, lit
+  6319: {name:'redstone_torch', tex:{all:'rs_torch_off'}, hardness:0.05, dropId:6310, transparent:true, solid:false, noCollide:true, rs:{k:'torch', lit:false, s:5}},   // on the wall +Z (south) of it, unlit
+  // -- buttons --
+  6330: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:false, s:0, ticks:10}},   // on support down, up
+  6331: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:false, s:1, ticks:10}},   // on support up, up
+  6332: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:false, s:2, ticks:10}},   // on support -X (west), up
+  6333: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:false, s:3, ticks:10}},   // on support +X (east), up
+  6334: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:false, s:4, ticks:10}},   // on support -Z (north), up
+  6335: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:false, s:5, ticks:10}},   // on support +Z (south), up
+  6336: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:true, s:0, ticks:10}},   // on support down, pressed
+  6337: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:true, s:1, ticks:10}},   // on support up, pressed
+  6338: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:true, s:2, ticks:10}},   // on support -X (west), pressed
+  6339: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:true, s:3, ticks:10}},   // on support +X (east), pressed
+  6340: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:true, s:4, ticks:10}},   // on support -Z (north), pressed
+  6341: {name:'stone_button', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6330, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:0, pressed:true, s:5, ticks:10}},   // on support +Z (south), pressed
+  6342: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:false, s:0, ticks:15}},   // on support down, up
+  6343: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:false, s:1, ticks:15}},   // on support up, up
+  6344: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:false, s:2, ticks:15}},   // on support -X (west), up
+  6345: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:false, s:3, ticks:15}},   // on support +X (east), up
+  6346: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:false, s:4, ticks:15}},   // on support -Z (north), up
+  6347: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:false, s:5, ticks:15}},   // on support +Z (south), up
+  6348: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:true, s:0, ticks:15}},   // on support down, pressed
+  6349: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:true, s:1, ticks:15}},   // on support up, pressed
+  6350: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:true, s:2, ticks:15}},   // on support -X (west), pressed
+  6351: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:true, s:3, ticks:15}},   // on support +X (east), pressed
+  6352: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:true, s:4, ticks:15}},   // on support -Z (north), pressed
+  6353: {name:'wood_button', tex:{all:'planks'}, hardness:0.5, dropId:6342, transparent:true, solid:false, noCollide:true, rs:{k:'button', m:1, pressed:true, s:5, ticks:15}},   // on support +Z (south), pressed
+  // -- pressure plates --
+  6360: {name:'stone_pressure_plate', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6360, transparent:true, solid:false, noCollide:true, rs:{k:'plate', m:0, pressed:false}},   // up
+  6361: {name:'stone_pressure_plate', tex:{all:'rs_stone_plain'}, hardness:0.5, dropId:6360, transparent:true, solid:false, noCollide:true, rs:{k:'plate', m:0, pressed:true}},   // pressed
+  6362: {name:'wood_pressure_plate', tex:{all:'planks'}, hardness:0.5, dropId:6362, transparent:true, solid:false, noCollide:true, rs:{k:'plate', m:1, pressed:false}},   // up
+  6363: {name:'wood_pressure_plate', tex:{all:'planks'}, hardness:0.5, dropId:6362, transparent:true, solid:false, noCollide:true, rs:{k:'plate', m:1, pressed:true}},   // pressed
+  // -- repeaters --
+  6400: {name:'repeater', tex:{top:'rs_rep_0_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:0, f:0, k:'repeater', powered:false}},   // outputs -Z (north), 2 gt, off
+  6401: {name:'repeater', tex:{top:'rs_rep_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:0, f:0, k:'repeater', powered:true}},   // outputs -Z (north), 2 gt, powered
+  6402: {name:'repeater', tex:{top:'rs_rep_1_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:1, f:0, k:'repeater', powered:false}},   // outputs -Z (north), 4 gt, off
+  6403: {name:'repeater', tex:{top:'rs_rep_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:1, f:0, k:'repeater', powered:true}},   // outputs -Z (north), 4 gt, powered
+  6404: {name:'repeater', tex:{top:'rs_rep_2_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:2, f:0, k:'repeater', powered:false}},   // outputs -Z (north), 6 gt, off
+  6405: {name:'repeater', tex:{top:'rs_rep_2_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:2, f:0, k:'repeater', powered:true}},   // outputs -Z (north), 6 gt, powered
+  6406: {name:'repeater', tex:{top:'rs_rep_3_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:3, f:0, k:'repeater', powered:false}},   // outputs -Z (north), 8 gt, off
+  6407: {name:'repeater', tex:{top:'rs_rep_3_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:3, f:0, k:'repeater', powered:true}},   // outputs -Z (north), 8 gt, powered
+  6408: {name:'repeater', tex:{top:'rs_rep_0_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:0, f:1, k:'repeater', powered:false}},   // outputs +X (east), 2 gt, off
+  6409: {name:'repeater', tex:{top:'rs_rep_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:0, f:1, k:'repeater', powered:true}},   // outputs +X (east), 2 gt, powered
+  6410: {name:'repeater', tex:{top:'rs_rep_1_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:1, f:1, k:'repeater', powered:false}},   // outputs +X (east), 4 gt, off
+  6411: {name:'repeater', tex:{top:'rs_rep_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:1, f:1, k:'repeater', powered:true}},   // outputs +X (east), 4 gt, powered
+  6412: {name:'repeater', tex:{top:'rs_rep_2_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:2, f:1, k:'repeater', powered:false}},   // outputs +X (east), 6 gt, off
+  6413: {name:'repeater', tex:{top:'rs_rep_2_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:2, f:1, k:'repeater', powered:true}},   // outputs +X (east), 6 gt, powered
+  6414: {name:'repeater', tex:{top:'rs_rep_3_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:3, f:1, k:'repeater', powered:false}},   // outputs +X (east), 8 gt, off
+  6415: {name:'repeater', tex:{top:'rs_rep_3_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:3, f:1, k:'repeater', powered:true}},   // outputs +X (east), 8 gt, powered
+  6416: {name:'repeater', tex:{top:'rs_rep_0_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:0, f:2, k:'repeater', powered:false}},   // outputs +Z (south), 2 gt, off
+  6417: {name:'repeater', tex:{top:'rs_rep_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:0, f:2, k:'repeater', powered:true}},   // outputs +Z (south), 2 gt, powered
+  6418: {name:'repeater', tex:{top:'rs_rep_1_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:1, f:2, k:'repeater', powered:false}},   // outputs +Z (south), 4 gt, off
+  6419: {name:'repeater', tex:{top:'rs_rep_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:1, f:2, k:'repeater', powered:true}},   // outputs +Z (south), 4 gt, powered
+  6420: {name:'repeater', tex:{top:'rs_rep_2_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:2, f:2, k:'repeater', powered:false}},   // outputs +Z (south), 6 gt, off
+  6421: {name:'repeater', tex:{top:'rs_rep_2_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:2, f:2, k:'repeater', powered:true}},   // outputs +Z (south), 6 gt, powered
+  6422: {name:'repeater', tex:{top:'rs_rep_3_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:3, f:2, k:'repeater', powered:false}},   // outputs +Z (south), 8 gt, off
+  6423: {name:'repeater', tex:{top:'rs_rep_3_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:3, f:2, k:'repeater', powered:true}},   // outputs +Z (south), 8 gt, powered
+  6424: {name:'repeater', tex:{top:'rs_rep_0_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:0, f:3, k:'repeater', powered:false}},   // outputs -X (west), 2 gt, off
+  6425: {name:'repeater', tex:{top:'rs_rep_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:0, f:3, k:'repeater', powered:true}},   // outputs -X (west), 2 gt, powered
+  6426: {name:'repeater', tex:{top:'rs_rep_1_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:1, f:3, k:'repeater', powered:false}},   // outputs -X (west), 4 gt, off
+  6427: {name:'repeater', tex:{top:'rs_rep_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:1, f:3, k:'repeater', powered:true}},   // outputs -X (west), 4 gt, powered
+  6428: {name:'repeater', tex:{top:'rs_rep_2_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:2, f:3, k:'repeater', powered:false}},   // outputs -X (west), 6 gt, off
+  6429: {name:'repeater', tex:{top:'rs_rep_2_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:2, f:3, k:'repeater', powered:true}},   // outputs -X (west), 6 gt, powered
+  6430: {name:'repeater', tex:{top:'rs_rep_3_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:3, f:3, k:'repeater', powered:false}},   // outputs -X (west), 8 gt, off
+  6431: {name:'repeater', tex:{top:'rs_rep_3_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6400, transparent:true, solid:false, noCollide:true, rs:{delay:3, f:3, k:'repeater', powered:true}},   // outputs -X (west), 8 gt, powered
+  // -- comparators --
+  6440: {name:'comparator', tex:{top:'rs_cmp_0_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:0}},   // outputs -Z (north), compare, signal 0
+  6441: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:1}},   // outputs -Z (north), compare, signal 1
+  6442: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:2}},   // outputs -Z (north), compare, signal 2
+  6443: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:3}},   // outputs -Z (north), compare, signal 3
+  6444: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:4}},   // outputs -Z (north), compare, signal 4
+  6445: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:5}},   // outputs -Z (north), compare, signal 5
+  6446: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:6}},   // outputs -Z (north), compare, signal 6
+  6447: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:7}},   // outputs -Z (north), compare, signal 7
+  6448: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:8}},   // outputs -Z (north), compare, signal 8
+  6449: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:9}},   // outputs -Z (north), compare, signal 9
+  6450: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:10}},   // outputs -Z (north), compare, signal 10
+  6451: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:11}},   // outputs -Z (north), compare, signal 11
+  6452: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:12}},   // outputs -Z (north), compare, signal 12
+  6453: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:13}},   // outputs -Z (north), compare, signal 13
+  6454: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:14}},   // outputs -Z (north), compare, signal 14
+  6455: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:0, out:15}},   // outputs -Z (north), compare, signal 15
+  6456: {name:'comparator', tex:{top:'rs_cmp_1_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:0}},   // outputs -Z (north), subtract, signal 0
+  6457: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:1}},   // outputs -Z (north), subtract, signal 1
+  6458: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:2}},   // outputs -Z (north), subtract, signal 2
+  6459: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:3}},   // outputs -Z (north), subtract, signal 3
+  6460: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:4}},   // outputs -Z (north), subtract, signal 4
+  6461: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:5}},   // outputs -Z (north), subtract, signal 5
+  6462: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:6}},   // outputs -Z (north), subtract, signal 6
+  6463: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:7}},   // outputs -Z (north), subtract, signal 7
+  6464: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:8}},   // outputs -Z (north), subtract, signal 8
+  6465: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:9}},   // outputs -Z (north), subtract, signal 9
+  6466: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:10}},   // outputs -Z (north), subtract, signal 10
+  6467: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:11}},   // outputs -Z (north), subtract, signal 11
+  6468: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:12}},   // outputs -Z (north), subtract, signal 12
+  6469: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:13}},   // outputs -Z (north), subtract, signal 13
+  6470: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:14}},   // outputs -Z (north), subtract, signal 14
+  6471: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:0, k:'comparator', mode:1, out:15}},   // outputs -Z (north), subtract, signal 15
+  6472: {name:'comparator', tex:{top:'rs_cmp_0_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:0}},   // outputs +X (east), compare, signal 0
+  6473: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:1}},   // outputs +X (east), compare, signal 1
+  6474: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:2}},   // outputs +X (east), compare, signal 2
+  6475: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:3}},   // outputs +X (east), compare, signal 3
+  6476: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:4}},   // outputs +X (east), compare, signal 4
+  6477: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:5}},   // outputs +X (east), compare, signal 5
+  6478: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:6}},   // outputs +X (east), compare, signal 6
+  6479: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:7}},   // outputs +X (east), compare, signal 7
+  6480: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:8}},   // outputs +X (east), compare, signal 8
+  6481: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:9}},   // outputs +X (east), compare, signal 9
+  6482: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:10}},   // outputs +X (east), compare, signal 10
+  6483: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:11}},   // outputs +X (east), compare, signal 11
+  6484: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:12}},   // outputs +X (east), compare, signal 12
+  6485: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:13}},   // outputs +X (east), compare, signal 13
+  6486: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:14}},   // outputs +X (east), compare, signal 14
+  6487: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:0, out:15}},   // outputs +X (east), compare, signal 15
+  6488: {name:'comparator', tex:{top:'rs_cmp_1_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:0}},   // outputs +X (east), subtract, signal 0
+  6489: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:1}},   // outputs +X (east), subtract, signal 1
+  6490: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:2}},   // outputs +X (east), subtract, signal 2
+  6491: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:3}},   // outputs +X (east), subtract, signal 3
+  6492: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:4}},   // outputs +X (east), subtract, signal 4
+  6493: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:5}},   // outputs +X (east), subtract, signal 5
+  6494: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:6}},   // outputs +X (east), subtract, signal 6
+  6495: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:7}},   // outputs +X (east), subtract, signal 7
+  6496: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:8}},   // outputs +X (east), subtract, signal 8
+  6497: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:9}},   // outputs +X (east), subtract, signal 9
+  6498: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:10}},   // outputs +X (east), subtract, signal 10
+  6499: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:11}},   // outputs +X (east), subtract, signal 11
+  6500: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:12}},   // outputs +X (east), subtract, signal 12
+  6501: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:13}},   // outputs +X (east), subtract, signal 13
+  6502: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:14}},   // outputs +X (east), subtract, signal 14
+  6503: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:1, k:'comparator', mode:1, out:15}},   // outputs +X (east), subtract, signal 15
+  6504: {name:'comparator', tex:{top:'rs_cmp_0_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:0}},   // outputs +Z (south), compare, signal 0
+  6505: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:1}},   // outputs +Z (south), compare, signal 1
+  6506: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:2}},   // outputs +Z (south), compare, signal 2
+  6507: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:3}},   // outputs +Z (south), compare, signal 3
+  6508: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:4}},   // outputs +Z (south), compare, signal 4
+  6509: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:5}},   // outputs +Z (south), compare, signal 5
+  6510: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:6}},   // outputs +Z (south), compare, signal 6
+  6511: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:7}},   // outputs +Z (south), compare, signal 7
+  6512: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:8}},   // outputs +Z (south), compare, signal 8
+  6513: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:9}},   // outputs +Z (south), compare, signal 9
+  6514: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:10}},   // outputs +Z (south), compare, signal 10
+  6515: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:11}},   // outputs +Z (south), compare, signal 11
+  6516: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:12}},   // outputs +Z (south), compare, signal 12
+  6517: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:13}},   // outputs +Z (south), compare, signal 13
+  6518: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:14}},   // outputs +Z (south), compare, signal 14
+  6519: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:0, out:15}},   // outputs +Z (south), compare, signal 15
+  6520: {name:'comparator', tex:{top:'rs_cmp_1_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:0}},   // outputs +Z (south), subtract, signal 0
+  6521: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:1}},   // outputs +Z (south), subtract, signal 1
+  6522: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:2}},   // outputs +Z (south), subtract, signal 2
+  6523: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:3}},   // outputs +Z (south), subtract, signal 3
+  6524: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:4}},   // outputs +Z (south), subtract, signal 4
+  6525: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:5}},   // outputs +Z (south), subtract, signal 5
+  6526: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:6}},   // outputs +Z (south), subtract, signal 6
+  6527: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:7}},   // outputs +Z (south), subtract, signal 7
+  6528: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:8}},   // outputs +Z (south), subtract, signal 8
+  6529: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:9}},   // outputs +Z (south), subtract, signal 9
+  6530: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:10}},   // outputs +Z (south), subtract, signal 10
+  6531: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:11}},   // outputs +Z (south), subtract, signal 11
+  6532: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:12}},   // outputs +Z (south), subtract, signal 12
+  6533: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:13}},   // outputs +Z (south), subtract, signal 13
+  6534: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:14}},   // outputs +Z (south), subtract, signal 14
+  6535: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:2, k:'comparator', mode:1, out:15}},   // outputs +Z (south), subtract, signal 15
+  6536: {name:'comparator', tex:{top:'rs_cmp_0_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:0}},   // outputs -X (west), compare, signal 0
+  6537: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:1}},   // outputs -X (west), compare, signal 1
+  6538: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:2}},   // outputs -X (west), compare, signal 2
+  6539: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:3}},   // outputs -X (west), compare, signal 3
+  6540: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:4}},   // outputs -X (west), compare, signal 4
+  6541: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:5}},   // outputs -X (west), compare, signal 5
+  6542: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:6}},   // outputs -X (west), compare, signal 6
+  6543: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:7}},   // outputs -X (west), compare, signal 7
+  6544: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:8}},   // outputs -X (west), compare, signal 8
+  6545: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:9}},   // outputs -X (west), compare, signal 9
+  6546: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:10}},   // outputs -X (west), compare, signal 10
+  6547: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:11}},   // outputs -X (west), compare, signal 11
+  6548: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:12}},   // outputs -X (west), compare, signal 12
+  6549: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:13}},   // outputs -X (west), compare, signal 13
+  6550: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:14}},   // outputs -X (west), compare, signal 14
+  6551: {name:'comparator', tex:{top:'rs_cmp_0_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:0, out:15}},   // outputs -X (west), compare, signal 15
+  6552: {name:'comparator', tex:{top:'rs_cmp_1_0', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:0}},   // outputs -X (west), subtract, signal 0
+  6553: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:1}},   // outputs -X (west), subtract, signal 1
+  6554: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:2}},   // outputs -X (west), subtract, signal 2
+  6555: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:3}},   // outputs -X (west), subtract, signal 3
+  6556: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:4}},   // outputs -X (west), subtract, signal 4
+  6557: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:5}},   // outputs -X (west), subtract, signal 5
+  6558: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:6}},   // outputs -X (west), subtract, signal 6
+  6559: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:7}},   // outputs -X (west), subtract, signal 7
+  6560: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:8}},   // outputs -X (west), subtract, signal 8
+  6561: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:9}},   // outputs -X (west), subtract, signal 9
+  6562: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:10}},   // outputs -X (west), subtract, signal 10
+  6563: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:11}},   // outputs -X (west), subtract, signal 11
+  6564: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:12}},   // outputs -X (west), subtract, signal 12
+  6565: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:13}},   // outputs -X (west), subtract, signal 13
+  6566: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:14}},   // outputs -X (west), subtract, signal 14
+  6567: {name:'comparator', tex:{top:'rs_cmp_1_1', bottom:'rs_stone_plain', side:'rs_stone_plain'}, hardness:0, dropId:6440, transparent:true, solid:false, noCollide:true, rs:{f:3, k:'comparator', mode:1, out:15}},   // outputs -X (west), subtract, signal 15
+  // -- observers --
+  6600: {name:'observer', tex:{top:'rs_obs_back', bottom:'rs_obs_face', side:'rs_obs_side'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:false, s:0}},   // watches down, off
+  6601: {name:'observer', tex:{top:'rs_obs_back_on', bottom:'rs_obs_face', side:'rs_obs_side_on'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:true, s:0}},   // watches down, powered
+  6602: {name:'observer', tex:{top:'rs_obs_face', bottom:'rs_obs_back', side:'rs_obs_side'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:false, s:1}},   // watches up, off
+  6603: {name:'observer', tex:{top:'rs_obs_face', bottom:'rs_obs_back_on', side:'rs_obs_side_on'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:true, s:1}},   // watches up, powered
+  6604: {name:'observer', tex:{top:'rs_obs_side', bottom:'rs_obs_side', side:'rs_obs_side', front:'rs_obs_face'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:false, s:2}},   // watches -X (west), off
+  6605: {name:'observer', tex:{top:'rs_obs_side_on', bottom:'rs_obs_side_on', side:'rs_obs_side_on', front:'rs_obs_face'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:true, s:2}},   // watches -X (west), powered
+  6606: {name:'observer', tex:{top:'rs_obs_side', bottom:'rs_obs_side', side:'rs_obs_side', front:'rs_obs_face'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:false, s:3}},   // watches +X (east), off
+  6607: {name:'observer', tex:{top:'rs_obs_side_on', bottom:'rs_obs_side_on', side:'rs_obs_side_on', front:'rs_obs_face'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:true, s:3}},   // watches +X (east), powered
+  6608: {name:'observer', tex:{top:'rs_obs_side', bottom:'rs_obs_side', side:'rs_obs_side', front:'rs_obs_face'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:false, s:4}},   // watches -Z (north), off
+  6609: {name:'observer', tex:{top:'rs_obs_side_on', bottom:'rs_obs_side_on', side:'rs_obs_side_on', front:'rs_obs_face'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:true, s:4}},   // watches -Z (north), powered
+  6610: {name:'observer', tex:{top:'rs_obs_side', bottom:'rs_obs_side', side:'rs_obs_side', front:'rs_obs_face'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:false, s:5}},   // watches +Z (south), off
+  6611: {name:'observer', tex:{top:'rs_obs_side_on', bottom:'rs_obs_side_on', side:'rs_obs_side_on', front:'rs_obs_face'}, hardness:3, tool:'pickaxe', dropId:6600, transparent:false, solid:true, rs:{k:'observer', powered:true, s:5}},   // watches +Z (south), powered
+  // -- pistons --
+  6620: {name:'piston', tex:{top:'rs_piston_back', bottom:'rs_piston_face', side:'rs_piston_side'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:false, solid:true, rs:{ext:false, k:'piston', s:0, sticky:false}},   // faces down, retracted
+  6621: {name:'piston', tex:{top:'rs_piston_back', bottom:'rs_piston_inner', side:'rs_piston_side'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:true, solid:true, rs:{ext:true, k:'piston', s:0, sticky:false}},   // faces down, extended
+  6622: {name:'piston', tex:{top:'rs_piston_face', bottom:'rs_piston_back', side:'rs_piston_side'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:false, solid:true, rs:{ext:false, k:'piston', s:1, sticky:false}},   // faces up, retracted
+  6623: {name:'piston', tex:{top:'rs_piston_inner', bottom:'rs_piston_back', side:'rs_piston_side'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:true, solid:true, rs:{ext:true, k:'piston', s:1, sticky:false}},   // faces up, extended
+  6624: {name:'piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_face'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:false, solid:true, rs:{ext:false, k:'piston', s:2, sticky:false}},   // faces -X (west), retracted
+  6625: {name:'piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_inner'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:true, solid:true, rs:{ext:true, k:'piston', s:2, sticky:false}},   // faces -X (west), extended
+  6626: {name:'piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_face'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:false, solid:true, rs:{ext:false, k:'piston', s:3, sticky:false}},   // faces +X (east), retracted
+  6627: {name:'piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_inner'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:true, solid:true, rs:{ext:true, k:'piston', s:3, sticky:false}},   // faces +X (east), extended
+  6628: {name:'piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_face'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:false, solid:true, rs:{ext:false, k:'piston', s:4, sticky:false}},   // faces -Z (north), retracted
+  6629: {name:'piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_inner'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:true, solid:true, rs:{ext:true, k:'piston', s:4, sticky:false}},   // faces -Z (north), extended
+  6630: {name:'piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_face'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:false, solid:true, rs:{ext:false, k:'piston', s:5, sticky:false}},   // faces +Z (south), retracted
+  6631: {name:'piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_inner'}, hardness:1.5, tool:'pickaxe', dropId:6620, transparent:true, solid:true, rs:{ext:true, k:'piston', s:5, sticky:false}},   // faces +Z (south), extended
+  // -- sticky pistons --
+  6640: {name:'sticky_piston', tex:{top:'rs_piston_back', bottom:'rs_piston_face_sticky', side:'rs_piston_side'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:false, solid:true, rs:{ext:false, k:'piston', s:0, sticky:true}},   // faces down, retracted
+  6641: {name:'sticky_piston', tex:{top:'rs_piston_back', bottom:'rs_piston_inner', side:'rs_piston_side'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:true, solid:true, rs:{ext:true, k:'piston', s:0, sticky:true}},   // faces down, extended
+  6642: {name:'sticky_piston', tex:{top:'rs_piston_face_sticky', bottom:'rs_piston_back', side:'rs_piston_side'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:false, solid:true, rs:{ext:false, k:'piston', s:1, sticky:true}},   // faces up, retracted
+  6643: {name:'sticky_piston', tex:{top:'rs_piston_inner', bottom:'rs_piston_back', side:'rs_piston_side'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:true, solid:true, rs:{ext:true, k:'piston', s:1, sticky:true}},   // faces up, extended
+  6644: {name:'sticky_piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_face_sticky'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:false, solid:true, rs:{ext:false, k:'piston', s:2, sticky:true}},   // faces -X (west), retracted
+  6645: {name:'sticky_piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_inner'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:true, solid:true, rs:{ext:true, k:'piston', s:2, sticky:true}},   // faces -X (west), extended
+  6646: {name:'sticky_piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_face_sticky'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:false, solid:true, rs:{ext:false, k:'piston', s:3, sticky:true}},   // faces +X (east), retracted
+  6647: {name:'sticky_piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_inner'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:true, solid:true, rs:{ext:true, k:'piston', s:3, sticky:true}},   // faces +X (east), extended
+  6648: {name:'sticky_piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_face_sticky'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:false, solid:true, rs:{ext:false, k:'piston', s:4, sticky:true}},   // faces -Z (north), retracted
+  6649: {name:'sticky_piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_inner'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:true, solid:true, rs:{ext:true, k:'piston', s:4, sticky:true}},   // faces -Z (north), extended
+  6650: {name:'sticky_piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_face_sticky'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:false, solid:true, rs:{ext:false, k:'piston', s:5, sticky:true}},   // faces +Z (south), retracted
+  6651: {name:'sticky_piston', tex:{top:'rs_piston_side', bottom:'rs_piston_back', side:'rs_piston_side', front:'rs_piston_inner'}, hardness:1.5, tool:'pickaxe', dropId:6640, transparent:true, solid:true, rs:{ext:true, k:'piston', s:5, sticky:true}},   // faces +Z (south), extended
+  // -- piston heads --
+  6660: {name:'piston_head', tex:{top:'rs_piston_face', bottom:'rs_piston_face', side:'rs_piston_arm'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:0, sticky:false}},   // faces down
+  6661: {name:'piston_head', tex:{top:'rs_piston_face', bottom:'rs_piston_face_sticky', side:'rs_piston_arm'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:0, sticky:true}},   // faces down, sticky
+  6662: {name:'piston_head', tex:{top:'rs_piston_face', bottom:'rs_piston_face', side:'rs_piston_arm'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:1, sticky:false}},   // faces up
+  6663: {name:'piston_head', tex:{top:'rs_piston_face_sticky', bottom:'rs_piston_face', side:'rs_piston_arm'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:1, sticky:true}},   // faces up, sticky
+  6664: {name:'piston_head', tex:{top:'rs_piston_arm', bottom:'rs_piston_face', side:'rs_piston_arm', front:'rs_piston_face'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:2, sticky:false}},   // faces -X (west)
+  6665: {name:'piston_head', tex:{top:'rs_piston_arm', bottom:'rs_piston_face', side:'rs_piston_arm', front:'rs_piston_face_sticky'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:2, sticky:true}},   // faces -X (west), sticky
+  6666: {name:'piston_head', tex:{top:'rs_piston_arm', bottom:'rs_piston_face', side:'rs_piston_arm', front:'rs_piston_face'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:3, sticky:false}},   // faces +X (east)
+  6667: {name:'piston_head', tex:{top:'rs_piston_arm', bottom:'rs_piston_face', side:'rs_piston_arm', front:'rs_piston_face_sticky'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:3, sticky:true}},   // faces +X (east), sticky
+  6668: {name:'piston_head', tex:{top:'rs_piston_arm', bottom:'rs_piston_face', side:'rs_piston_arm', front:'rs_piston_face'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:4, sticky:false}},   // faces -Z (north)
+  6669: {name:'piston_head', tex:{top:'rs_piston_arm', bottom:'rs_piston_face', side:'rs_piston_arm', front:'rs_piston_face_sticky'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:4, sticky:true}},   // faces -Z (north), sticky
+  6670: {name:'piston_head', tex:{top:'rs_piston_arm', bottom:'rs_piston_face', side:'rs_piston_arm', front:'rs_piston_face'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:5, sticky:false}},   // faces +Z (south)
+  6671: {name:'piston_head', tex:{top:'rs_piston_arm', bottom:'rs_piston_face', side:'rs_piston_arm', front:'rs_piston_face_sticky'}, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, rs:{k:'head', s:5, sticky:true}},   // faces +Z (south), sticky
+  // -- note blocks --
+  6680: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:0}},   // pitch 0
+  6681: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:1}},   // pitch 1
+  6682: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:2}},   // pitch 2
+  6683: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:3}},   // pitch 3
+  6684: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:4}},   // pitch 4
+  6685: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:5}},   // pitch 5
+  6686: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:6}},   // pitch 6
+  6687: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:7}},   // pitch 7
+  6688: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:8}},   // pitch 8
+  6689: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:9}},   // pitch 9
+  6690: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:10}},   // pitch 10
+  6691: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:11}},   // pitch 11
+  6692: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:12}},   // pitch 12
+  6693: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:13}},   // pitch 13
+  6694: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:14}},   // pitch 14
+  6695: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:15}},   // pitch 15
+  6696: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:16}},   // pitch 16
+  6697: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:17}},   // pitch 17
+  6698: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:18}},   // pitch 18
+  6699: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:19}},   // pitch 19
+  6700: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:20}},   // pitch 20
+  6701: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:21}},   // pitch 21
+  6702: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:22}},   // pitch 22
+  6703: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:23}},   // pitch 23
+  6704: {name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:6680, transparent:false, solid:true, rs:{k:'note', pitch:24}},   // pitch 24
+  // -- daylight sensors --
+  6710: {name:'daylight_sensor', tex:{top:'rs_sensor_top', bottom:'rs_sensor_side', side:'rs_sensor_side'}, hardness:0.2, tool:'axe', dropId:6710, transparent:true, solid:true, rs:{inv:false, k:'sensor'}},   // normal
+  6711: {name:'daylight_sensor', tex:{top:'rs_sensor_top_inv', bottom:'rs_sensor_side', side:'rs_sensor_side'}, hardness:0.2, tool:'axe', dropId:6710, transparent:true, solid:true, rs:{inv:true, k:'sensor'}},   // inverted
+  // -- TNT --
+  6720: {name:'tnt', tex:{top:'rs_tnt_top', bottom:'rs_tnt_top', side:'rs_tnt_side'}, hardness:0, dropId:6720, transparent:false, solid:true, rs:{hot:false, k:'tnt'}},   // idle
+  6721: {name:'tnt', tex:{top:'rs_tnt_top_hot', bottom:'rs_tnt_top', side:'rs_tnt_side_hot'}, hardness:0, dropId:6720, transparent:false, solid:true, noInventory:true, rs:{hot:true, k:'tnt'}},   // primed flash
 };
+// lifted out until REDSTONE registers them, so the loops in between see the same table as before
+const REDSTONE_ROWS = {};
+for(const id in BLOCKS) if(+id >= 5000 && +id < 7000){ REDSTONE_ROWS[id] = BLOCKS[id]; delete BLOCKS[id]; }
 const LOG_IDS = new Set([6,258,259,260,261,262]);
 const LEAF_IDS = new Set([7,263,264,265,266,267]);
 // Inventory stacks: survival holds at most MAX_STACK of one item. INF_COUNT (= MAX_STACK + 1) is the
@@ -3446,7 +3750,7 @@ const REDSTONE = (function(){
   // ---------- helpers ----------
   const hidden = (id, def)=>{ Object.defineProperty(BLOCKS, id, { value:def, enumerable:false, writable:true, configurable:true }); return def; };
   const base = (id, def)=>{ BLOCKS[id] = def; ALL_DEFS[id] = def; return def; };
-  const mk = (id, over)=> Object.assign({ id, transparent:true, solid:false, noCollide:true, rsPick:true, hardness:0 }, over);
+  const mk = (id, over)=> Object.assign({ id, rsPick:true }, over);
   // a floor box turned so that its bottom faces support side s (same table as LEVER)
   const orient = ([x0,y0,z0,x1,y1,z1], s)=> [
     [x0,y0,z0,x1,y1,z1], [x0,1-y1,z0,x1,1-y0,z1],
@@ -3472,7 +3776,7 @@ const REDSTONE = (function(){
       def.slotMap[f] = key;
     }
   };
-  const register = (id, def, vis)=>{ canonize(id, def, vis); return vis ? base(id, def) : hidden(id, def); };
+  const register = (id, def, vis)=>{ Object.assign(def, REDSTONE_ROWS[id]); canonize(id, def, vis); return vis ? base(id, def) : hidden(id, def); };
 
   // ---------- dust ----------
   const S16 = 1/16;
@@ -3516,30 +3820,30 @@ const REDSTONE = (function(){
     const cs = dustCs(shape), boxes = dustBoxes(cs), dc = dustClass(cs), cls = dc[0];
     for(let l = 0; l < 16; l++){
       const id = ID.DUST + shape*16 + l, top = dustKey(cls, l);
-      const def = mk(id, { name:'redstone_dust', tex:{ top:'rs_dust_' + cls, bottom:'rs_dust_' + cls, side:'rs_dust_line' },
+      const def = mk(id, { tex:{ top:'rs_dust_' + cls, bottom:'rs_dust_' + cls, side:'rs_dust_line' },
                            slotMap:{ top, bottom:top, side:dustKey('line', l) }, topUp:DUST_UP[dc[1]],
-                           meshBoxes:boxes, boxes:dustPick, dropId:ID.DUST, rs:{ k:'dust', lvl:l, cs }, flatIcon:true });
+                           meshBoxes:boxes, boxes:dustPick, flatIcon:true });
       if(id === ID.DUST) def.texRoles = ['dot', 'end', 'line', 'corner', 'tee', 'cross'];
-      register(id, def, id === ID.DUST);
+      def.rs = { ...REDSTONE_ROWS[id].rs, cs };
+      canonize(id, def, id === ID.DUST); id === ID.DUST ? base(id, def) : hidden(id, def);
+      for(const k in REDSTONE_ROWS[id]) if(k !== 'rs') def[k] = REDSTONE_ROWS[id][k];
     }
   }
 
   // ---------- plain blocks ----------
-  base(ID.BLOCK, { id:ID.BLOCK, name:'redstone_block', tex:{all:'redstone_block'}, hardness:5, tool:'pickaxe', transparent:false, solid:true, rs:{ k:'rblock' }, rsGroup:true });
-  base(ID.ORE, { id:ID.ORE, name:'redstone_ore', tex:{all:'redstone_ore'}, hardness:3, tool:'pickaxe', minTier:2, dropId:ID.DUST, dropCount:4, transparent:false, solid:true });
+  base(ID.BLOCK, { id:ID.BLOCK, ...REDSTONE_ROWS[ID.BLOCK], rsGroup:true });
+  base(ID.ORE, { id:ID.ORE, ...REDSTONE_ROWS[ID.ORE] });
 
   // ---------- torch ----------
   const torchDef = (id, lit, s)=>{   // s = support side (0 = floor)
     const wx = D6[s][0], wz = D6[s][2];
     const rng = (w, isBase, tip)=> w > 0 ? [isBase ? 0.875 : tip, 1] : w < 0 ? [0, isBase ? 0.125 : 1-tip] : [0.4375, 0.5625];
-    const d = mk(id, { name:'redstone_torch', tex:{all: lit ? 'rs_torch_on' : 'rs_torch_off'}, uvPos:true, uvK:2, topV:0.375, hardness:0.05, dropId:ID.TORCH,
-                       rs:{ k:'torch', lit, s }, torchSide:s });
+    const d = mk(id, { uvPos:true, uvK:2, topV:0.375, torchSide:s });
     if(s === 0){ d.boxes = [[0.4375, 0, 0.4375, 0.5625, 1, 0.5625]]; }
     else {
       const [bx0,bx1] = rng(wx,true,0.45), [bz0,bz1] = rng(wz,true,0.45), [hx0,hx1] = rng(wx,false,0.45), [hz0,hz1] = rng(wz,false,0.45);
       d.meshBoxes = [[bx0,0.15,bz0,bx1,1,bz1]]; d.boxes = [[hx0,0.15,hz0,hx1,1,hz1]]; d.lean = [-wx*0.5, -wz*0.5, 0.15];
     }
-    if(lit){ d.light = 7; d.glows = true; }
     return d;
   };
   for(let s = 0; s < 6; s++){
@@ -3557,21 +3861,20 @@ const REDSTONE = (function(){
   // texFrom for wall variants must point at a variant that owns the tile: lit -> TORCH, unlit -> TORCH+1 (both defined above)
 
   // ---------- buttons and pressure plates ----------
-  const MATS = [ { n:'stone_button', tex:'rs_stone_plain', pn:'stone_pressure_plate', ticks:10, sound:'stone' },
-                 { n:'wood_button',  tex:'planks',         pn:'wood_pressure_plate',  ticks:15, sound:'wood' } ];
+  const MATS = [ { n:'stone_button', pn:'stone_pressure_plate', ticks:10, sound:'stone' },
+                 { n:'wood_button',  pn:'wood_pressure_plate',  ticks:15, sound:'wood' } ];
   for(let m = 0; m < 2; m++) for(let p = 0; p < 2; p++) for(let s = 0; s < 6; s++){
     const id = ID.BUTTON + m*12 + p*6 + s;
     const bx = orient([5*S16, 0, 6*S16, 11*S16, (p ? 1 : 2)*S16, 10*S16], s);
     const hit = orient([4*S16, 0, 5*S16, 12*S16, 3*S16, 11*S16], s);
-    const d = mk(id, { name:MATS[m].n, tex:{all:MATS[m].tex}, meshBoxes:[bx], boxes:[hit], hardness:0.5, dropId:ID.BUTTON + m*12, rs:{ k:'button', m, pressed:!!p, s, ticks:MATS[m].ticks } });
+    const d = mk(id, { meshBoxes:[bx], boxes:[hit] });
     if(id !== ID.BUTTON + m*12) d.texFrom = ID.BUTTON + m*12;
     register(id, d, p === 0 && s === 0);
     if(p === 0 && s === 0) d.rsGroup = true;
   }
   for(let m = 0; m < 2; m++) for(let p = 0; p < 2; p++){
     const id = ID.PLATE + m*2 + p;
-    const d = mk(id, { name:MATS[m].pn, tex:{all:MATS[m].tex}, meshBoxes:[[1*S16, 0, 1*S16, 15*S16, (p ? 0.5 : 1)*S16, 15*S16]], boxes:[[1*S16, 0, 1*S16, 15*S16, 3*S16, 15*S16]],
-                       hardness:0.5, dropId:ID.PLATE + m*2, rs:{ k:'plate', m, pressed:!!p } });
+    const d = mk(id, { meshBoxes:[[1*S16, 0, 1*S16, 15*S16, (p ? 0.5 : 1)*S16, 15*S16]], boxes:[[1*S16, 0, 1*S16, 15*S16, 3*S16, 15*S16]] });
     if(id !== ID.PLATE + m*2) d.texFrom = ID.PLATE + m*2;
     register(id, d, p === 0);
     if(p === 0) d.rsGroup = true;
@@ -3583,9 +3886,8 @@ const REDSTONE = (function(){
   for(let f = 0; f < 4; f++) for(let dl = 0; dl < 4; dl++) for(let p = 0; p < 2; p++){
     const id = ID.REPEATER + f*8 + dl*2 + p;
     const grp = ID.REPEATER + f*8 + dl*2;
-    const d = mk(id, { name:'repeater', tex:{top:'rs_rep_' + dl + '_' + p, bottom:'rs_stone_plain', side:'rs_stone_plain'}, topUp:topUpOf(f),
-                       meshBoxes:[[0,0,0,1,2*S16,1]], boxes:[[0,0,0,1,3*S16,1]], hardness:0, dropId:ID.REPEATER,
-                       rs:{ k:'repeater', f, delay:dl, powered:!!p } });
+    const d = mk(id, { topUp:topUpOf(f),
+                       meshBoxes:[[0,0,0,1,2*S16,1]], boxes:[[0,0,0,1,3*S16,1]] });
     register(id, d, id === ID.REPEATER);
     if(id === ID.REPEATER) d.rsGroup = true;
   }
@@ -3596,10 +3898,8 @@ const REDSTONE = (function(){
   }
   for(let m = 0; m < 2; m++) for(let f = 0; f < 4; f++) for(let l = 0; l < 16; l++){
     const id = ID.COMPARATOR + (f*2 + m)*16 + l;
-    const on = l > 0 ? 1 : 0;
-    const d = mk(id, { name:'comparator', tex:{top:'rs_cmp_' + m + '_' + on, bottom:'rs_stone_plain', side:'rs_stone_plain'}, topUp:topUpOf(f),
-                       meshBoxes:[[0,0,0,1,2*S16,1]], boxes:[[0,0,0,1,3*S16,1]], hardness:0, dropId:ID.COMPARATOR,
-                       rs:{ k:'comparator', f, mode:m, out:l } });
+    const d = mk(id, { topUp:topUpOf(f),
+                       meshBoxes:[[0,0,0,1,2*S16,1]], boxes:[[0,0,0,1,3*S16,1]] });
     register(id, d, id === ID.COMPARATOR);
     if(id === ID.COMPARATOR) d.rsGroup = true;
   }
@@ -3607,12 +3907,7 @@ const REDSTONE = (function(){
   // ---------- observer ----------
   for(let s = 0; s < 6; s++) for(let p = 0; p < 2; p++){
     const id = ID.OBSERVER + s*2 + p, back = OPP[s];
-    const sd = p ? 'rs_obs_side_on' : 'rs_obs_side', bk = p ? 'rs_obs_back_on' : 'rs_obs_back';
-    const tex = { top:sd, bottom:sd, side:sd };
-    if(s === 1){ tex.top = 'rs_obs_face'; tex.bottom = bk; }
-    else if(s === 0){ tex.bottom = 'rs_obs_face'; tex.top = bk; }
-    else tex.front = 'rs_obs_face';
-    const d = { id, name:'observer', tex, hardness:3, tool:'pickaxe', transparent:false, solid:true, dropId:ID.OBSERVER, rs:{ k:'observer', s, powered:!!p } };
+    const d = { id };
     if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
     register(id, d, id === ID.OBSERVER);
     if(id === ID.OBSERVER) d.rsGroup = true;
@@ -3622,13 +3917,7 @@ const REDSTONE = (function(){
   const PBODY = [0, 0, 0, 1, 12*S16, 1], PARM_IN = [6*S16, 12*S16, 6*S16, 10*S16, 1, 10*S16];
   for(let sticky = 0; sticky < 2; sticky++) for(let s = 0; s < 6; s++) for(let ext = 0; ext < 2; ext++){
     const id = (sticky ? ID.STICKY : ID.PISTON) + s*2 + ext, back = OPP[s];
-    const face = ext ? 'rs_piston_inner' : (sticky ? 'rs_piston_face_sticky' : 'rs_piston_face');
-    const tex = { top:'rs_piston_side', bottom:'rs_piston_side', side:'rs_piston_side' };
-    if(s === 1){ tex.top = face; tex.bottom = 'rs_piston_back'; }
-    else if(s === 0){ tex.bottom = face; tex.top = 'rs_piston_back'; }
-    else { tex.front = face; tex.bottom = 'rs_piston_back'; }   // sideways: the far end is the back plate (the mesher turns every face around the axis to 'side')
-    const d = { id, name: sticky ? 'sticky_piston' : 'piston', tex, hardness:1.5, tool:'pickaxe', dropId: sticky ? ID.STICKY : ID.PISTON,
-                transparent:ext ? true : false, solid:true, axis:D6[s], rs:{ k:'piston', s, ext:!!ext, sticky:!!sticky } };
+    const d = { id, axis:D6[s] };
     if(s === 0 && !ext) d.iconFaces = { top:'bottom' };   // the item places the face-down piston: icon and hand show its pad on top
     if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
     if(ext) d.boxes = [orient(PBODY, back), orient(PARM_IN, back)];
@@ -3637,13 +3926,8 @@ const REDSTONE = (function(){
   }
   for(let sticky = 0; sticky < 2; sticky++) for(let s = 0; s < 6; s++){
     const id = ID.HEAD + s*2 + sticky, back = OPP[s];
-    const face = sticky ? 'rs_piston_face_sticky' : 'rs_piston_face';
-    const wood = 'rs_piston_face';   // the plate's back is plain piston wood (shares the 6620_top skin), also on a sticky head
-    const tex = { top:'rs_piston_arm', bottom:'rs_piston_arm', side:'rs_piston_arm' };
-    if(s === 1){ tex.top = face; tex.bottom = wood; } else if(s === 0){ tex.bottom = face; tex.top = wood; } else { tex.front = face; tex.bottom = wood; }
-    const d = { id, name:'piston_head', tex, hardness:1.5, tool:'pickaxe', dropId:0, transparent:true, solid:true, noInventory:true, axis:D6[s],
-                boxes:[orient([0, 12*S16, 0, 1, 1, 1], back), orient([6*S16, 0, 6*S16, 10*S16, 12*S16, 10*S16], back)],
-                rs:{ k:'head', s, sticky:!!sticky } };
+    const d = { id, axis:D6[s],
+                boxes:[orient([0, 12*S16, 0, 1, 1, 1], back), orient([6*S16, 0, 6*S16, 10*S16, 12*S16, 10*S16], back)] };
     if(s >= 2) d.frontN = [D6[s][0], D6[s][2]];
     register(id, d, false);
   }
@@ -3651,7 +3935,7 @@ const REDSTONE = (function(){
   // ---------- note block ----------
   for(let n = 0; n < 25; n++){
     const id = ID.NOTE + n;
-    const d = { id, name:'note_block', tex:{all:'rs_note_all'}, hardness:0.8, tool:'axe', dropId:ID.NOTE, transparent:false, solid:true, rs:{ k:'note', pitch:n } };
+    const d = { id };
     register(id, d, n === 0);   // all 25 pitches share ONE atlas key (6680_all, owned by pitch 0): one palette entry, one texture row, one skin file
     if(n === 0) d.rsGroup = true;
   }
@@ -3663,8 +3947,7 @@ const REDSTONE = (function(){
   // ---------- daylight sensor ----------
   for(let inv = 0; inv < 2; inv++){
     const id = ID.SENSOR + inv;
-    const d = { id, name:'daylight_sensor', tex:{top: inv ? 'rs_sensor_top_inv' : 'rs_sensor_top', bottom:'rs_sensor_side', side:'rs_sensor_side'},
-                boxes:[[0, 0, 0, 1, 6*S16, 1]], hardness:0.2, tool:'axe', dropId:ID.SENSOR, transparent:true, solid:true, rs:{ k:'sensor', inv:!!inv } };
+    const d = { id, boxes:[[0, 0, 0, 1, 6*S16, 1]] };
     register(id, d, inv === 0);
     if(inv === 0) d.rsGroup = true;
   }
@@ -3672,16 +3955,12 @@ const REDSTONE = (function(){
   // ---------- tnt ----------
   for(let hot = 0; hot < 2; hot++){
     const id = ID.TNT + hot;
-    const d = { id, name:'tnt', tex:{top: hot ? 'rs_tnt_top_hot' : 'rs_tnt_top', bottom:'rs_tnt_top', side: hot ? 'rs_tnt_side_hot' : 'rs_tnt_side'},
-                hardness:0, dropId:ID.TNT, transparent:false, solid:true, rs:{ k:'tnt', hot:!!hot } };
-    if(hot) d.noInventory = true;
+    const d = { id };
     register(id, d, hot === 0);
     if(!hot) d.rsGroup = true;
   }
 
   // ---------- existing redstone blocks join the group and the engine ----------
-  BLOCKS[4050].rs = { k:'lamp', lit:false }; BLOCKS[4050].rsGroup = true;
-  BLOCKS[4051].rs = { k:'lamp', lit:true };
   BLOCKS[4052].rsGroup = true;
   for(let on = 0; on < 2; on++) for(let s = 0; s < 6; s++){
     const d = BLOCKS[(on ? 4058 : 4052) + s];
