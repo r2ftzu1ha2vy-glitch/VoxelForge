@@ -22881,7 +22881,7 @@ function openUpgrades(g){
     const want = pistonPowered(x,y,z,r.s), m = memo(k);
     if(!r.ext){
       const fire = want || m.fire; m.fire = false;   // fire: it was powered when scheduled, even if the pulse has ended
-      if(fire && pistonExtend(x,y,z,r)){ m.at = E.gt; if(!want) sched(k, E.gt + 2); }
+      if(fire && pistonExtend(x,y,z,r)){ m.at = E.gt; if(!want) sched(k, E.gt + 1); }
     } else if(!want) pistonRetract(x,y,z,r, m.at !== undefined && E.gt - m.at <= 2);
   }
   function retryStuck(){
@@ -22965,7 +22965,7 @@ function openUpgrades(g){
       case 'piston': {
         const want = pistonPowered(x,y,z,r.s);
         if(want && !r.ext) memo(k).fire = true;
-        if(want !== r.ext) sched(k, E.gt + (want ? 1 : 2));
+        if(want !== r.ext) sched(k, E.gt + 1);
         break;
       }
       case 'head': {
