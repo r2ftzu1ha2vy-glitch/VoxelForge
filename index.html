@@ -25820,7 +25820,7 @@ const { setCell, finishEdit, fillHist, UNDO_MAX, FILL_MAX } = window.VFEdit;
 const sbName = id => String((ALL_DEFS[id] || {}).name || id).toLowerCase().replace(/ /g,'_');
 function sbBlockId(v){
   if(v === 'air' || v === 0) return 0;
-  const id = typeof v === 'number' ? (ALL_DEFS[v] ? v : undefined) : Object.keys(ALL_DEFS).find(k => sbName(k) === String(v).toLowerCase());
+  const id = typeof v === 'number' ? (ALL_DEFS[v] || BLOCKS[v] ? v : undefined) : Object.keys(ALL_DEFS).find(k => sbName(k) === String(v).toLowerCase());
   if(id === undefined) throw new Error('Unknown block: ' + v);
   return +id;
 }
@@ -25879,7 +25879,7 @@ function sbExport(g, o, size, name){
         let id = g.world.getBlock(...p); if(id === SB_ID) id = 0;
         if(!key.has(id)){
           const ch = chars[key.size - 1]; if(!ch) throw new Error('Too many different blocks');
-          key.set(id, ch); palette[ch] = sbBlockId(sbName(id)) === id ? sbName(id) : id;   // duplicate names keep the number
+          key.set(id, ch); palette[ch] = ALL_DEFS[id] && sbBlockId(sbName(id)) === id ? sbName(id) : id;   // duplicate names keep the number
         }
         row += key.get(id);
       }
@@ -25906,7 +25906,7 @@ function sbOpen(g, bx, by, bz){
     row('<button class="vf-btn primary" data-k="load">Import</button>') +
     '<div style="color:var(--vf-orange)">Save</div>' + row(num('w',5,'Width') + num('h',5,'Height') + num('l',5,'Length')) +
     '<input class="vf-input" data-k="name" value="structure" maxlength="32" style="width:100%;box-sizing:border-box">' +
-    row('<button class="vf-btn green" data-k="save">Export</button><button class="vf-btn" data-k="show">Show box</button><button class="vf-btn" data-k="close">Close</button>') +
+    row('<button class="vf-btn green" data-k="save">Export</button><button class="vf-btn" data-k="close">Close</button>') +
     '<div data-k="msg" style="color:var(--vf-orange)"></div></div>';
   document.body.appendChild(el);
   for(const t of ['keydown','keyup','mousedown','touchstart','wheel','contextmenu']) el.addEventListener(t, e => e.stopPropagation());
@@ -25920,6 +25920,18 @@ function sbOpen(g, bx, by, bz){
     g._sbBox = new THREE.Box3Helper(new THREE.Box3(a, a.clone().add(new THREE.Vector3(...size))), 0xffffff);
     g.scene.add(g._sbBox);
   };
+  let mode = 'save';
+  const clearBox = ()=>{ if(g._sbBox){ g.scene.remove(g._sbBox); g._sbBox = null; } };
+  const refresh = ()=>{
+    try{
+      const size = mode === 'load' && loaded ? loaded.size : vec('w','h','l');
+      if(!size.every(n => Number.isInteger(n) && n >= 1 && n <= SB_MAX)) throw new Error('Size must be 1 to ' + SB_MAX);
+      box(size);
+      q('msg').textContent = (mode === 'load' ? 'Import area ' : 'Export area ') + size.join(' x ') + ' from ' + origin().join(', ');
+    }catch(e){ clearBox(); q('msg').textContent = e.message; }
+  };
+  for(const k of ['ox','oy','oz']) q(k).oninput = refresh;
+  for(const k of ['w','h','l']) q(k).oninput = ()=>{ mode = 'save'; refresh(); };
   const run = fn => ()=>{ q('msg').textContent = ''; try{ if(g !== gameInstance || g._quit) throw new Error('World closed'); fn(); }catch(e){ q('msg').textContent = e.message; } };
   q('pick').onclick = ()=> q('file').click();
   q('file').onchange = async ()=>{
@@ -25928,8 +25940,7 @@ function sbOpen(g, bx, by, bz){
     try{
       if(!/\.vfstruct$/i.test(f.name)) throw new Error('Pick a .vfstruct file');
       if(f.size > 2e6) throw new Error('File is larger than 2 MB');
-      loaded = sbParse(await f.text()); box(loaded.size);
-      q('msg').textContent = 'Ready: ' + loaded.size.join(' x ');
+      loaded = sbParse(await f.text()); mode = 'load'; refresh();
     }catch(e){ q('msg').textContent = e.message; }
   };
   q('load').onclick = run(()=>{ if(!loaded) throw new Error('Choose a file first'); sbPlace(g, loaded, origin(), q('air').checked); q('msg').textContent = 'Placed'; });
@@ -25939,8 +25950,8 @@ function sbOpen(g, bx, by, bz){
     a.href = URL.createObjectURL(new Blob([sbExport(g, origin(), vec('w','h','l'), name)], { type:'application/json' }));
     a.download = name + '.vfstruct'; a.click(); setTimeout(()=> URL.revokeObjectURL(a.href), 1000);
   });
-  q('show').onclick = run(()=> box(vec('w','h','l')));
-  q('close').onclick = ()=>{ if(g._sbBox){ g.scene.remove(g._sbBox); g._sbBox = null; } el.remove(); };
+  q('close').onclick = ()=>{ clearBox(); el.remove(); };
+  refresh();
 }
 {
   const base = Game.prototype.placeBlock;
