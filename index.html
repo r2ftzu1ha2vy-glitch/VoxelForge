@@ -22398,7 +22398,7 @@ function openUpgrades(g){
   const PASSES = 10;               // evaluate -> solve rounds per game tick (stops runaway zero-delay loops)
   const FRAME_MS = 7;              // soft time cap for all redstone work in one frame
   const PUSH_LIMIT = 12;           // blocks one piston moves
-  const LAUNCH = true;             // pistons also fling what they shove: the player, mobs, dropped items (not in vanilla)
+  const LAUNCH = false;             // pistons also fling what they shove: the player, mobs, dropped items (not in vanilla)
   const LAUNCH_UP = 8.5, LAUNCH_SIDE = 8;   // upward speed (a jump is 8.0) / sideways knockback speed
   const STUCK_RETRY = 4, STUCK_MAX = 512;   // a blocked powered piston retries every STUCK_RETRY ticks; at most STUCK_MAX are remembered
   const SCAN_PER_TICK = 2;         // new chunks scanned per game tick
@@ -22756,16 +22756,18 @@ function openUpgrades(g){
   }
 
   // ---------- pistons ----------
-  // v2. The rules, in one place:
-  //   PUSH     an extending piston pushes the line of blocks in front of it, up to PUSH_LIMIT. The line has to end in air or a soft cell (water,
-  //            plants, redstone parts), which is destroyed. Every solid block can be pushed (nothing is immovable); a line that is too long stops the piston.
-  //   PULL     a retracting sticky piston pulls the one block (or the one extended piston unit) touching its head, whatever it is, soft cells included.
-  //   PATIENT  (not in vanilla) a powered piston that was blocked is remembered and retries every STUCK_RETRY ticks, so clearing a block anywhere
-  //            along its line lets it fire, not only a change right next to the piston.
-  //   LAUNCH   (not in vanilla) whatever a head or a pushed block shoves (the player, a mob, a dropped item) is also flung: up, or sideways.
-  // Any block with a definition can be pushed or pulled: bedrock, chests, furnaces, beds, doors, piston heads, extended pistons. Only the build
-  // height limits (MIN_Y / MAX_Y in pushPlan) and PUSH_LIMIT still stop a piston.
-  function movable(id){ return !!BLOCKS[id]; }
+  // v3, following Minecraft Java:
+  //   PUSH   up to PUSH_LIMIT blocks. Soft cells and leaves at the end of the line are destroyed. Immovable blocks stop the piston.
+  //   PULL   a retracting sticky piston pulls the one movable block in front of its head.
+  //   SPIT   a pulse of 1 redstone tick still extends, and the sticky piston leaves its block behind.
+  //   No retry: a blocked piston waits for the next block update (BUD behaviour).
+  // Differences kept: doors and beds are immovable (Java breaks them), and blocks move instantly (no moving-block state).
+  function movable(id){
+    const d = BLOCKS[id]; if(!d) return false;
+    if(d.unbreakable || d.isChest || d.isFurnace || d.doorHalf || d.bedPart || d.name === 'obsidian' || d.name === 'structure_block') return false;
+    const r = d.rs;
+    return !(r && (r.k === 'head' || (r.k === 'piston' && r.ext)));
+  }
   const isSoft = (id)=>{ if(!id) return true; const d = BLOCKS[id]; return !!d && (!!d.liquid || !d.solid); };   // air, liquids, plants, parts: pushed into = destroyed
   function pushPlan(x,y,z,s){
     const F = D6[s], list = [];
@@ -22773,7 +22775,7 @@ function openUpgrades(g){
     for(let i = 0; i <= PUSH_LIMIT; i++){
       if(cy < MIN_Y || cy > MAX_Y) return null;
       const id = at(cx,cy,cz);
-      if(isSoft(id)) return { list, end:[cx,cy,cz,id] };
+      if(isSoft(id) || BLOCKS[id].leafy) return { list, end:[cx,cy,cz,id] };
       if(!movable(id) || i === PUSH_LIMIT) return null;
       list.push([cx,cy,cz,id]); cx += F[0]; cy += F[1]; cz += F[2];
     }
@@ -22864,43 +22866,23 @@ function openUpgrades(g){
     sfxPiston(x,y,z);
     return true;
   }
-  // A sticky pull on an extended piston (its base or its head): the base and the head are one unit and both slide one cell toward the
-  // puller. Returns true when the cell held such a unit (moved or not), so the plain single-block pull is skipped for it.
-  function pullPistonUnit(px,py,pz, F){
-    const id = at(px,py,pz), r = R_(id); if(!r) return false;
-    let bx = px, by = py, bz = pz, hx, hy, hz;
-    if(r.k === 'piston' && r.ext){ const v = D6[r.s]; hx = px+v[0]; hy = py+v[1]; hz = pz+v[2]; }
-    else if(r.k === 'head'){ const v = D6[r.s]; bx = px-v[0]; by = py-v[1]; bz = pz-v[2]; hx = px; hy = py; hz = pz; }
-    else return false;
-    const bid = at(bx,by,bz), br = R_(bid), hid = at(hx,hy,hz), hr = R_(hid);
-    if(!(br && br.k === 'piston' && br.ext && hr && hr.k === 'head' && hr.s === br.s)) return false;   // a broken pair: leave it alone
-    const nb = [bx-F[0], by-F[1], bz-F[2]], nh = [hx-F[0], hy-F[1], hz-F[2]];
-    const inUnit = (c)=> (c[0] === bx && c[1] === by && c[2] === bz) || (c[0] === hx && c[1] === hy && c[2] === hz);
-    for(const c of [nb, nh]){
-      if(c[1] < MIN_Y || c[1] > MAX_Y) return true;
-      if(!inUnit(c) && at(c[0],c[1],c[2])) return true;   // something is in the way: the unit stays put
-    }
-    rsSet(hx,hy,hz,0); rsSet(bx,by,bz,0);
-    rsSet(nb[0],nb[1],nb[2], bid); rsSet(nh[0],nh[1],nh[2], hid);
-    return true;
-  }
-  function pistonRetract(x,y,z,r){
+  function pistonRetract(x,y,z,r,spit){
     const F = D6[r.s], hx = x+F[0], hy = y+F[1], hz = z+F[2], hr = R_(at(hx,hy,hz));
     if(hr && hr.k === 'head' && hr.s === r.s) rsSet(hx,hy,hz,0);
     rsSet(x,y,z, RS.piston(r.sticky, r.s, false));
-    if(r.sticky){
+    if(r.sticky && !spit){
       const px = hx+F[0], py = hy+F[1], pz = hz+F[2], pid = at(px,py,pz);
-      if(!at(hx,hy,hz) && !pullPistonUnit(px,py,pz,F)){
-        if(pid && movable(pid)){ rsSet(hx,hy,hz,pid); rsSet(px,py,pz,0); }
-      }
+      if(!at(hx,hy,hz) && pid && !isSoft(pid) && !BLOCKS[pid].leafy && movable(pid)){ rsSet(hx,hy,hz,pid); rsSet(px,py,pz,0); }
     }
     sfxPiston(x,y,z);
   }
   // one piston decides what to do with its power state: extends, retracts, or (blocked) is remembered for the patient retry
   function pistonAct(k, x,y,z, r){
-    const want = pistonPowered(x,y,z,r.s);
-    if(want && !r.ext){ if(pistonExtend(x,y,z,r)) E.stuck.delete(k); else if(E.stuck.size < STUCK_MAX) E.stuck.add(k); }
-    else { E.stuck.delete(k); if(!want && r.ext) pistonRetract(x,y,z,r); }
+    const want = pistonPowered(x,y,z,r.s), m = memo(k);
+    if(!r.ext){
+      const fire = want || m.fire; m.fire = false;   // fire: it was powered when scheduled, even if the pulse has ended
+      if(fire && pistonExtend(x,y,z,r)){ m.at = E.gt; if(!want) sched(k, E.gt + 2); }
+    } else if(!want) pistonRetract(x,y,z,r, m.at !== undefined && E.gt - m.at <= 2);
   }
   function retryStuck(){
     for(const k of Array.from(E.stuck)){
@@ -22982,6 +22964,7 @@ function openUpgrades(g){
       case 'button': if(r.pressed) sched(k, E.gt + r.ticks * 2); break;
       case 'piston': {
         const want = pistonPowered(x,y,z,r.s);
+        if(want && !r.ext) memo(k).fire = true;
         if(want !== r.ext) sched(k, E.gt + (want ? 1 : 2));
         break;
       }
