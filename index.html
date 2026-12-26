@@ -24721,7 +24721,7 @@ function bwPut(uid, name, p, yaw, held, model, palette, swing){
   const r = BWS.g.otherPlayers.get(uid); if(r) r.sprint = !!p.sprint;
 }
 function bwSay(name, lines, chance = 0.6){
-  const S = BWS; if(!S || !S.q || S.q.length > 3 || Math.random() > chance) return;
+  const S = BWS; if(!S || !S.q || S.q.length > 3 || Math.random() > chance || S.bots.some(b => b.name === name && b.team)) return;   // other teams' chat is private
   const msg = lines[Math.floor(Math.random() * lines.length)];
   if(S.said.includes(msg)) return;
   S.said.push(msg); if(S.said.length > 8) S.said.shift();
@@ -24745,12 +24745,17 @@ const BW_TALK = [   // [pattern, replies, order given to teammates]
   [/\?$/, ['idk tbh', 'maybe?', 'ask later im busy', 'uhh no clue']],
   [/./, ['lol', 'fr', 'true', 'wdym', 'one sec', 'ok']],
 ];
-const REWIND_API_KEY = 'sk-rewind-26fec03e0930ffa7cb86ccd83d1ee223';   // <-- paste your sk-rewind- key between the quotes
-const BW_AI = { url: 'https://api.rewind.ai/v1/chat/completions/', key: REWIND_API_KEY, model: 'qwen/qwen-2.5-7b-instruct', busy: false, log: [] };
-async function bwAsk(S, b, text){
+const REWIND_KEYS = [   // one sk-rewind- key per team, same order as BW_TEAMS; you play on the first
+  'sk-rewind-26fec03e0930ffa7cb86ccd83d1ee223',
+  'sk-rewind-c6a82d1418544086b2da67ac6ec01788',
+  'sk-rewind-8ed70138b8131fe006495384a4243bb4',
+  'sk-rewind-41efb95ebea531c6dc263b25403a7974',
+];
+const BW_AI = { url: 'https://api.rewind.ai/v1/chat/completions/',  model: 'qwen/qwen-2.5-7b-instruct', busy: false, log: [] };
+async function bwAsk(S, b, text, again = true){
   BW_AI.busy = true; const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 8000);
   try {
-    const r = await fetch(BW_AI.url, { method: 'POST', signal: stop.signal, headers: { Authorization: 'Bearer ' + BW_AI.key, 'Content-Type': 'application/json' },
+    const r = await fetch(BW_AI.url, { method: 'POST', signal: stop.signal, headers: { Authorization: 'Bearer ' + REWIND_KEYS[b.team], 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: BW_AI.model, stream: false, max_tokens: 60, messages: [
         { role: 'system', content: 'You are ' + b.name + ', an AI bot in a Bedwars match on ' + BW_PICK.map + ', ' + (b.team ? 'playing against the user' : 'the user\'s teammate') + '. Reply like a casual gamer in chat: one short lowercase line, under 12 words, family friendly. If asked, say you are an AI.' },
         ...BW_AI.log.slice(-6), { role: 'user', content: text }] }) });
@@ -24758,17 +24763,20 @@ async function bwAsk(S, b, text){
     const reply = (await r.json()).choices?.[0]?.message?.content?.trim().split('\n')[0].slice(0, 120);
     if(!reply) throw new Error('empty reply');
     BW_AI.log.push({ role: 'user', content: text }, { role: 'assistant', content: reply });
-    if(BWS === S) S.g.addChatLine(b.name, reply, false);
+    if(BWS !== S) return;
+    S.g.addChatLine(b.name, reply, false);
+    const other = S.bots.find(o => o !== b && o.team === b.team && !o.out);
+    if(again && other && Math.random() < 0.4) setTimeout(() => { if(BWS === S && !BW_AI.busy) bwAsk(S, other, 'your teammate ' + b.name + ' just said: ' + reply, false); }, 1200);
   } catch(err){ if(BWS === S){ S.g.addChatLine('Rewind', 'chat failed: ' + err.message, false); bwSay(b.name, ['lol', 'one sec', 'wdym'], 1); } }
   finally { clearTimeout(timer); BW_AI.busy = false; }
 }
 function bwReply(S, text){
   const m = String(text).toLowerCase().trim(), [, lines, order] = BW_TALK.find(t => t[0].test(m));
-  const named = S.bots.find(b => m.includes(b.name.slice(5).toLowerCase())), mates = S.bots.filter(b => !b.team && !b.out);
+  const mates = S.bots.filter(b => !b.team && !b.out), named = mates.find(b => m.includes(b.name.slice(5).toLowerCase()));
   if(order){ const who = named && !named.team ? [named] : mates; if(!who.length) return; for(const b of who){ b.order = order; b.orderT = S.t + 25; } bwSay(who[0].name, lines, 1); return; }
-  const b = named || S.bots[Math.floor(Math.random() * S.bots.length)];
+  const b = named || mates[Math.floor(Math.random() * mates.length)];
   if(!b) return;
-  if(BW_AI.key && !BW_AI.busy) bwAsk(S, b, String(text).slice(0, 200)); else bwSay(b.name, lines, named ? 1 : 0.8);
+  if(REWIND_KEYS[b.team] && !BW_AI.busy) bwAsk(S, b, String(text).slice(0, 200)); else bwSay(b.name, lines, named ? 1 : 0.8);
 }
 function bwBuild(S){
   const w = S.g.world;
@@ -25089,7 +25097,8 @@ function bwTick(dt){
     S.gens.push({ x: Math.round(Math.cos(a) * 9), z: Math.round(Math.sin(a) * 9), id: em ? BW.emerald : BW.diamond, n: em ? 2 : 4, t: 0, every: 1e9, cap: 4, drop: true });
     g.showCenterMsg('SUPPLY DROP at mid: ' + (em ? 'emeralds' : 'diamonds') + '!', 2500); }
   if((S.banter -= dt) <= 0 && S.bots.length){ S.banter = 18 + Math.random() * 30;
-    bwSay(S.bots[Math.floor(Math.random() * S.bots.length)].name, ['anyone going mid?', 'need more iron', 'this map is huge', 'who keeps bridging at me', 'i almost fell lmao', 'watch the bridges', 'dias are up i think', 'my aim is so off today', 'brb jk', 'someone rush them pls'], 0.8); }
+    const mates = S.bots.filter(b => !b.team && !b.out);
+    if(mates.length) bwSay(mates[Math.floor(Math.random() * mates.length)].name, ['anyone going mid?', 'need more iron', 'this map is huge', 'who keeps bridging at me', 'i almost fell lmao', 'watch the bridges', 'dias are up i think', 'my aim is so off today', 'brb jk', 'someone rush them pls'], 0.8); }
   const stage = S.t > 600 ? 3 : S.t > 360 ? 2 : S.t > 180 ? 1 : 0;
   if(stage > S.stage){ S.stage = stage;
     if(stage === 1) for(const q of S.gens) if(q.id === BW.diamond) q.every = 20;
