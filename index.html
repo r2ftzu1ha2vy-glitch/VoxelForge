@@ -3015,6 +3015,8 @@ const ITEMS = {
   112: { name:'iron_sword', isItem:true, tool:'sword', tier:2, durability:251, icon:'sword_iron' },
   113: { name:'iron_ingot', isItem:true, icon:'ingot_iron' },
   114: { name:'gold_ingot', isItem:true, icon:'ingot_gold' },
+  7391: { name:'emerald', isItem:true, icon:'gem_emerald' },
+  7392: { name:'golden_apple', isItem:true, icon:'bw_golden_apple', food:4, sat:4 },
   115: { name:'diamond', isItem:true, icon:'gem_diamond' },
   116: { name:'coal', isItem:true, icon:'lump_coal' },
   117: { name:'raw_iron', isItem:true, icon:'raw_iron' },
@@ -3283,8 +3285,14 @@ const SHAPE = (function(){
     ids.torchWall[nx+','+nz] = id;
   }
   const FACE_OFF = [[0,-1],[1,0],[0,1],[-1,0]]; // [dx,dz] for facing 0..3 (matches facingOf)
+  ids.bwBeds = ['#c8352f', '#3a62d8', '#e3c62c', '#46a33c'].map((col, t) => {
+    const paint = (base, bg, band) => (ctx, seed) => { paintNoise(ctx, bg, seed, { variance: 9 }); if(band){ ctx.fillStyle = band; ctx.fillRect(0, 0, TEX_SIZE, 2); } };
+    TexturePainters['bw_bed_foot' + t] = paint(0, col, '#e9edf2'); TexturePainters['bw_bed_head' + t] = paint(0, '#e9edf2', col); TexturePainters['bw_bed_side' + t] = paint(0, '#9c7a44', col);
+    return [0,1,2,3].map(f => ['foot', 'head'].map(part => hide(BLOCKS[150], { tex: { top: 'bw_bed_' + part + t, bottom: 'wood_top', side: 'bw_bed_side' + t }, texFrom: undefined, bedPart: part, facing: f, dropId: 0, topUp: BLOCKS[150].facing === 0 ? [[0,1],[-1,0],[0,-1],[1,0]][f] : [0,1] })));
+  });
   return {
     torchWall:(nx,nz)=> ids.torchWall[nx+','+nz],
+    bwBeds: ids.bwBeds,
     doorTopId,
     bedHeadId,
     bed:(part,f)=> ids.bed[part+f],
@@ -4756,7 +4764,7 @@ function paintNameForKey(key){
 }
 // Painter names whose PNG alpha-0 pixels are see-through instead of black. Add a name here to opt another block in
 // (cut-out layers are double sided, so only list what needs it).
-const EXTRA_CUTOUT_PAINTS = new Set(['bed_top_foot','bed_top_head','bed_side','torch']);
+const EXTRA_CUTOUT_PAINTS = new Set([...[0,1,2,3].flatMap(t => ['bw_bed_foot' + t, 'bw_bed_head' + t, 'bw_bed_side' + t]), 'bed_top_foot','bed_top_head','bed_side','torch']);
 function layerForPaint(paintName){
   if(EXTRA_CUTOUT_PAINTS.has(paintName)) return LAYER_CUTOUT;
   if(paintName.startsWith('rs_dust_')) return LAYER_CUTOUT;   // dust skins may have see-through gaps
@@ -18160,7 +18168,7 @@ class Game{
       p.group.position.copy(p.current);
       p.group.rotation.y = p.ryaw;
       // swimming tips the model face-down (negative x); a sleeper lies on its back (positive x)
-      p.group.rotation.x += ((p.sleeping ? 1.45 : (p.swimming ? -1.25 : 0)) - p.group.rotation.x) * Math.min(1, delta*8);
+      p.group.rotation.x += ((p.sleeping ? 1.45 : (p.swimming ? -1.25 : (p.sprint && p.moving ? -0.2 : 0))) - p.group.rotation.x) * Math.min(1, delta*8);
       { const rx = p.group.rotation.x; p.group.position.y += rx > 0 ? 0.3*Math.min(1, rx/1.45) : (-rx)*0.35; }
       const kc = p._crouchPose = (p._crouchPose||0) + ((p.crouching && !p.swimming ? 1 : 0) - (p._crouchPose||0)) * ANIM.k(12, delta);
       if(p.tag) p.tag.position.y = 2.15 - 0.3*kc;
@@ -18172,6 +18180,7 @@ class Game{
       }
       ANIM.humanoid(p.parts, p._pose || (p._pose = {}), delta, { phase:p.animT, speed: p.moving ? p.spd : 0, crouch:kc, swim:!!p.swimming,
         air: !p.swimming && Math.abs(p._vy) > 2.5, swing: ANIM.swing(p.mineT || 0), hair: p.model && p.model.hair });
+      if(p.sprint && p.moving) for(const k of ['legL', 'legR', 'armL']) p.parts[k].rotation.x *= 1.5;
       if(p.model && p.model.update) p.model.update(delta, p._vy, p.spd, p.animT, { crouch: p._crouchPose, swim: !!p.swimming });
       if(p.hitT > 0 || p._tinted){
         p.hitT = Math.max(0, (p.hitT || 0) - delta);
@@ -19045,6 +19054,8 @@ const ItemIconPainters = {
   sword_iron(ctx){ ItemIconPainters._tool(ctx,'#e4e4ea','#6b4423','sword'); },
   ingot_iron(ctx){ ctx.fillStyle='#d8c199'; ctx.fillRect(6,11,20,10); ctx.fillStyle='#c2ab84'; ctx.fillRect(6,11,20,3); },
   ingot_gold(ctx){ ctx.fillStyle='#e8cf3a'; ctx.fillRect(6,11,20,10); ctx.fillStyle='#f5e070'; ctx.fillRect(6,11,20,3); },
+  gem_emerald(ctx){ ctx.fillStyle='#2fbf5f'; ctx.beginPath(); ctx.moveTo(16,4); ctx.lineTo(26,11); ctx.lineTo(26,22); ctx.lineTo(16,28); ctx.lineTo(6,22); ctx.lineTo(6,11); ctx.closePath(); ctx.fill(); },
+  bw_golden_apple(ctx){ ctx.fillStyle='#f4c430'; ctx.beginPath(); ctx.arc(16,18,10,0,7); ctx.fill(); ctx.fillStyle='#fff2a8'; ctx.fillRect(11,13,4,4); ctx.fillStyle='#6b4a1e'; ctx.fillRect(15,4,3,6); },
   gem_diamond(ctx){ ctx.fillStyle='#5be3e3'; ctx.beginPath(); ctx.moveTo(16,4); ctx.lineTo(28,14); ctx.lineTo(16,28); ctx.lineTo(4,14); ctx.closePath(); ctx.fill(); },
   lump_coal(ctx){ ctx.fillStyle='#22221f'; for(let i=0;i<5;i++){ ctx.beginPath(); ctx.arc(8+i*4,16+((i%2)*4),4,0,Math.PI*2); ctx.fill(); } },
   raw_iron(ctx){
@@ -24572,6 +24583,610 @@ async function startBuildBattle(){
     islandSay('Could not start Build Battle.', '#d1495b');
   }
 }
+/* ---- BEDWARS: pure layouts ---- */
+const BW = { lobbyY: 200, y: 150, iron: 113, gold: 114, diamond: 115, emerald: 7391, goldSec: 5, modes: { SOLOS: 1, DUOS: 2, SQUADS: 4 } };
+const BW_TEAMS = [['Red', 32, '#d0453c', 1, 0], ['Blue', 33, '#4a6fe0', -1, 0], ['Yellow', 34, '#e8d23a', 0, 1], ['Green', 35, '#55a843', 0, -1]];
+const BW_MAPS = {
+  Sakura: { gap: 58, r: 13, round: 1, mid: 21, wall: 0, top: 1, rock: 3, trim: 190, leaf: 218, path: 193, log: 6, deco: 'tree' },
+  Glacier: { gap: 64, r: 13, round: 0, mid: 20, wall: 0, top: 211, rock: 219, trim: 213, leaf: 211, path: 190, log: 259, deco: 'spire' },
+  Inferno: { gap: 60, r: 14, round: 1, mid: 22, wall: 2, top: 222, rock: 228, trim: 217, leaf: 212, path: 189, log: 262, deco: 'volcano' },
+  Jungle: { gap: 62, r: 14, round: 1, mid: 23, wall: 0, top: 1, rock: 3, trim: 260, leaf: 265, path: 268, log: 260, deco: 'tree' },
+  Dunes: { gap: 66, r: 13, round: 0, mid: 22, wall: 1, top: 5, rock: 27, trim: 190, leaf: 266, path: 188, log: 261, deco: 'volcano' },
+  Citadel: { gap: 62, r: 14, round: 0, mid: 23, wall: 2, top: 42, rock: 3, trim: 190, leaf: 264, path: 186, log: 259, deco: 'spire' },
+  Twilight: { gap: 60, r: 13, round: 1, mid: 21, wall: 0, top: 1, rock: 3, trim: 262, leaf: 267, path: 189, log: 262, deco: 'tree' },
+};
+for(const m of Object.values(BW_MAPS)){ m.gap += 18; m.r += 2; m.mid += 6; }
+function bwPlan(map){
+  const c = BW_MAPS[map], blocks = [], gens = [], Y = BW.y, put = (x, y, z, id) => blocks.push([x, y, z, id]);
+  const isle = (cx, cz, rad, round, top) => {   // layered floating island that tapers underneath
+    for(let depth = 0; depth < 5; depth++){
+      const rr = rad - Math.floor(depth * rad / 5);
+      for(let x = -rr; x <= rr; x++) for(let z = -rr; z <= rr; z++){
+        const h = Math.hypot(x, z); if(round && h > rr + 0.4) continue;
+        const edge = round ? h > rr - 0.8 : Math.max(Math.abs(x), Math.abs(z)) === rr;
+        put(cx + x, Y - depth, cz + z, depth ? (depth === 1 && c.top === 1 ? 2 : c.rock) : edge ? c.trim : top);
+      }
+    }
+  };
+  const tree = (x, z) => { for(let y = 1; y <= 4; y++) put(x, Y + y, z, c.log);
+    for(let dx = -2; dx <= 2; dx++) for(let dz = -2; dz <= 2; dz++) for(let y = 4; y <= 6; y++) if(Math.abs(dx) + Math.abs(dz) + (y - 4) * 1.5 <= 3) put(x + dx, Y + y, z + dz, c.leaf); };
+  const pillar = (x, z, h, id) => { for(let y = 1; y <= h; y++) put(x, Y + y, z, id); put(x, Y + h + 1, z, 196); };
+  isle(0, 0, c.mid, c.round, c.top);
+  const m = c.mid - 3;
+  for(const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]) pillar(sx * m, sz * m, 5, c.trim);
+  for(let k = -m; k <= m; k++) for(const e of [-m, m]){ put(k, Y + 6, e, c.path); put(e, Y + 6, k, c.path); }
+  for(let k = -c.mid + 1; k < c.mid; k++){ put(k, Y, 0, c.path); put(0, Y, k, c.path); }
+  const teams = BW_TEAMS.map(([name, id, color, dx, dz]) => {
+    const at = (fwd, side) => ({ x: dx * (c.gap - fwd) - dz * side, z: dz * (c.gap - fwd) + dx * side });
+    const home = at(0, 0), k = Math.floor(c.r * 0.7); isle(home.x, home.z, c.r, c.round, c.top);
+    for(let f = -c.r + 1; f <= c.r + 3; f++) for(let q = -1; q <= 1; q++){ const p = at(f, q); put(p.x, Y, p.z, q ? c.path : id); }
+    for(const [f, q] of [[k,k],[k,-k],[-k,k],[-k,-k]]){ const p = at(f, q); pillar(p.x, p.z, 3, id); }
+    if(c.wall) for(let q = -4; q <= 4; q++) if(Math.abs(q) > 1) for(let h = 1; h <= c.wall; h++){ const p = at(c.r - 1, q); put(p.x, Y + h, p.z, c.trim); }
+    const gen = at(-(c.r - 2), 0), shop = at(0, c.r - 2), up = at(0, 2 - c.r), spawn = at(4 - c.r, 0), mate = at(4 - c.r, -2), bed = [at(1, 0), at(2, 0)];
+    gens.push({ x: gen.x, z: gen.z, id: BW.iron, block: 198, every: 1, cap: 48, team: BW_TEAMS.findIndex(q => q[1] === id), ox: -0.4 }, { x: gen.x, z: gen.z, id: BW.gold, block: 198, every: 7, cap: 16, team: BW_TEAMS.findIndex(q => q[1] === id), ox: 0.4 });
+    for(let q = -2; q <= 2; q++){ const p = at(-c.r, q); put(p.x, Y + 1, p.z, c.trim); put(p.x, Y + 2, p.z, q % 2 ? c.trim : id); }
+    const t = BW_TEAMS.findIndex(q => q[1] === id), f = [0,1,2,3].find(k => { const [ox, oz] = SHAPE.bedOff(k); return ox === dx && oz === dz; }), [head, foot] = [SHAPE.bwBeds[t][f][1], SHAPE.bwBeds[t][f][0]], bedIds = [head, foot];
+    bed.forEach((b, n) => put(b.x, Y + 1, b.z, bedIds[n]));
+    return { name, id, color, home, gen, shop, up, spawn, mate, bed, bedIds };
+  });
+  const d = Math.round(c.gap * 0.55);
+  for(const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]){ isle(sx * d, sz * d, 9, c.round, c.top); tree(sx * (d + 2), sz * (d + 2)); gens.push({ x: sx * d, z: sz * d, id: BW.diamond, block: 199, every: 30, cap: 4 }); }
+  gens.push({ x: 0, z: 0, id: BW.emerald, block: 227, every: 60, cap: 2 });
+  // scenery: gates, gen canopies, path lamps, outer islets, hanging rock and a themed centrepiece
+  teams.forEach((t, i) => { const [, , , dx, dz] = BW_TEAMS[i];
+    const at = (fwd, side, h, id) => put(dx * (c.gap - fwd) - dz * side, Y + h, dz * (c.gap - fwd) + dx * side, id);
+    for(let h = 1; h <= 5; h++){ at(c.r + 1, -3, h, c.trim); at(c.r + 1, 3, h, c.trim); }
+    for(let q = -4; q <= 4; q++){ at(c.r + 1, q, 6, t.id); if(Math.abs(q) < 4) at(c.r + 1, q, 7, c.path); }
+    at(c.r + 1, -2, 5, 196); at(c.r + 1, 2, 5, 196);
+    for(let h = 1; h <= 4; h++){ at(1 - c.r, -2, h, 262); at(1 - c.r, 2, h, 262); }
+    for(let q = -3; q <= 3; q++) for(let f = 0; f <= 2; f++) at(f - c.r, q, 5 + (Math.abs(q) < 2 ? 1 : 0), Math.abs(q) < 2 ? c.path : t.id);
+    for(const q of [-2, 2]){ at(c.r + 3, q, 0, c.trim); at(c.r + 3, q, 1, 196); }
+  });
+  const o = Math.round(c.gap * 0.85);
+  for(const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]){ const x = sx * o, z = sz * o; isle(x, z, 9, c.round, c.top); tree(x, z); tree(x - sx * 3, z + sz * 2);
+    for(let h = 1; h <= 8; h++) put(x + sx * 3, Y + h, z - sz * 3, h % 3 ? c.rock : 196); }
+  for(const [x, z, rad] of [[0, 0, c.mid], ...teams.map(t => [t.home.x, t.home.z, c.r])]) for(let h = 5; h < 5 + rad; h++) put(x, Y - h, z, h === 4 + rad ? 196 : c.rock);
+  if(c.deco === 'tree'){ for(let y = 7; y <= 13; y++) put(0, Y + y, 0, c.log);
+    for(let x = -10; x <= 10; x++) for(let z = -10; z <= 10; z++) for(let y = 10; y <= 18; y++){ const h = Math.hypot(x, z, (y - 13) * 2); if(h <= 10.3 && h > 7) put(x, Y + y, z, (x * 3 + z * 5 + y) % 9 ? c.leaf : 196); } }
+  else if(c.deco === 'spire'){ for(const [x, z, h] of [[0,0,14],[4,4,9],[-4,4,8],[4,-4,8],[-4,-4,10]]) for(let y = 7; y < 7 + h; y++){ put(x, Y + y, z, y > 3 + h ? 196 : c.rock); if(y < 7 + h / 2){ put(x + 1, Y + y, z, c.trim); put(x, Y + y, z + 1, c.trim); } } }
+  else { for(let y = 7; y <= 16; y++){ const rr = 9 - Math.floor((y - 7) * 0.7); for(let x = -rr; x <= rr; x++) for(let z = -rr; z <= rr; z++){ const h = Math.hypot(x, z); if(h <= rr && h > rr - 1.5) put(x, Y + y, z, (x + z + y) % 6 ? c.rock : c.trim); } }
+    for(let y = 14; y <= 19; y++) put(0, Y + y, 0, y % 2 ? c.trim : 196); }
+  const st = Math.round(c.gap * 0.52);   // stepping islands on each lane, plus cover ruins in mid
+  for(const [, , , dx, dz] of BW_TEAMS){ isle(dx * st, dz * st, 5, c.round, c.top);
+    for(let q = -2; q <= 2; q++) for(let h = 1; h <= (q ? 1 : 2); h++) put(dx * st - dz * (q + (q < 0 ? -1 : 1)), Y + h, dz * st + dx * (q + (q < 0 ? -1 : 1)), c.rock); }
+  for(let i = 0; i < 12; i++){ const a = i * Math.PI / 6 + 0.26, x = Math.round(Math.cos(a) * c.mid * 0.55), z = Math.round(Math.sin(a) * c.mid * 0.55);
+    for(let h = 1; h <= 1 + i % 3; h++) put(x, Y + h, z, h > 2 ? c.trim : c.rock); put(x + 1, Y + 1, z, c.leaf); }
+  for(const t of teams){ const dx = Math.sign(t.home.x), dz = Math.sign(t.home.z);   // cover walls and flower beds on the way out
+    for(const [fwd, side] of [[6, 4], [6, -4]]) for(let q = -1; q <= 1; q++) for(let h = 1; h <= 2 - Math.abs(q); h++) put(t.home.x - dx * fwd - dz * (side + q), Y + h, t.home.z - dz * fwd + dx * (side + q), c.rock);
+    for(const side of [-7, 7]) for(let fwd = -3; fwd <= 3; fwd++) put(t.home.x - dx * fwd - dz * side, Y + 1, t.home.z - dz * fwd + dx * side, c.leaf); }
+  for(let t = 0; t < 3; t++){ const rr = 7 - t * 2; if(t < 2) for(let x = -rr; x <= rr; x++) for(let z = -rr; z <= rr; z++) if(Math.hypot(x, z) <= rr && Math.abs(x) > 1 && Math.abs(z) > 1) put(x, Y + 1 + t, z, Math.hypot(x, z) > rr - 1 ? c.trim : c.path); }   // stepped plaza under the centrepiece
+  for(const [cx, cz, rad] of [[0, 0, c.mid], ...teams.map(t => [t.home.x, t.home.z, c.r])]){
+    for(let i = 0; i < 20; i++){ const a = i * Math.PI / 10, x = cx + Math.round(Math.cos(a) * (rad - 1)), z = cz + Math.round(Math.sin(a) * (rad - 1));
+      if(Math.abs(x - cx) < 4 || Math.abs(z - cz) < 4) continue; put(x, Y + 1, z, i % 5 ? c.leaf : c.trim); if(i % 5 === 0) put(x, Y + 2, z, 196);
+      for(let h = 1; h <= 3 + (i * 7) % 6; h++) put(x, Y - 4 - h, z, c.rock); } }
+  for(const [, id, , dx, dz] of BW_TEAMS){
+    const bx = dx * (c.gap + 4), bz = dz * (c.gap + 4);   // team balloon
+    for(let x = -4; x <= 4; x++) for(let y = -5; y <= 5; y++) for(let z = -4; z <= 4; z++){ const h = Math.hypot(x, y * 0.8, z); if(h <= 4.4 && h > 3.2) put(bx + x, Y + 27 + y, bz + z, y % 3 ? id : c.trim); }
+    for(let y = 18; y < 22; y++) put(bx, Y + y, bz, c.log);
+    const m = Math.round(c.gap * 0.52);   // gateway arch over each lane
+    for(let h = 1; h <= 6; h++) for(const q of [-5, 5]) put(dx * m - dz * q, Y + h, dz * m + dx * q, h === 6 ? 196 : c.trim);
+    for(let q = -5; q <= 5; q++) put(dx * m - dz * q, Y + 7, dz * m + dx * q, Math.abs(q) < 2 ? id : c.path);
+  }
+  for(const q of gens) put(q.x, Y, q.z, q.block);
+  return { blocks, teams, gens };
+}
+
+const bwFace = (from, to) => Math.atan2(-(to.x - from.x), -(to.z - from.z));
+function bwLobbyPlan(){
+  const b = [], Y = BW.lobbyY, put = (x, y, z, id) => b.push([x, Y + y, z, id]), R = 24;
+  for(let x = -R; x <= R; x++) for(let z = -R; z <= R; z++){ const h = Math.hypot(x, z); if(h > R) continue;
+    put(x, 0, z, h > R - 1.5 ? 42 : Math.abs(x) <= 2 ? 190 : (h > 15 && h < 19) ? 1 : ((x >> 1) + (z >> 1)) & 1 ? 191 : 211);
+    for(let d = 1; d <= 7; d++) if(h <= R - d * 3) put(x, -d, z, d < 3 ? 2 : 3);
+    if(h > R - 1.5) put(x, 1, z, 192); }
+  [32, 33, 34].forEach((id, i) => { const cx = (i - 1) * 8;
+    for(let x = -2; x <= 2; x++) for(let z = -6; z <= -2; z++) put(cx + x, 0, z, Math.abs(x) < 2 && z > -6 && z < -2 ? 197 : id);
+    for(let y = 1; y <= 5; y++){ put(cx - 3, y, -6, 190); put(cx + 3, y, -6, 190); }
+    for(let x = -3; x <= 3; x++){ put(cx + x, 6, -6, id); if(Math.abs(x) < 3) put(cx + x, 7, -6, id); }
+    put(cx - 3, 7, -6, 196); put(cx + 3, 7, -6, 196); });
+  for(let x = -5; x <= 5; x++) for(let z = 11; z <= 19; z++){ const edge = Math.abs(x) === 5 || z === 11 || z === 19; put(x, edge ? 1 : 0, z, edge ? 190 : 10); if(!edge) put(x, -1, z, 219); }
+  for(let y = 0; y <= 4; y++) for(let x = -1; x <= 1; x++) put(x, y, 15, 190);
+  for(let x = -2; x <= 2; x++){ put(x, 5, 15, x < 1 ? 212 : 211); put(x, 5, 14, x < 1 ? 212 : 211); }
+  for(const [x, z] of [[-17,-6],[17,-6],[-15,10],[15,10],[-9,-18],[9,-18]]){ for(let y = 1; y <= 5; y++) put(x, y, z, 6);
+    for(let dx = -3; dx <= 3; dx++) for(let dz = -3; dz <= 3; dz++) for(let y = 4; y <= 8; y++) if(Math.hypot(dx, dz, (y - 5.5) * 1.3) <= 3.2) put(x + dx, y, z + dz, 7); }
+  for(const x of [-11, 11]) for(const z of [2, 8, -12]){ for(let y = 1; y <= 3; y++) put(x, y, z, 262); put(x, 4, z, 196); }
+  for(let y = 1; y <= 14; y++) for(const x of [-13, 13]) put(x, y, -17, y % 5 ? 42 : 196);
+  for(let x = -13; x <= 13; x++) put(x, 14, -17, x & 1 ? 212 : 211);
+  return b;
+}
+
+/* ---- BEDWARS: lobby and match ---- */
+const BW_NAMES = ['Pixel', 'Mortar', 'Creepo', 'Lumen', 'Cobble', 'Nova', 'Brick', 'Quartz', 'Mossy', 'Flint', 'Ember', 'Pip', 'Sable', 'Juno', 'Rook'];
+const bwCount = el('div'); bwCount.style.cssText = 'display:none;position:fixed;left:0;right:0;top:22%;z-index:40;pointer-events:none;text-align:center;color:#fff;font:bold 26px sans-serif;text-shadow:0 3px 0 #000;white-space:pre-line';
+document.body.append(bwCount);
+let BW_WANT = 'Random', BW_LAST = '';
+function bwPickMap(){ const l = Object.keys(BW_MAPS).filter(m => m !== BW_LAST); return BW_LAST = BW_MAPS[BW_WANT] ? BW_WANT : l[Math.floor(Math.random() * l.length)]; }
+let BWS = null, BW_PICK = { mode: 'SOLOS', map: 'Sakura' };
+const bwHud = el('div'); bwHud.style.cssText = 'display:none;position:fixed;left:10px;top:58px;z-index:30;background:#1c2130ee;color:#fff;padding:8px;font-size:13px';
+document.body.append(bwHud);
+function bwButton(text, fn){ const b = el('button', { className: 'vf-btn', type: 'button', textContent: text }); b.style.cssText = 'display:block;width:auto;margin:3px 0;padding:6px 10px;font-size:12px'; b.onclick = () => { b.blur(); fn(); }; return b; }
+function bwWorld(kind){
+  const lobby = kind === 'lobby', y = lobby ? BW.lobbyY + 1.2 : BW.y + 3;
+  startLoadedWorld({ worldId: 'bedwars_' + kind, worldName: 'Bedwars', seed: 1, mode: 'survival', worldType: 'flat', name: PLAYER_NAME, palette: PLAYER_PALETTE,
+    pos: { x: 0.5, y, z: lobby ? 8.5 : 0.5 }, yaw: 0, pitch: 0, hotbar: [0,0,0,0,0,0,0,0,0], selectedBlock: 0, inventoryCounts: {}, blockDiffs: {}, carvings: {}, savedAt: Date.now() });
+}
+const bwGo = (g, kind) => vfTravel(g, async () => { await WorldStore.ready; bwWorld(kind); });
+function enterBedwars(g){ if(g._travelling || g._bwLatch) return; g._bwLatch = true; g.showCenterMsg('Joining the Bedwars lobby...', 4000); bwGo(g, 'lobby'); }
+function bwPut(uid, name, p, yaw, held, model, palette, swing){
+  BWS.g._updateOtherPlayer(uid, { name: name.slice(0, 16), model, palette, x: p.x, y: p.y + (p.hop || 0), z: p.z, yaw, pitch: p.pitch || 0, held: sanitizeHeldId(held), armor: 0, crouch: p.crouch || 0, swing: swing || 0, moving: true, swimming: false });
+  const r = BWS.g.otherPlayers.get(uid); if(r) r.sprint = !!p.sprint;
+}
+function bwSay(name, lines, chance = 0.6){
+  const S = BWS; if(!S || !S.q || S.q.length > 3 || Math.random() > chance) return;
+  const msg = lines[Math.floor(Math.random() * lines.length)];
+  if(S.said.includes(msg)) return;
+  S.said.push(msg); if(S.said.length > 8) S.said.shift();
+  const at = performance.now() + 700 + msg.length * 130 + Math.random() * 1200, i = 1 + Math.floor(Math.random() * (msg.length - 2));
+  if(msg.length > 6 && Math.random() < 0.09){
+    S.q.push({ name, msg: msg.slice(0, i) + msg[i + 1] + msg[i] + msg.slice(i + 2), at });
+    if(Math.random() < 0.5) S.q.push({ name, msg: '*' + msg, at: at + 1400 });
+  } else S.q.push({ name, msg, at });
+  S.q.sort((a, b) => a.at - b.at);
+}
+const BW_TALK = [   // [pattern, replies, order given to teammates]
+  [/\b(help|come|inc|incoming)\b/, ['omw', 'coming', 'hold on im coming', 'where?? ok omw'], 'help'],
+  [/\b(def|defend|protect|cover)\b/, ['k ill def', 'i got bed', 'ok staying home'], 'def'],
+  [/\b(rush|attack|go|push)\b/, ['lets go', 'ok rushing', 'bet, going now'], 'rush'],
+  [/\b(hi|hey|hello|yo|sup)\b/, ['hi', 'heyy', 'yo whats up', 'hii gl']],
+  [/how are (you|u)|hru|wyd/, ['good u?', 'chillin, getting iron', 'trying not to die lol']],
+  [/\b(gg|ggs)\b/, ['gg', 'ggs', 'gg that was close']],
+  [/noob|bad|trash|\bez\b|suck/, ['??', 'ok buddy', '1v1 me then', 'says u', 'bro is talking']],
+  [/nice|good job|\bgj\b|\bwp\b/, ['ty', 'thx :)', 'u too', 'i try']],
+  [/bot|real|human/, ['im a bot yeah, still gonna beat u', 'yep, AI. the tag gives it away lol']],
+  [/\?$/, ['idk tbh', 'maybe?', 'ask later im busy', 'uhh no clue']],
+  [/./, ['lol', 'fr', 'true', 'wdym', 'one sec', 'ok']],
+];
+const REWIND_API_KEY = 'sk-rewind-26fec03e0930ffa7cb86ccd83d1ee223';   // <-- paste your sk-rewind- key between the quotes
+const BW_AI = { url: 'https://api.rewind.ai/v1/chat/completions/', key: REWIND_API_KEY, model: 'qwen/qwen-2.5-7b-instruct', busy: false, log: [] };
+async function bwAsk(S, b, text){
+  BW_AI.busy = true; const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 8000);
+  try {
+    const r = await fetch(BW_AI.url, { method: 'POST', signal: stop.signal, headers: { Authorization: 'Bearer ' + BW_AI.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: BW_AI.model, stream: false, max_tokens: 60, messages: [
+        { role: 'system', content: 'You are ' + b.name + ', an AI bot in a Bedwars match on ' + BW_PICK.map + ', ' + (b.team ? 'playing against the user' : 'the user\'s teammate') + '. Reply like a casual gamer in chat: one short lowercase line, under 12 words, family friendly. If asked, say you are an AI.' },
+        ...BW_AI.log.slice(-6), { role: 'user', content: text }] }) });
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const reply = (await r.json()).choices?.[0]?.message?.content?.trim().split('\n')[0].slice(0, 120);
+    if(!reply) throw new Error('empty reply');
+    BW_AI.log.push({ role: 'user', content: text }, { role: 'assistant', content: reply });
+    if(BWS === S) S.g.addChatLine(b.name, reply, false);
+  } catch(err){ if(BWS === S){ S.g.addChatLine('Rewind', 'chat failed: ' + err.message, false); bwSay(b.name, ['lol', 'one sec', 'wdym'], 1); } }
+  finally { clearTimeout(timer); BW_AI.busy = false; }
+}
+function bwReply(S, text){
+  const m = String(text).toLowerCase().trim(), [, lines, order] = BW_TALK.find(t => t[0].test(m));
+  const named = S.bots.find(b => m.includes(b.name.slice(5).toLowerCase())), mates = S.bots.filter(b => !b.team && !b.out);
+  if(order){ const who = named && !named.team ? [named] : mates; if(!who.length) return; for(const b of who){ b.order = order; b.orderT = S.t + 25; } bwSay(who[0].name, lines, 1); return; }
+  const b = named || S.bots[Math.floor(Math.random() * S.bots.length)];
+  if(!b) return;
+  if(BW_AI.key && !BW_AI.busy) bwAsk(S, b, String(text).slice(0, 200)); else bwSay(b.name, lines, named ? 1 : 0.8);
+}
+function bwBuild(S){
+  const w = S.g.world;
+  if(S.kind === 'lobby'){
+    for(const c of bwLobbyPlan()) w.setBlock(...c);
+    const title = makeHubSign({ text: 'BEDWARS', sub: 'PICK A MODE', x: 0, dy: 11, z: -16, w: 18, color: '#ff7a7a' }); title.sp.position.set(0.5, BW.lobbyY + 13.5, -15.5); S.g.scene.add(title.sp);
+    Object.keys(BW.modes).forEach((mode, i) => {
+      const cx = (i - 1) * 8;
+      for(let x = -1; x <= 1; x++) for(let z = -5; z <= -3; z++) w.setBlock(cx + x, BW.lobbyY, z, 197);
+      const s = makeHubSign({ text: mode, sub: 'STEP ON TO PLAY', x: cx + 0.5, dy: 4, z: -3.5, w: 6, color: '#ffd84a' });
+      s.sp.position.set(cx + 0.5, BW.lobbyY + 4.5, -5); S.g.scene.add(s.sp);
+    });
+    return;
+  }
+  for(const b of S.plan.blocks) w.setBlock(...b);
+  for(const q of S.gens){ if(q.id === BW.gold) continue; const em = q.id === BW.emerald, t = makeHubSign({ text: em ? 'EMERALD' : q.id === BW.iron ? 'IRON + GOLD' : 'DIAMOND', sub: '', x: q.x + 0.5, dy: 3, z: q.z + 0.5, w: 4, color: em ? '#5dff8a' : '#6ff0ff' }); t.sp.position.set(q.x + 0.5, BW.y + 3.5, q.z + 0.5); S.g.scene.add(t.sp); }
+  const size = BW.modes[BW_PICK.mode];
+  S.teams.forEach((t, ti) => { for(let j = ti ? 0 : 1; j < size; j++){
+    const n = S.bots.length;
+    const b = { uid: 'bw_bot' + n, name: '[AI] ' + BW_NAMES[n], team: ti, builder: j === (ti ? 0 : 1), defend: j === 1 && size > 2, skill: 0.55 + Math.random() * 0.45, nerve: Math.random(), greedy: Math.random() < 0.35, seed: Math.random() * 40, model: Math.random() < 0.5 ? 'girl' : 'boy', palette: SKIN_PALETTES[Math.floor(Math.random() * SKIN_PALETTES.length)], gold: 0, dmg: 3 };
+    bwRevive(S, b); S.bots.push(b);
+  } });
+  bwHome(S); bwKit(S);
+  S.g._say('Map: ' + BW_PICK.map + ' (' + BW_PICK.mode + '). You are Red. F or click to hit.');
+}
+function bwRevive(S, b){ const s = S.teams[b.team].mate; Object.assign(b, { x: s.x + 0.5, y: BW.y + 1, z: s.z + 0.5, vy: 0, vx: 0, vz: 0, kx: 0, kz: 0, pitch: 0, crouch: 0, flee: 0, grudge: null, dia: b.dia || 0, gold: 0, iron: 0, wool: 0, sword: 0, restock: true, wood: 0, stone: 0, dmg: 4, apples: 0, swing: b.swing || 0, hp: 20, out: false, wait: 0, cd: 1, idle: 0.5 + Math.random() * 2, chew: 0, yaw: b.yaw || 0, target: null, hop: 0, hopT: 0, act: 0, react: 0.4 }); }
+function bwKill(S, b){ b.out = true; b.wait = 5; if(b.tag) b.tag.visible = false; S.g._removeOtherPlayer(b.uid); bwSay(b.name, ['nooo', 'lag', 'gg', 'brb']); if(!S.beds[b.team]) S.g._say('FINAL KILL: ' + b.name); }
+function bwKit(S){   // a fresh life: wooden sword, nothing else
+  const g = S.g; g.inventoryCounts = {}; g.hotbar = g.hotbar.map(() => 0); g.selectedBlock = 0; g.selectedSlot = 0; S.sword = 0;
+  g._giveItem(110, 1); g.selectedBlock = g.hotbar[0] || 0; g.updateHotbarUI();
+}
+function bwSword(S, tier){
+  const g = S.g, ids = [110, 111, 112];
+  for(const id of ids) delete g.inventoryCounts[id];
+  g.hotbar = g.hotbar.map(h => ids.includes(h) ? 0 : h); S.sword = tier; g._giveItem(ids[tier], 1); g.selectedBlock = g.hotbar[g.selectedSlot] || 0;
+}
+function bwPile(S, q){   // the visible stack sitting on a generator
+  if(!q.sp){
+    const cv = document.createElement('canvas'); cv.width = cv.height = 96; const tex = new THREE.CanvasTexture(cv), img = new Image();
+    q.sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true })); q.sp.scale.set(0.8, 0.8, 1); q.sp.position.set(q.x + 0.5 + (q.ox || 0), BW.y + 1.6, q.z + 0.5); S.g.scene.add(q.sp);
+    q.art = { cv, tex, img }; img.onload = () => { q.shown = -1; }; img.src = iconDataUrl(q.id);
+  }
+  q.sp.visible = q.n > 0;
+  if(q.shown === q.n || !q.art.img.complete) return;
+  q.shown = q.n; const { cv, tex, img } = q.art, c = cv.getContext('2d'); c.clearRect(0, 0, 96, 96); c.imageSmoothingEnabled = false; c.drawImage(img, 12, 0, 72, 72);
+  c.font = 'bold 28px sans-serif'; c.textAlign = 'right'; c.lineWidth = 5; c.strokeStyle = '#000'; c.fillStyle = '#fff'; c.strokeText(q.n, 92, 92); c.fillText(q.n, 92, 92); tex.needsUpdate = true;
+}
+function bwFire(S, owner, from, dir){
+  const sp = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff8a1f }));
+  sp.position.copy(from); S.g.scene.add(sp); S.balls.push({ sp, v: dir.clone().normalize().multiplyScalar(22), owner, life: 2.5 });
+}
+function bwThrow(){
+  const S = BWS; if(!S || S.kind !== 'match' || S.over || S.out || S.dead > 0 || S.count > 0) return;
+  if(!S.fire){ S.g.showCenterMsg('Buy a fireball first', 1000); return; }
+  const { origin, dir } = S.g.getLookRay(); S.fire--; bwFire(S, null, origin.clone().addScaledVector(dir, 1.2), dir); S.g.showCenterMsg('Fireballs left: ' + S.fire, 900);
+}
+function bwBoom(S, ball){
+  const p = ball.sp.position, w = S.g.world, x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z), team = ball.owner ? ball.owner.team : 0;
+  for(let a = -2; a <= 2; a++) for(let b = -2; b <= 2; b++) for(let c = -2; c <= 2; c++){ const id = w.getBlock(x + a, y + b, z + c);
+    if(a*a + b*b + c*c <= 5 && (id === 8 || id === 42 || BW_TEAMS.some(t => t[1] === id)) && !S.base.has((x + a) + ',' + (y + b) + ',' + (z + c))) w.setBlock(x + a, y + b, z + c, 0); }
+  for(const b of S.bots){ const dx = b.x - p.x, dz = b.z - p.z, d = Math.hypot(dx, b.y + 1 - p.y, dz); if(b.out || b.team === team || d > 3.5) continue;
+    b.kx = dx / d * 13; b.kz = dz / d * 13; b.hopT = 0.45; if((b.hp -= 6) <= 0) bwKill(S, b); }
+  const q = S.g.pos;
+  if(team && !S.out && !(S.dead > 0) && Math.hypot(q.x - p.x, q.y + 1 - p.y, q.z - p.z) < 3.5){ S.killer = ball.owner; S.killerT = S.t; S.g.vel.y = 8; S.g.damage(6 * (1 - S.prot), 'Blown up by ' + ball.owner.name); }
+}
+let bwLast = 0;
+function bwFrame(now){
+  requestAnimationFrame(bwFrame);
+  const dt = Math.min(0.05, (now - bwLast) / 1000); bwLast = now;
+  const S = BWS; if(!S || S.kind !== 'match' || !S.built || S.g.paused) return;
+  const g = S.g;
+  for(let i = S.balls.length - 1; i >= 0; i--){
+    const f = S.balls[i], p = f.sp.position; p.addScaledVector(f.v, dt); f.life -= dt;
+    const near = S.bots.some(b => !b.out && b.team !== (f.owner ? f.owner.team : 0) && Math.hypot(b.x - p.x, b.y + 1 - p.y, b.z - p.z) < 1.2)
+      || (f.owner && f.owner.team && Math.hypot(g.pos.x - p.x, g.pos.y + 1 - p.y, g.pos.z - p.z) < 1.2);
+    if(f.life <= 0 || near || g.world.getBlock(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))){ bwBoom(S, f); g.scene.remove(f.sp); S.balls.splice(i, 1); }
+  }
+  if(S.dead > 0){   // killer cam
+    const k = S.cam, a = k ? k.yaw : g.yaw;
+    if(k) g.pos.set(k.x + Math.sin(a) * 4, k.y + 1, k.z + Math.cos(a) * 4); else g.pos.set(S.teams[0].spawn.x + 0.5, BW.y + 14, S.teams[0].spawn.z + 0.5);
+    g.yaw = a; g.pitch = k ? -0.3 : -1; g.vel.set(0, 0, 0); g.flying = true; g._fallPeakY = null;
+  }
+}
+requestAnimationFrame(bwFrame);
+function bwHome(S){ const s = S.teams[0].spawn; teleport(S.g, s.x + 0.5, BW.y + 1.2, s.z + 0.5); S.g.vel.set(0, 0, 0); S.g.yaw = Math.PI / 2; S.g._fallPeakY = null; }
+function bwDown(S){
+  if(S.out || S.dead > 0) return;
+  S.g.health = S.g.maxHealth; S.g.updateHealthUI(); bwClose();
+  S.cam = S.killer && S.t - S.killerT < 8 ? S.killer : null; S.killer = null; S.streak = 0;
+  bwKit(S);
+  const mate = S.bots.find(b => !b.team && !b.out); if(mate) bwSay(mate.name, ['rip', 'unlucky', 'u ok?', 'ill cover u', 'bro got sent'], 0.5);
+  S.dead = 5; if(!S.beds[0]) S.out = true;
+}
+function bwHit(){
+  const S = BWS; if(!S || S.kind !== 'match' || S.over || S.out || S.dead > 0 || S.hitCd > 0 || !S.built || S.count > 0) return;
+  const { origin, dir } = S.g.getLookRay(); S.hitCd = 0.45;
+  for(const b of S.bots){
+    if(b.out || !b.team) continue;
+    const v = new THREE.Vector3(b.x, b.y + 1, b.z).sub(origin), d = v.dot(dir);
+    if(d < 0 || d > 4 || v.addScaledVector(dir, -d).length() > 0.8) continue;
+    b.hp -= [4, 5.5, 7][S.sword] + S.sharp; b.react = 0; b.idle = 0; b.grudge = 'me'; b.kx = dir.x * 9; b.kz = dir.z * 9; b.hopT = 0.3; if(b.hp < 8) b.flee = 2.5 - b.nerve * 2;
+    if(b.hp <= 0){ if(b.iron) S.g._giveItem(BW.iron, b.iron); if(b.gold) S.g._giveItem(BW.gold, b.gold); bwKill(S, b); S.streak++; if(S.bounty === b){ S.bounty = null; S.g._giveItem(BW.gold, 8); g_msg(S, 'BOUNTY CLAIMED'); } if(S.streak > 1) g_msg(S, ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'RAMPAGE'][Math.min(4, S.streak)]); }
+    return;
+  }
+}
+function g_msg(S, t){ S.g.showCenterMsg(t, 1500); }
+function bwCover(S, ti, layers){   // wool shell around a bed, nearest layer first
+  const t = S.teams[ti], Y = BW.y, out = [], seen = new Set(t.bed.map(p => p.x + ',' + (Y + 1) + ',' + p.z));
+  let edge = t.bed.map(p => [p.x, Y + 1, p.z]);
+  for(let l = 0; l < layers; l++){ const next = [];
+    for(const [x, y, z] of edge) for(const [a, b, c] of [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0]]){ const q = [x + a, y + b, z + c], k = q.join(); if(!seen.has(k)){ seen.add(k); next.push(q); } }
+    out.push(...next); edge = next; }
+  return out;
+}
+function bwHearts(S, b){
+  if(!b.tag){ const cv = document.createElement('canvas'); cv.width = 200; cv.height = 24; const tex = new THREE.CanvasTexture(cv);
+    b.tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true })); b.tag.scale.set(1.5, 0.18, 1); b.tag.userData = { cv, tex }; S.g.scene.add(b.tag); }
+  const n = Math.ceil(b.hp / 2);
+  if(b.shown !== n){ b.shown = n; const { cv, tex } = b.tag.userData, c = cv.getContext('2d'); c.clearRect(0, 0, 200, 24); c.font = '22px sans-serif';
+    for(let i = 0; i < 10; i++){ c.fillStyle = i < n ? '#ff3b4a' : '#3a3a44'; c.fillText('♥', i * 19 + 4, 20); } tex.needsUpdate = true; }
+  b.tag.visible = !b.out; b.tag.position.set(b.x, b.y + b.hop + 2.55, b.z);
+}
+function bwThink(S, b, dt){
+  if(b.out){ if(S.beds[b.team] && (b.wait -= dt) <= 0){ bwRevive(S, b); bwSay(b.name, ['back', 'ok again', 'who did that'], 0.25); } return; }
+  const w = S.g.world, Y = BW.y, T = S.teams[b.team], solid = (x, y, z) => w.getBlock(Math.floor(x), Math.floor(y), Math.floor(z));
+  if(b.vy < 0){ if(!b.tried && b.wool > 0 && b.y < Y + 0.4){ b.tried = true; if(Math.random() < b.skill * 0.4){ b.wool--; w.setBlock(Math.floor(b.x), Y, Math.floor(b.z), T.id); Object.assign(b, { y: Y + 1, vy: 0, kx: 0, kz: 0, crouch: 1, idle: 0.3 }); bwSay(b.name, ['CLUTCH', 'omg i lived', 'did u see that'], 0.7); return; } }
+    b.vy -= 20 * dt; b.y += b.vy * dt; b.x += b.kx * dt; b.z += b.kz * dt; if(b.y < Y - 8) bwKill(S, b); return; }
+  if(Math.hypot(b.kx, b.kz) > 0.3){ b.x += b.kx * dt; b.z += b.kz * dt; const f = Math.exp(-7 * dt); b.kx *= f; b.kz *= f; if(!solid(b.x, b.y - 0.1, b.z)){ b.vy = -0.1; return; } }
+  b.hopT = Math.max(0, b.hopT - dt); b.hop = b.hopT > 0 ? Math.sin(Math.min(1, b.hopT / 0.45) * Math.PI) * 0.7 : 0;
+  b.cd -= dt; b.act -= dt; b.flee -= dt; b.back -= dt; b.tried = false;
+  if((b.taunt -= dt) > 0){ b.crouch = Math.sin(S.t * 18) > 0 ? 1 : 0; b.vx = b.vz = 0; return; } b.crouch = 0; b.sprint = false; b.pitch *= Math.exp(-4 * dt);
+  const mine = S.gens.filter(q => q.team === b.team), friendNear = !b.team && Math.hypot(S.g.pos.x - mine[0].x, S.g.pos.z - mine[0].z) < 4;
+  for(const q of mine){ const k = q.id === BW.iron ? 'iron' : 'gold', take = Math.min(q.n, 24 - b[k]); if(take > 0 && !friendNear && Math.hypot(q.x + 0.5 - b.x, q.z + 0.5 - b.z) < 1.8){ b[k] += take; q.n -= take; } }
+  if(b.apples && b.hp < 9){ b.apples = 0; b.hp = Math.min(20, b.hp + 8); b.idle = 0.9; bwSay(b.name, ['gapple', 'one sec', 'eating']); }
+  const turn = (x, z, k) => { const want = Math.atan2(-(x - b.x), -(z - b.z)), d = Math.atan2(Math.sin(want - b.yaw), Math.cos(want - b.yaw)); b.yaw += d * Math.min(1, dt * k); return Math.abs(d); };
+  if((b.idle -= dt) > 0){ b.vx = b.vz = 0; b.yaw += Math.sin(S.t * 1.7 + b.seed) * dt * 1.6; b.pitch = Math.sin(S.t * 1.1 + b.seed) * 0.25; return; }
+  const swing = () => { b.swing = (b.swing + 1) % 1000; };
+  const walk = (x, z, stop) => {
+    const d = Math.hypot(x - b.x, z - b.z); if(d <= stop){ b.vx = b.vz = 0; turn(x, z, 7); return true; }
+    const base = Math.atan2(z - b.z, x - b.x) + Math.sin(S.t * 0.9 + b.seed) * 0.12, fy = Math.floor(b.y + 0.1);
+    const open = a => !(solid(b.x + Math.cos(a) * 0.8, fy, b.z + Math.sin(a) * 0.8) && solid(b.x + Math.cos(a) * 0.8, fy + 1, b.z + Math.sin(a) * 0.8));
+    const o = [0, 0.8, -0.8, 1.6, -1.6].find(o => open(base + o)), a = base + (o || 0);
+    const sprint = d > 3 && !(b.stall > 0) && !(b.back > 0); b.sprint = sprint;
+    const sp = (b.back > 0 ? -2.5 : sprint ? 6 : 4.3), k = Math.min(1, dt * 9);
+    b.vx += (Math.cos(a) * sp - b.vx) * k; b.vz += (Math.sin(a) * sp - b.vz) * k;
+    const nx = b.x + b.vx * dt, nz = b.z + b.vz * dt;
+    turn(b.back > 0 ? x : b.x + b.vx, b.back > 0 ? z : b.z + b.vz, 9);
+    if(solid(nx, fy, nz)){ b.y = fy + 1; b.hopT = 0.45; return false; }
+    if(!solid(nx, b.y - 0.1, nz)){
+      if(b.y > Y + 1){ b.y -= 1; return false; }
+      if(b.wool <= 0){ b.restock = true; if(S.beds[b.team]){ b.x = nx; b.z = nz; b.vy = -0.1; } return false; }
+      b.wool--; w.setBlock(Math.floor(nx), Y, Math.floor(nz), T.id); swing(); b.crouch = 1; b.pitch = -1.1; b.vx = b.vz = 0; b.idle = 0; b.stall = 0.12 + (1 - b.skill) * 0.2; return false;
+    }
+    if((b.stall -= dt) > 0){ b.crouch = 1; b.pitch = -1.1; return false; }
+    b.x = nx; b.z = nz;
+    if(sprint && b.hopT <= 0 && Math.random() < dt * (0.3 + b.nerve)) b.hopT = 0.45;
+    return false;
+  };
+  for(const o of S.bots) if(o !== b && !o.out){ const dx = b.x - o.x, dz = b.z - o.z, d = Math.hypot(dx, dz); if(d > 0.01 && d < 0.8 && solid(b.x + dx / d * dt, b.y - 0.1, b.z + dz / d * dt)){ b.x += dx / d * dt; b.z += dz / d * dt; } }
+  const me = S.g.pos, foes = S.bots.filter(o => !o.out && o.team !== b.team);
+  if(b.team && !S.out && !(S.dead > 0)) foes.push({ me: true, x: me.x, y: me.y, z: me.z });
+  const dist = o => Math.hypot(o.x - b.x, o.z - b.z) - (o.me && b.grudge === 'me' ? 4 : 0);
+  let foe = foes.sort((p, q) => dist(p) - dist(q))[0];
+  if(!foe || dist(foe) > 14){ foe = null; b.react = 0.35 - b.skill * 0.25 + Math.random() * 0.1; } else if((b.react -= dt) > 0){ turn(foe.x, foe.z, 5); return; }
+  const s = T.spawn;
+  if((b.flee > 0 || b.hp < 6 + (1 - b.nerve) * 4) && S.beds[b.team]){ if(foe && b.wool >= 2 && b.act <= 0 && dist(foe) < 5 && b.skill > 0.6){ const a = Math.atan2(foe.z - b.z, foe.x - b.x), x = Math.floor(b.x + Math.cos(a) * 1.5), z = Math.floor(b.z + Math.sin(a) * 1.5), y = Math.floor(b.y + 0.1); for(const h of [0, 1]) if(!w.getBlock(x, y + h, z)){ w.setBlock(x, y + h, z, T.id); b.wool--; } b.act = 2; swing(); }
+    walk(s.x + 0.5, s.z + 0.5, 1); if(Math.hypot(s.x - b.x, s.z - b.z) < 4) b.hp = Math.min(20, b.hp + dt * 1.5); return; }
+  if(foe){
+    if(b.back > 0){ walk(foe.x, foe.z, 0); return; }
+    const far = Math.hypot(foe.x - b.x, foe.z - b.z);
+    if(b.gold >= 5 && far > 7 && far < 18 && Math.random() < dt * 0.5){ b.gold -= 5; turn(foe.x, foe.z, 60); const from = new THREE.Vector3(b.x, b.y + 1.5, b.z); bwFire(S, b, from, new THREE.Vector3(foe.x, (foe.y || Y + 1) + 1, foe.z).sub(from)); swing(); }
+    if(!walk(foe.x, foe.z, 2.8)) return;
+    const off = turn(foe.x, foe.z, 6 + b.skill * 8); b.pitch = Math.atan2((foe.y || b.y) - b.y, 2);
+    if(Math.random() < dt * 1.5) b.side = [-1, 0, 1][Math.floor(Math.random() * 3)];
+    const step = (b.side || 0) * dt * (1.5 + b.skill), sx = b.x + Math.cos(b.yaw) * step, sz = b.z - Math.sin(b.yaw) * step;
+    if(solid(sx, b.y - 0.1, sz)){ b.x = sx; b.z = sz; }
+    if(!solid(b.x + 1, b.y - 0.1, b.z) || !solid(b.x - 1, b.y - 0.1, b.z) || !solid(b.x, b.y - 0.1, b.z + 1) || !solid(b.x, b.y - 0.1, b.z - 1)) b.crouch = 1;
+    if(b.cd > 0 || off > 0.5) return;
+    if(Math.random() < b.skill * 0.6) b.back = 0.15;   // w-tap
+    b.cd = 0.62 - b.skill * 0.2 + Math.random() * 0.18; swing(); if(Math.random() < b.skill * 0.35) b.hopT = 0.45;
+    if(Math.random() > 0.5 + b.skill * 0.45) return;
+    const crit = b.hop > 0.2 ? 1.3 : 1;
+    if(foe.me){ if(Math.abs(me.y - b.y) < 2 && (S.killer = b, S.killerT = S.t)) S.g.damage((b.dmg + (b.team ? 0 : S.sharp)) * crit * (1 - S.prot), 'Slain by ' + b.name); }
+    else { foe.grudge = b.uid; foe.kx = -Math.sin(b.yaw) * 6; foe.kz = -Math.cos(b.yaw) * 6; if((foe.hp -= (b.dmg + (b.team ? 0 : S.sharp)) * crit) <= 0){ bwKill(S, foe); if(Math.random() < 0.35) b.taunt = 0.8; bwSay(b.name, ['got em', 'sit', 'lol bye'], 0.35); } }
+    return;
+  }
+  const order = !b.team && b.orderT > S.t ? b.order : null;
+  if(order === 'help' && !S.out){ walk(me.x, me.z, 2.5); return; }
+  if(b.wool < 6) b.restock = true;
+  if(b.wool >= 80) b.restock = false;
+  if(b.restock){
+    if(b.iron >= 4){
+      if(walk(T.shop.x + 0.5, T.shop.z + 0.5, 1.8) && b.act <= 0){
+        b.act = 0.35 + Math.random() * 0.4; swing();
+        if(b.sword < 1 && b.iron >= 10){ b.iron -= 10; b.sword = 1; b.dmg = 5.5; }
+        else if(b.sword < 2 && b.gold >= 7){ b.gold -= 7; b.sword = 2; b.dmg = 7; }
+        else if(!b.apples && b.gold >= 3){ b.gold -= 3; b.apples = 1; }
+        else { b.iron -= 4; b.wool += 16; }
+      }
+    } else walk(mine[0].x + 0.5, mine[0].z + 0.5, 1);
+    return;
+  }
+  if(b.builder && order !== 'rush' && S.beds[b.team]){
+    const inner = bwCover(S, b.team, 1), find = ok => inner.find(([x, y, z]) => ok(w.getBlock(x, y, z)));
+    const weak = find(v => !v || v === T.id), soft = find(v => !v || v === T.id || v === 8);
+    const buy = weak && !b.wood && b.gold >= 4 ? 'wood' : !weak && soft && !b.stone && b.gold >= 6 ? 'stone' : null;
+    if(buy){ if(walk(T.shop.x + 0.5, T.shop.z + 0.5, 1.8)){ swing(); if(buy === 'wood'){ b.gold -= 4; b.wood = 16; } else { b.gold -= 6; b.stone = 12; } bwSay(b.name, buy === 'wood' ? ['getting wood for bed', 'wooding up'] : ['stone on bed now', 'upgrading def'], 0.6); } return; }
+    let job = b.stone && soft ? [soft, 42, 'stone'] : b.wood && weak ? [weak, 8, 'wood'] : null;
+    if(!job && b.wool > 0){ const gap = bwCover(S, b.team, 2).find(([x, y, z]) => !w.getBlock(x, y, z)); if(gap) job = [gap, T.id, 'wool']; }
+    if(job){ const [[x, y, z], id, k] = job; if(walk(x + 0.5, z + 0.5, 3) && b.act <= 0){ b.pitch = -0.6; b.crouch = 1; b[k]--; w.setBlock(x, y, z, id); swing(); b.act = 0.25 + Math.random() * 0.25; } return; }
+    if(weak && S.t < 90){ walk(mine[0].x + 0.5, mine[0].z + 0.5, 1); return; }
+  }
+  if((order === 'def' || (b.defend && order !== 'rush')) && S.beds[b.team]){
+    const raider = foes.find(o => Math.hypot(o.x - s.x, o.z - s.z) < 18);
+    if(raider){ bwSay(b.name, ['inc!!', 'someone at our base', 'help def'], dt); walk(raider.x, raider.z, 2); return; }
+    const a = S.t * 0.3 + b.seed; walk(s.x + 0.5 + Math.cos(a) * 3, s.z + 0.5 + Math.sin(a) * 3, 0.5); return;
+  }
+  if(b.greedy){
+    const q = S.gens.find(q => q.id === BW.diamond && q.n > 0 && Math.hypot(q.x - b.x, q.z - b.z) < 90);
+    if(q){ if(walk(q.x + 0.5, q.z + 0.5, 1.2)){ b.dia += q.n; q.n = 0; b.idle = 0.4; if(b.dia >= 4){ b.dia -= 4; b.dmg += 0.5; bwSay(b.name, ['got dias', 'upgraded']); } } return; }
+  }
+  if(b.target === null || !S.beds[b.target]){ const l = [0,1,2,3].filter(i => i !== b.team && S.beds[i]); b.target = l.length ? l[Math.floor(Math.random() * l.length)] : null; if(l.length) bwSay(b.name, ['rushing ' + S.teams[b.target].name.toLowerCase(), 'going ' + S.teams[b.target].name.toLowerCase(), 'omw'], 0.2); }
+  if(b.target === null){ if(foes[0]) walk(foes[0].x, foes[0].z, 2); return; }
+  const bed = b.target, p = S.teams[bed].bed[1];
+  if(!walk(p.x + 0.5, p.z + 0.5, 3)) return;
+  b.pitch = -0.5;
+  const wall = bwCover(S, bed, 2).filter(([x, y, z]) => w.getBlock(x, y, z)).sort((u, v) => Math.hypot(u[0] - b.x, u[2] - b.z) - Math.hypot(v[0] - b.x, v[2] - b.z))[0];
+  if(b.act <= 0){ b.act = 0.35; swing(); b.chew += 0.35; }
+  if(wall){ const v = w.getBlock(...wall); if(b.chew >= (v === 42 ? 4.5 : v === 8 ? 2.8 : 1.4)){ b.chew = 0; w.setBlock(...wall, 0); } }
+  else if(b.chew >= 1.6){ b.chew = 0; S.beds[bed] = false; for(const q of S.teams[bed].bed) w.setBlock(q.x, Y + 1, q.z, 0); S.g._say(S.teams[bed].name + ' bed destroyed!'); bwSay(b.name, ['got their bed', 'ez', 'go go go']); }
+}
+const BW_WARE = {
+  shop: [['16 wool', 'iron', 4, S => S.g._giveItem(S.teams[0].id, 16)], ['Stone sword', 'iron', 10, S => bwSword(S, 1), S => S.sword >= 1], ['Iron sword', 'gold', 7, S => bwSword(S, 2), S => S.sword >= 2], ['Armor', 'gold', 12, S => S.prot = Math.min(0.6, S.prot + 0.2), S => S.prot >= 0.6], ['Golden apple', 'gold', 3, S => S.g._giveItem(7392, 1)], ['16 planks', 'gold', 4, S => S.g._giveItem(8, 16)], ['12 stone bricks', 'gold', 6, S => S.g._giveItem(42, 12)], ['Stone pickaxe', 'iron', 10, S => S.g._giveItem(102, 1), S => S.g.inventoryCounts[102] > 0], ['Fireball (G)', 'gold', 5, S => S.fire++]],
+  up: [['Faster forge', 'diamond', 2, S => S.forge += 0.5, S => S.forge >= 2.5], ['Team sharpness', 'diamond', 4, S => S.sharp += 1.5, S => S.sharp >= 3], ['Protection', 'emerald', 2, S => S.prot = Math.min(0.7, S.prot + 0.2), S => S.prot >= 0.7]],
+};
+const bwPanel = el('div');
+Object.assign(bwPanel.style, { display: 'none', position: 'fixed', inset: '0', zIndex: '60', alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,18,.72)' });
+document.body.appendChild(bwPanel);
+const bwIcon = n => typeof n === 'number' ? n : +Object.keys(ITEMS).find(k => ITEMS[k].name === n) || 197;
+const BW_ICONS = { shop: [32, 111, 112, 'iron_chestplate', 'golden_apple', 8, 42, 102, 116], up: [197, 'diamond_sword', 'diamond_chestplate'] };
+function bwClose(){ bwPanel.style.display = 'none'; if(gameInstance && gameInstance.canvas) gameInstance.canvas.focus(); }
+function bwSlot(id, label, fn){
+  const d = el('div', { className: 'invSlot2' }); Object.assign(d.style, { cursor: fn ? 'pointer' : 'default', width: '56px', height: '56px', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' });
+  const img = el('img', { src: iconDataUrl(id) }); img.style.cssText = 'width:40px;height:40px;image-rendering:pixelated';
+  d.append(img, el('div', { className: 'cnt', textContent: label })); if(fn) d.onclick = fn; return d;
+}
+function bwShop(){
+  const S = BWS; if(!S || !S.near) return;
+  const g = S.g, box = el('div', { className: 'panel-box' }), grid = el('div'), bag = el('div');
+  box.style.cssText = 'max-width:520px;width:92%;max-height:86vh;overflow:auto';
+  grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px;margin:10px 0';
+  bag.style.cssText = 'display:flex;gap:6px;justify-content:center;margin:10px 0';
+  BW_WARE[S.near].forEach(([name, cur, cost], i) => {
+    const cell = el('div'); cell.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;text-align:center';
+    const ok = (g.inventoryCounts[BW[cur]] || 0) >= cost;
+    cell.append(bwSlot(bwIcon(BW_ICONS[S.near][i]), '', () => bwBuy(i)), el('b', { textContent: name }), el('span', { textContent: cost + ' ' + cur }));
+    cell.lastChild.style.color = ok ? '#8dff9a' : '#ff7a7a'; grid.append(cell);
+  });
+  for(const c of ['iron', 'gold', 'diamond', 'emerald']) bag.append(bwSlot(BW[c], g.inventoryCounts[BW[c]] || 0));
+  const close = el('button', { className: 'vf-btn', type: 'button', textContent: 'Close' }); close.onclick = bwClose;
+  box.append(el('h2', { textContent: S.near === 'shop' ? 'Item Shop' : 'Team Upgrades' }), grid, bag, close);
+  bwPanel.replaceChildren(box); bwPanel.style.display = 'flex'; if(g.locked) document.exitPointerLock();
+}
+function bwBuy(i){
+  const S = BWS; if(!S || !S.near || !BW_WARE[S.near][i]) return;
+  const [name, cur, cost, fn, owned] = BW_WARE[S.near][i], g = S.g, id = BW[cur];
+  if(owned && owned(S)){ g.showCenterMsg('Already maxed or owned', 1200); return; }
+  if((g.inventoryCounts[id] || 0) < cost){ g.showCenterMsg('Need ' + cost + ' ' + cur, 1200); return; }
+  if(!(g.inventoryCounts[id] -= cost)){ delete g.inventoryCounts[id]; g.hotbar = g.hotbar.map(h => h === id ? 0 : h); }
+  fn(S); g.updateHotbarUI(); g.showCenterMsg('Bought ' + name, 1200); if(bwPanel.style.display === 'flex') bwShop();
+}
+addEventListener('keydown', e => { if(bwPanel.style.display === 'flex' && (e.code === 'KeyE' || e.code === 'Escape')){ e.preventDefault(); e.stopImmediatePropagation(); bwClose(); } }, true);
+function bwMenu(S){
+  bwHud.replaceChildren();
+  if(S.near) bwHud.append(bwButton(S.near === 'shop' ? 'Open shop' : 'Open upgrades', bwShop));
+  if(S.over) bwHud.append(bwButton('Play again (' + BW_PICK.mode + ')', () => { BW_PICK = { mode: BW_PICK.mode, map: bwPickMap() }; bwGo(S.g, 'match'); }));
+  if(S.kind === 'lobby') bwHud.append(bwButton('Map: ' + BW_WANT, () => { const l = ['Random', ...Object.keys(BW_MAPS)]; BW_WANT = l[(l.indexOf(BW_WANT) + 1) % l.length]; bwMenu(S); }));
+  if(S.kind === 'match') bwHud.append(bwButton('Throw fireball (G)', bwThrow));
+  if(S.kind === 'match') bwHud.append(bwButton('Back to Bedwars lobby', () => bwGo(S.g, 'lobby')));
+  bwHud.append(bwButton('Back to Mineplex', () => vfTravel(S.g, () => joinRoom(MINEPLEX.sid))));
+}
+function bwTick(dt){
+  const S = BWS, g = S.g;
+  if(!S.built){
+    const lobby = S.kind === 'lobby'; g.vel.set(0, 0, 0); g.pos.y = lobby ? BW.lobbyY + 1.2 : BW.y + 3; g._fallPeakY = null;
+    if((S.wait -= dt) > 0) return;
+    bwBuild(S); S.built = true; return;
+  }
+  g.hunger = g.maxHunger || 20;
+  if(S.kind === 'lobby'){
+    const q = g.pos, i = [0,1,2].find(k => Math.abs(q.x - (k - 1) * 8 - 0.5) < 1.5 && Math.abs(q.z + 3.5) < 1.5 && Math.abs(q.y - BW.lobbyY - 1) < 0.5);
+    if(i !== undefined && !g._travelling){ BW_PICK = { mode: Object.keys(BW.modes)[i], map: bwPickMap() }; g.showCenterMsg('Joining ' + BW_PICK.mode + '...', 3000); bwGo(g, 'match'); }
+    if(q.y < BW.lobbyY - 5) teleport(g, 0.5, BW.lobbyY + 1.2, 8.5);
+    return;
+  }
+  if(S.over) return;
+  const now = performance.now();
+  while(S.q.length && S.q[0].at <= now){ const m = S.q.shift(); g.addChatLine(m.name, m.msg, false); }
+  if(S.count > 0){
+    S.count -= dt; const p = S.teams[0].spawn; g.pos.x = p.x + 0.5; g.pos.z = p.z + 0.5; g.vel.x = g.vel.z = 0; if(g.pos.y < BW.y) bwHome(S);
+    for(const b of S.bots){ b.yaw += Math.sin(S.count * 2 + b.seed) * dt * 1.5; b.crouch = Math.sin(S.count * 9 + b.seed) > 0.7 && b.seed < 14 ? 1 : 0; bwPut(b.uid, b.name, b, b.yaw, S.teams[b.team].id, b.model, b.palette, b.swing); }
+    bwCount.style.display = 'block'; bwCount.textContent = BW_PICK.map + ' \u2022 ' + BW_PICK.mode + '\nStarting in ' + Math.max(1, Math.ceil(S.count));
+    if(S.count <= 0){ bwCount.style.display = 'none'; g.showCenterMsg('GO!', 1200); bwSay(S.bots[0].name, ['glhf', 'gl', 'lets gooo'], 1); }
+    return;
+  }
+  S.t += dt; S.hitCd -= dt; S.rush -= dt;
+  if((S.nextEvent -= dt) <= 0){ S.nextEvent = 50; const e = Math.floor(Math.random() * 4), foes = S.bots.filter(b => b.team && !b.out);
+    let text = 'GOLD RUSH: generators x3 for 20s';
+    if(e === 0 || (e === 2 && !foes.length)) S.rush = 20;
+    else if(e === 1){ text = 'METEOR SHOWER at mid!';
+      for(let i = 0; i < 10; i++){ const x = (Math.random() - 0.5) * 36, z = (Math.random() - 0.5) * 36, y = BW.y + 30 + i * 5;
+        bwFire(S, { team: -1, name: 'a meteor', x, y: BW.y + 6, z, yaw: 0 }, new THREE.Vector3(x, y, z), new THREE.Vector3(0, -1, 0)); S.balls[S.balls.length - 1].life = 6; } }
+    else if(e === 2){ S.bounty = foes[Math.floor(Math.random() * foes.length)]; text = 'BOUNTY on ' + S.bounty.name + ': 8 gold'; }
+    else { text = 'FIREBALL FRENZY: 3 free fireballs'; S.fire += 3; for(const b of S.bots) b.gold += 10; }
+    g.showCenterMsg(text, 3000); }
+  if((S.supply -= dt) <= 0){ S.supply = 45; const em = Math.random() < 0.3, a = Math.random() * Math.PI * 2;
+    for(let i = S.gens.length - 1; i >= 0; i--) if(S.gens[i].drop){ if(S.gens[i].sp) g.scene.remove(S.gens[i].sp); S.gens.splice(i, 1); }
+    S.gens.push({ x: Math.round(Math.cos(a) * 9), z: Math.round(Math.sin(a) * 9), id: em ? BW.emerald : BW.diamond, n: em ? 2 : 4, t: 0, every: 1e9, cap: 4, drop: true });
+    g.showCenterMsg('SUPPLY DROP at mid: ' + (em ? 'emeralds' : 'diamonds') + '!', 2500); }
+  if((S.banter -= dt) <= 0 && S.bots.length){ S.banter = 18 + Math.random() * 30;
+    bwSay(S.bots[Math.floor(Math.random() * S.bots.length)].name, ['anyone going mid?', 'need more iron', 'this map is huge', 'who keeps bridging at me', 'i almost fell lmao', 'watch the bridges', 'dias are up i think', 'my aim is so off today', 'brb jk', 'someone rush them pls'], 0.8); }
+  const stage = S.t > 600 ? 3 : S.t > 360 ? 2 : S.t > 180 ? 1 : 0;
+  if(stage > S.stage){ S.stage = stage;
+    if(stage === 1) for(const q of S.gens) if(q.id === BW.diamond) q.every = 20;
+    if(stage === 2) for(const q of S.gens) if(q.id === BW.emerald) q.every = 40;
+    if(stage === 3){ S.beds = [false, false, false, false]; for(const t of S.teams) for(const p of t.bed) g.world.setBlock(p.x, BW.y + 1, p.z, 0); }
+    g.showCenterMsg(['', 'Diamond gens upgraded!', 'Emerald gen upgraded!', 'SUDDEN DEATH: all beds are gone!'][stage], 3500); }
+  if(S.dead > 0){ S.dead -= dt; bwCount.style.display = 'block';
+    bwCount.textContent = (S.cam ? 'Watching ' + S.cam.name : 'You died') + '\n' + (S.out ? 'Final death' : 'Respawning in ' + Math.max(1, Math.ceil(S.dead)));
+    if(S.dead <= 0){ bwCount.style.display = 'none'; g.flying = false; g.pitch = 0; bwHome(S); } }
+  else if(S.out){ bwHome(S); g.pos.y = BW.y + 12; }
+  else if(g.pos.y < BW.y - 7) bwDown(S);
+  const at = (p, r) => !S.out && !(S.dead > 0) && Math.hypot(g.pos.x - p.x - 0.5, g.pos.z - p.z - 0.5) < r && Math.abs(g.pos.y - BW.y - 1) < 2;
+  for(const q of S.gens){ if((q.t += dt * (q.team === 0 ? S.forge : 1) * (S.rush > 0 ? 3 : 1)) >= q.every){ q.t = 0; q.n = Math.min(q.cap, q.n + 1); } if(q.n && at(q, 1.8)) q.n -= g._giveItem(q.id, q.n); bwPile(S, q); }
+  const near = at(S.teams[0].shop, 1.8) ? 'shop' : at(S.teams[0].up, 1.8) ? 'up' : null;
+  if(near !== S.near){ S.near = near; bwMenu(S); if(near) bwShop(); else bwClose(); }
+  if(S.beds[0]) S.teams[0].bed.forEach((p, n) => { if(g.world.getBlock(p.x, BW.y + 1, p.z) !== S.teams[0].bedIds[n]) g.world.setBlock(p.x, BW.y + 1, p.z, S.teams[0].bedIds[n]); });   // your own bed cannot be mined
+  S.teams.forEach((t, i) => { if(i && S.beds[i] && t.bed.some((p, n) => g.world.getBlock(p.x, BW.y + 1, p.z) !== t.bedIds[n])){ S.beds[i] = false; g._say(t.name + ' bed destroyed!'); } });
+  for(const b of S.bots){ bwThink(S, b, dt); if(!b.out) bwPut(b.uid, b.name, b, b.yaw, S.teams[b.team].id, b.model, b.palette, b.swing); bwHearts(S, b); }
+  S.teams.forEach((t, i) => {
+    bwPut('bw_shop' + i, 'Shopkeeper', { x: t.shop.x + 0.5, y: BW.y + 1, z: t.shop.z + 0.5 }, bwFace(t.shop, t.home), BW.emerald, 'boy', SKIN_PALETTES[0]);
+    bwPut('bw_up' + i, 'Upgrades', { x: t.up.x + 0.5, y: BW.y + 1, z: t.up.z + 0.5 }, bwFace(t.up, t.home), BW.diamond, 'girl', SKIN_PALETTES[0]);
+    S.alive[i] = S.bots.filter(b => b.team === i && (!b.out || S.beds[i])).length + (i || S.out ? 0 : 1);
+  });
+  const left = S.alive.filter(Boolean).length;
+  if(!S.alive[0] || left === 1){ S.over = true; g.showCenterMsg(S.alive[0] ? 'VICTORY!' : 'Your team was eliminated', 6000); bwMenu(S); if(document.pointerLockElement) document.exitPointerLock(); }
+}
+setInterval(() => {
+  const g = gameInstance, id = g && String(g.worldId), here = id && id.startsWith('bedwars_') && $('menuScreen').style.display === 'none' && !g._travelling && !g._quitting;
+  if(!here){ bwHud.style.display = 'none'; bwPanel.style.display = 'none'; bwCount.style.display = 'none'; if(!g || !id.startsWith('bedwars_')) BWS = null; return; }
+  if(!BWS || BWS.g !== g){
+    const kind = id.slice(8), plan = kind === 'match' ? bwPlan(BW_PICK.map) : null;
+    BWS = { g, kind, plan, count: kind === 'match' ? 10 : 0, q: [], said: [], balls: [], fire: 0, rush: 0, nextEvent: 45, bounty: null, streak: 0, supply: 40, base: plan && new Set(plan.blocks.map(b => b[0] + ',' + b[1] + ',' + b[2])), banter: 15, stage: 0, built: false, wait: 3, near: null, t: 0, hitCd: 0, dead: 0, out: false, over: false, sword: 0, sharp: 0, forge: 1, prot: 0, bots: [],
+      teams: plan && plan.teams, gens: plan && plan.gens.map(q => ({ ...q, n: 0, t: 0 })), beds: [true, true, true, true], alive: [] };
+    if(plan){ const S = BWS, base = g.damage; g.damage = function(a, cause){ if(a >= this.health && !this.dead){ bwDown(S); return; } return base.call(this, a, cause); }; }
+    bwMenu(BWS);
+  }
+  bwHud.style.display = 'block';
+  bwTick(0.05);
+}, 50);
+function bwBridge(g){
+  if(g.pitch < -0.75) return false;                       // looking steeply down: normal placing
+  const hit = g.raycastBlock(6); if(hit && hit.y >= Math.floor(g.pos.y + 0.1)) return false;   // aiming at a wall: normal placing
+  const fx = -Math.sin(g.yaw), fz = -Math.cos(g.yaw), ax = Math.abs(fx) > Math.abs(fz) ? Math.sign(fx) : 0, az = ax ? 0 : Math.sign(fz);
+  const x = Math.floor(g.pos.x), z = Math.floor(g.pos.z), y = Math.floor(g.pos.y + 0.1) - 1, w = g.world, id = g.selectedBlock;
+  for(let k = 0; k <= 4; k++){
+    if(w.getBlock(x + ax * k, y, z + az * k) || !w.getBlock(x + ax * (k - 1), y, z + az * (k - 1))) continue;
+    w.setBlock(x + ax * k, y, z + az * k, id); g._swingOnce();
+    if(--g.inventoryCounts[id] <= 0){ delete g.inventoryCounts[id]; g.hotbar = g.hotbar.map(h => h === id ? 0 : h); g.selectedBlock = 0; }
+    g.updateHotbarUI(); return true;
+  }
+  return false;
+}
+const bwHunger = P.updateHunger, bwEat = P.tryEat;
+const bwIn = g => BWS && BWS.g === g;
+P.updateHunger = function(delta){
+  if(!bwIn(this)) return bwHunger.apply(this, arguments);
+  if(this._eatCD > 0) this._eatCD = Math.max(0, this._eatCD - delta);
+  this.exhaustion = 0; if(this.food < this.maxFood){ this.food = this.maxFood; this.updateHungerUI(); }
+};
+P.tryEat = function(){
+  if(!bwIn(this) || this.selectedBlock !== 7392) return bwEat.apply(this, arguments);
+  if(this.dead || this._eatCD > 0 || !(this.inventoryCounts[7392] > 0)) return true;
+  if(this.health >= this.maxHealth){ this.showCenterMsg('Health is full', 1000); return true; }
+  this._eatCD = 0.8; this.health = Math.min(this.maxHealth, this.health + 8); this.updateHealthUI(); this._eatSound(); this._swingOnce();
+  if(--this.inventoryCounts[7392] <= 0){ delete this.inventoryCounts[7392]; this.hotbar = this.hotbar.map(h => h === 7392 ? 0 : h); this.selectedBlock = 0; }
+  this.updateHotbarUI(); return true;
+};
+const bwPlaceBase = P.placeBlock;
+P.placeBlock = function(){
+  if(BWS && BWS.g === this && BWS.dead > 0) return;
+  if(BWS && BWS.g === this && BWS.near){ bwShop(); return; }
+  if(BWS && BWS.g === this && BWS.kind === 'match' && BWS.built && this.inventoryCounts[this.selectedBlock] > 0 && (this.selectedBlock === 8 || this.selectedBlock === 42 || BW_TEAMS.some(t => t[1] === this.selectedBlock))){
+    const h = this.raycastBlock(6);
+    if(h && BLOCKS[h.id].bedPart && h.normal){   // cover a bed instead of sleeping in it
+      const n = Array.isArray(h.normal) ? h.normal : [h.normal.x, h.normal.y, h.normal.z], x = h.x + n[0], y = h.y + n[1], z = h.z + n[2], id = this.selectedBlock;
+      if(!this.world.getBlock(x, y, z)){ this.world.setBlock(x, y, z, id); this._swingOnce(); if(--this.inventoryCounts[id] <= 0){ delete this.inventoryCounts[id]; this.hotbar = this.hotbar.map(q => q === id ? 0 : q); this.selectedBlock = 0; } this.updateHotbarUI(); }
+      return;
+    }
+    if(bwBridge(this)) return;
+  }
+  return bwPlaceBase.apply(this, arguments);
+};
+const bwChat = P.sendChat;
+P.sendChat = function(msg){
+  bwChat.apply(this, arguments);
+  if(!BWS || BWS.g !== this || !BWS.bots.length || String(msg).startsWith('/')) return;
+  bwReply(BWS, msg);
+};
+const bwList = P.updatePlayerListUI;
+P.updatePlayerListUI = function(){
+  if(!BWS || BWS.g !== this || BWS.kind !== 'match') return bwList.apply(this, arguments);
+  this._plSig = null; document.querySelector('#playerListPanel h4').textContent = 'TEAMS';
+  $('playerListBody').innerHTML = BWS.teams.map((t, i) => `<div class="plEntry"><span class="plName"><span class="plDot" style="background:${t.color}"></span>${t.name}${i ? '' : ' (you)'}</span><span class="plPos">${BWS.beds[i] ? '✔ bed' : BWS.alive[i] || 'X'}</span></div>`).join('');
+};
+addEventListener('keydown', e => { const i = ['KeyJ', 'KeyK', 'KeyL', 'KeyH'].indexOf(e.code); if(!e.repeat && i >= 0) bwBuy(i); if(!e.repeat && e.code === 'KeyF') bwHit(); if(!e.repeat && e.code === 'KeyG' && !/INPUT|TEXTAREA/.test(e.target.tagName)) bwThrow(); }, true);
+addEventListener('mousedown', e => { if(e.button === 0 && document.pointerLockElement) bwHit(); }, true);
+
 window.__bb = { BBG, BB_CFG, BB_PLOTS, BB_THEMES, bbJudge, bbJudgeDetail, bbMakePlan, bbRank };   // console access: __bb.BBG.m is the running match
 
 })();
@@ -26226,332 +26841,6 @@ function sbOpen(g, bx, by, bz){
     return base.apply(this, arguments);
   };
 }
-</script>
-<script>
-(()=>{
-const TEAMS=[{n:'Red',id:32,c:0xb5352f,d:[1,0]},{n:'Blue',id:33,c:0x3a5fc9,d:[-1,0]},{n:'Yellow',id:34,c:0xe8d23a,d:[0,1]},{n:'Green',id:35,c:0x4f9a3f,d:[0,-1]}];
-const FLOOR=31, SIZE={Solos:1,Duos:2,Squads:4};
-const MAPS={Classic:{gap:26,r:5,mid:6},Islets:{gap:22,r:4,mid:3,islets:true},Fortress:{gap:32,r:6,mid:8,walls:true}};
-let S=null;
-const el=(t,css,txt,p=document.body)=>{const e=document.createElement(t);e.style.cssText=css;e.textContent=txt||'';p.appendChild(e);return e;};
-const box='position:fixed;z-index:99999;background:#1c2233;color:#fff;font:14px sans-serif;padding:8px;border:2px solid #fff;';
-const menu=el('div',box+'top:8px;left:50%;transform:translateX(-50%);display:none');
-el('b','margin-right:8px','Bedwars lobby',menu);
-const chosen={mode:'Solos',map:'Classic'};
-const note=el('span','margin-right:8px','Step on a queue pad',menu);
-const picks=el('span','display:none','',menu);
-for(const k in MAPS) el('button','margin-right:4px',k,picks).onclick=e=>{ e.target.blur(); chosen.map=k; note.textContent=k+' is below the glass'; wipe(MAX_Y-24,MAX_Y-19); drawMap(MAPS[k],MAX_Y-24); };
-el('button','margin-left:6px','Back to Mineplex',menu).onclick=()=>{ stop('Match left.'); bwTravel(gameInstance,()=>joinRoom(MINEPLEX.sid)); };
-const PADS=[{mode:'Solos',x:-9,id:32},{mode:'Duos',x:0,id:33},{mode:'Squads',x:9,id:34}];
-// party: the leader's game is the authority for bots and beds; guests mirror it
-const N={host:PLAYER_ID,members:{},people:{},invites:{},av:{},state:null,seq:0,subs:[]};
-const db=()=>typeof fbDB!=='undefined'&&fbDB&&fbUID?fbDB:null;
-const P=p=>db().ref('bwParty/'+N.host+(p?'/'+p:''));
-const fail=e=>{ console.warn(e); say('Party sync refused: publish the new database rules.'); };
-const ui=el('div',box+'top:56px;right:8px;display:none;max-width:240px');
-function paint(){
-  ui.textContent=''; const b=(t,f)=>{el('button','display:block;margin:2px',t,ui).onclick=f;};
-  el('div','',"Party: "+(Object.values(N.members).join(', ')||'just you'),ui);
-  if(N.host===PLAYER_ID) for(const f in N.people) if(f!==PLAYER_ID&&!N.members[f]) b('Invite '+N.people[f].name,()=>invite(f));
-  for(const f in N.invites) b('Join '+N.invites[f].name,()=>join(f));
-  if(Object.keys(N.members).length>1) b('Leave party',()=>party(PLAYER_ID));
-}
-function watch(ref,f){ ref.on('value',s=>f(s.val()),fail); N.subs.push(ref); }
-function party(host){
-  N.subs.splice(0).forEach(x=>x.off());
-  if(N.host!==PLAYER_ID) P('members/'+PLAYER_ID).remove().catch(fail); else if(host!==PLAYER_ID) P('members').remove().catch(fail);
-  if(S) stop('Party changed.');
-  N.host=host; N.members={}; N.state=null; N.seq=0;
-  watch(P('members'),v=>{ N.members=v||{}; paint(); if(N.host!==PLAYER_ID&&!N.members[PLAYER_ID]) party(PLAYER_ID); });
-  if(host!==PLAYER_ID) watch(P('state'),v=>{ N.state=v;
-    if(v&&v.seq!==N.seq&&!v.end){ N.seq=v.seq; if(Date.now()-v.seq<20000){ chosen.mode=v.mode; chosen.map=v.map; clearSigns(); start(true); } }
-    if(v&&v.end&&S&&S.seq===v.seq) stop(v.end); });
-  paint();
-}
-async function invite(f){
-  try{ await P('members/'+PLAYER_ID).set(PLAYER_NAME); P('members/'+PLAYER_ID).onDisconnect().remove();
-    await db().ref('bwInvites/'+f+'/'+PLAYER_ID).set({name:PLAYER_NAME}); say('Invite sent.'); }catch(e){ fail(e); }
-}
-async function join(h){
-  try{ const me=db().ref('bwParty/'+h+'/members/'+PLAYER_ID); await me.set(PLAYER_NAME); me.onDisconnect().remove(); party(h);
-    await db().ref('bwInvites/'+PLAYER_ID+'/'+h).remove(); delete N.invites[h]; paint(); }catch(e){ fail(e); }
-}
-let online=false;
-function lobbyNet(g){
-  if(!db()) return;
-  const me=db().ref('bwLobby/'+PLAYER_ID);
-  if(!online){ online=true; me.onDisconnect().remove();
-    db().ref('bwLobby').on('value',s=>{ N.people=s.val()||{}; paint(); },fail);
-    db().ref('bwInvites/'+PLAYER_ID).on('value',s=>{ N.invites=s.val()||{}; paint(); },fail);
-    party(PLAYER_ID); }
-  me.set({name:PLAYER_NAME,x:g.pos.x,y:g.pos.y,z:g.pos.z}).catch(fail);
-}
-function show(id,p,color){ // other players as blocky avatars
-  let a=N.av[id];
-  if(a&&a.parent!==gameInstance.scene) a=null;
-  if(!a) a=N.av[id]=avatar(color);
-  a.visible=!!p; if(p) a.position.set(p.x,p.y-(p.eye||0),p.z);
-}
-function hideAv(){ for(const k in N.av){ const a=N.av[k]; a.parent&&a.parent.remove(a); } N.av={}; }
-function netBegin(){
-  if(S.ps<2) return;
-  const m=S, w=gameInstance.world, prev=w.blockHook; let applying=false;
-  w.blockHook=(x,y,z,p,id)=>{ if(prev) prev(x,y,z,p,id); if(S===m&&!applying) P('blocks/'+x+'_'+y+'_'+z).set(id).catch(fail); };
-  const apply=s=>{ if(S!==m) return; applying=true; set(...s.key.split('_').map(Number),s.val()); applying=false; };
-  const blocks=P('blocks'); blocks.on('child_added',apply,fail); blocks.on('child_changed',apply);
-  const guests=P('guests');
-  if(!m.guest) guests.on('value',s=>{ m.others=s.val()||{}; },fail);
-  else P('guests/'+PLAYER_ID).onDisconnect().remove();
-  m.off=()=>{ blocks.off(); guests.off(); w.blockHook=prev; };
-}
-function netTick(dt){
-  const m=S, g=gameInstance; if(m.ps<2) return;
-  m.send-=dt; if(m.send>0) return; m.send=0.12;
-  const me={x:g.pos.x,y:g.pos.y,z:g.pos.z,out:!!(m.out||m.dead)};
-  if(m.guest){ P('guests/'+PLAYER_ID).update(me).catch(fail); return; }
-  P('state').set({seq:m.seq,mode:chosen.mode,map:chosen.map,ps:m.ps,beds:m.beds,txt:info.textContent,dmg:m.dealt,host:me,
-    bots:m.bots.map(b=>[+b.p.x.toFixed(2),+b.p.y.toFixed(2),+b.p.z.toFixed(2),b.out?0:1])}).catch(fail);
-  for(const f in m.others) show(f,m.others[f],TEAMS[0].c);
-}
-function mirror(){
-  const v=N.state, m=S; if(!v||v.seq!==m.seq||v.end) return;
-  m.beds=v.beds; info.textContent=`Iron: ${Math.floor(m.iron)}\n`+String(v.txt||'').split('\n').slice(1).join('\n');
-  (v.bots||[]).forEach((a,i)=>{ const b=m.bots[i]; if(!b) return; b.p.set(a[0],a[1],a[2]); b.out=!a[3]; b.mesh.visible=!!a[3]; });
-  show(N.host,v.host,TEAMS[0].c);
-  const d=(v.dmg&&v.dmg[PLAYER_ID])||0; if(d>m.took){ gameInstance.damage(d-m.took,'Slain by a bot'); m.took=d; }
-}
-let L=null;
-function sign(text,x,y,z){
-  const c=document.createElement('canvas'); c.width=256; c.height=64;
-  const k=c.getContext('2d'); k.fillStyle='#1c2233'; k.fillRect(0,0,256,64); k.fillStyle='#fff'; k.font='bold 36px sans-serif'; k.textAlign='center'; k.fillText(text,128,45);
-  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)})); s.position.set(x,y,z); s.scale.set(5,1.25,1);
-  gameInstance.scene.add(s); L.signs.push(s);
-}
-function clearSigns(){ if(L) L.signs.splice(0).forEach(s=>{ s.parent&&s.parent.remove(s); s.material.map.dispose(); s.material.dispose(); }); }
-const toSpawn=Y=>{ const g=gameInstance; g.pos.set(0.5,Y+1.1,8.5); g.vel.set(0,0,0); g._fallPeakY=null; };
-function buildLobby(Y){
-  const LY=Y+16; wipe(Y,LY+6);
-  drawMap(MAPS[chosen.map],Y);
-  for(let x=-30;x<=30;x++)for(let z=-30;z<=30;z++){ set(x,LY,z,9); if(Math.abs(x)===30||Math.abs(z)===30) set(x,LY+1,z,9); }
-  for(const p of PADS){ for(let x=-2;x<=2;x++)for(let z=-6;z<=-2;z++) set(p.x+x,LY,z,p.id); sign(p.mode.toUpperCase(),p.x+0.5,LY+4,-4); }
-}
-setInterval(()=>{
-  const g=gameInstance;
-  const here=g&&!ONLINE_MODE&&String(WORLD_ID).startsWith('bedwars_')&&document.getElementById('menuScreen').style.display==='none';
-  menu.style.display=here&&!S?'block':'none';
-  if(!here){ ui.style.display='none'; if(online){ db().ref('bwLobby/'+PLAYER_ID).remove().catch(fail); } if(S) stop('Match left.'); L=null; return; }
-  if(S){ ui.style.display='none'; if(online&&L&&L.built) db().ref('bwLobby/'+PLAYER_ID).remove().catch(fail); if(L) L.built=false; return; }
-  const Y=MAX_Y-8;
-  if(!L||L.g!==g) L={g,signs:[],built:false,wait:10,pad:null};
-  if(!L.built){
-    toSpawn(Y); note.textContent='Loading lobby...'; picks.style.display='none';
-    if(--L.wait>0) return;
-    buildLobby(Y-16); toSpawn(Y); L.built=true; L.wait=10; L.pad=null; note.textContent='Step on a queue pad'; return;
-  }
-  g.hunger=g.maxHunger||20; unstick();
-  lobbyNet(g); ui.style.display='block';
-  if(db()) for(const f in N.people) if(f!==PLAYER_ID) show(f,N.people[f],0x8888ff);
-  if(g.pos.y<Y-6) return toSpawn(Y);
-  const pad=PADS.find(p=>Math.abs(g.pos.x-p.x-0.5)<2.5&&Math.abs(g.pos.z+3.5)<2.5&&g.pos.y<Y+4)||null;
-  if(pad&&pad!==L.pad&&N.host===PLAYER_ID){ chosen.mode=pad.mode; note.textContent=pad.mode+': pick a map'; picks.style.display='inline'; document.exitPointerLock(); }
-  L.pad=pad;
-},300);
-// vfTravel is private to the game's closure; VF_TRAVEL is the shared hand-off it uses
-function bwTravel(g,next){
-  if(g._travelling||g._quitting) return;
-  g._travelling=true; VF_TRAVEL={game:g,next}; g.saveAndQuit();
-}
-// vfTravel is private to the game's closure; VF_TRAVEL is the shared hand-off it uses
-function bwTravel(g,next){
-  if(g._travelling||g._quitting) return;
-  g._travelling=true; VF_TRAVEL={game:g,next}; g.saveAndQuit();
-}
-// vfTravel is private to the game's closure; VF_TRAVEL is the shared hand-off it uses
-function bwTravel(g,next){
-  if(g._travelling||g._quitting) return;
-  g._travelling=true; VF_TRAVEL={game:g,next}; g.saveAndQuit();
-}
-// vfTravel is private to the game's closure; VF_TRAVEL is the shared hand-off it uses
-function bwTravel(g,next){
-  if(g._travelling||g._quitting) return;
-  g._travelling=true; VF_TRAVEL={game:g,next}; g.saveAndQuit();
-}
-// vfTravel is private to the game's closure; VF_TRAVEL is the shared hand-off it uses
-function bwTravel(g,next){
-  if(g._travelling||g._quitting) return;
-  g._travelling=true; VF_TRAVEL={game:g,next}; g.saveAndQuit();
-}
-window.enterBedwars=g=>{
-  if(g._bwLatch) return; g._bwLatch=true; g.showCenterMsg('Starting Bedwars...',4000);
-  bwTravel(g,async()=>{ await WorldStore.ready;
-    startLoadedWorld({ worldId:'bedwars_'+PLAYER_ID, worldName:'Bedwars', seed:1, mode:'survival', worldType:'flat', name:PLAYER_NAME, palette:PLAYER_PALETTE,
-      pos:{x:0.5,y:8,z:0.5}, yaw:0, pitch:0, hotbar:[0,0,0,0,0,0,0,0,0], selectedBlock:0, inventoryCounts:{}, blockDiffs:{}, carvings:{}, savedAt:Date.now() });
-  });
-};
-el('button','margin-right:4px','Play',picks).onclick=e=>{ e.target.blur(); picks.style.display='none'; clearSigns(); start(); };
-const hud=el('div',box+'top:56px;left:8px;display:none');
-const info=el('div','white-space:pre','',hud);
-const btn=(t,f)=>{el('button','margin:2px',t,hud).onclick=e=>{e.target.blur();f();};};
-const say=t=>gameInstance._say(t);
-const set=(x,y,z,id)=>gameInstance.world.setBlock(x,y,z,id);
-const get=(x,y,z)=>gameInstance.world.getBlock(x,y,z);
-const disc=(cx,cz,r,y)=>{for(let x=-r;x<=r;x++)for(let z=-r;z<=r;z++)set(cx+x,y,cz+z,FLOOR);};
-
-function buy(cost,fn){ if(!S||S.iron<cost) return; S.iron-=cost; fn(); }
-const wool=()=>buy(4,()=>gameInstance._giveItem(TEAMS[0].id,16));
-const sharp=()=>buy(12,()=>S.dmg+=3);
-const armor=()=>buy(16,()=>S.armor=Math.min(0.6,S.armor+0.2));
-btn('J: 16 wool (4)',wool); btn('K: sharper (12)',sharp); btn('L: armor (16)',armor); btn('F: hit',()=>hit()); btn('Back to lobby',()=>stop('Match left.'));
-
-function start(guest){
-  const g=gameInstance;
-  if(!g||ONLINE_MODE||WORLD_TYPE!=='flat'||GAME_MODE!=='survival'){ alert('Step on the Bedwars pad in Mineplex first.'); return; }
-  if(S) stop('Restarting.');
-  const ps=guest===true?N.state.ps:Math.max(1,Object.keys(N.members).length);
-  if(ps>SIZE[chosen.mode]){ say('Party is too big for '+chosen.mode+'.'); return; }
-  const m=MAPS[chosen.map], Y=MAX_Y-24, damage=g.damage;
-  S={ps,guest:guest===true,seq:guest===true?N.state.seq:Date.now(),others:{},dealt:{},took:0,send:0,m,Y,iron:8,dmg:6,armor:0,t:0,ready:false,bots:[],beds:[true,true,true,true],dead:0,hitCd:0,damage};
-  g.pos.set(0.5,Y+3,0.5); g.vel.set(0,0,0);
-  g.hotbar=g.hotbar.map(()=>0); g.inventoryCounts={}; g.updateHotbarUI();
-  g.damage=function(a,cause){
-    if(!S||this.dead) return damage.call(this,a,cause);
-    a*=1-S.armor;
-    if(a>=this.health) return down();
-    return damage.call(this,a,cause);
-  };
-  hud.style.display='block';
-  say('Loading the arena...'); hideAv();
-  if(ps>1&&!S.guest){ P('blocks').remove().catch(fail); P('guests').remove().catch(fail); P('state').set({seq:S.seq,mode:chosen.mode,map:chosen.map,ps}).catch(fail); }
-  const match=S; setTimeout(()=>{ if(S===match) build(); },3000);
-  S.last=performance.now(); requestAnimationFrame(loop);
-}
-const wipe=(y0,y1)=>{ for(let x=-45;x<=45;x++)for(let z=-45;z<=45;z++)for(let y=y0;y<=y1;y++) if(get(x,y,z)) set(x,y,z,0); };
-function drawMap(m,Y){
-  disc(0,0,m.mid,Y);
-  if(m.islets) for(const [a,b] of [[1,1],[1,-1],[-1,1],[-1,-1]]) disc(a*12,b*12,2,Y);
-  TEAMS.forEach(t=>{
-    const cx=t.d[0]*m.gap, cz=t.d[1]*m.gap; disc(cx,cz,m.r,Y);
-    t.bed=[[cx,Y+1,cz],[cx+Math.abs(t.d[1]),Y+1,cz+Math.abs(t.d[0])]];
-    t.bed.forEach(p=>set(...p,t.id));
-    t.spawn=[cx-t.d[0]*3+0.5,Y+1,cz-t.d[1]*3+0.5];
-    if(m.walls) for(let k=-3;k<=3;k++) for(let y=1;y<=2;y++) set(cx-t.d[0]*4+t.d[1]*k,Y+y,cz-t.d[1]*4+t.d[0]*k,t.id);
-  });
-}
-function unstick(){ const p=gameInstance.pos, x=Math.floor(p.x), z=Math.floor(p.z);
-  for(let n=0;n<8&&(get(x,Math.floor(p.y+0.05),z)||get(x,Math.floor(p.y+1.6),z));n++) p.y=Math.floor(p.y)+1.05; }
-function build(){
-  const {m,Y}=S, n=SIZE[chosen.mode];
-  for(let x=-45;x<=45;x++)for(let z=-45;z<=45;z++)for(let y=Y;y<=Y+22;y++) if(get(x,y,z)) set(x,y,z,0);
-  drawMap(m,Y);
-  TEAMS.forEach((t,i)=>{
-    for(let j=i?0:S.ps;j<n;j++) S.bots.push(makeBot(i,j));
-  });
-  home(); gameInstance._giveItem(TEAMS[0].id,32); S.ready=true; netBegin();
-  say('You are Red. Protect your bed, break the others!');
-}
-function makeBot(team,j){
-  const mesh=avatar(TEAMS[team].c);
-  const b={team,j,mesh,p:mesh.position}; revive(b); return b;
-}
-function avatar(c){
-  const mesh=new THREE.Group(), mat=new THREE.MeshLambertMaterial({color:c});
-  const body=new THREE.Mesh(new THREE.BoxGeometry(0.6,1.2,0.4),mat); body.position.y=0.6;
-  const head=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.5),new THREE.MeshLambertMaterial({color:0xf1c7a5})); head.position.y=1.45;
-  mesh.add(body,head); gameInstance.scene.add(mesh); return mesh;
-}
-function revive(b){
-  const s=TEAMS[b.team].spawn; b.p.set(s[0]+(b.j%2),s[1],s[2]+(b.j>>1));
-  Object.assign(b,{hp:20,out:false,wait:0,cd:1,kx:0,kz:0,kt:0,chew:0,vy:0}); b.mesh.visible=true;
-}
-function kill(b){ b.mesh.visible=false; b.out=true; b.wait=S.beds[b.team]?5:Infinity; }
-function home(){ const g=gameInstance; g.pos.set(TEAMS[0].spawn[0],S.Y+2.5,TEAMS[0].spawn[2]); g.vel.set(0,0,0); g._fallPeakY=null; }
-function down(){
-  if(S.dead) return;
-  if(!S.beds[0]){ if(S.ps<2) return stop('Final death. You lose.'); S.out=true; say('Final death. Spectating.'); return home(); }
-  S.dead=4; gameInstance.health=gameInstance.maxHealth; gameInstance.updateHealthUI(); home(); say('You died! Respawning...');
-}
-function hit(){
-  if(!S||!S.ready||S.dead||S.out||S.hitCd>0) return;
-  const {origin,dir}=gameInstance.getLookRay(); S.hitCd=0.45;
-  for(const b of S.bots){
-    if(b.out||!b.team) continue;
-    const v=b.p.clone(); v.y+=1; v.sub(origin);
-    const d=v.dot(dir);
-    if(d<0||d>4||v.addScaledVector(dir,-d).length()>0.8) continue;
-    if(S.guest){ P('guests/'+PLAYER_ID+'/hits').push({i:S.bots.indexOf(b),d:S.dmg}).catch(fail); return; }
-    b.hp-=S.dmg; b.kx=dir.x*9; b.kz=dir.z*9; b.kt=0.25;
-    if(b.hp<=0){ kill(b); S.iron+=4; }
-    return;
-  }
-}
-function think(b,dt){
-  if(b.out){ b.wait-=dt; if(b.wait<=0) revive(b); return; }
-  const Y=S.Y;
-  if(b.vy<0||b.p.y<Y+1){ b.vy-=20*dt; b.p.y+=b.vy*dt; if(b.p.y<Y-8) kill(b); return; }
-  if(b.kt>0){ b.kt-=dt; b.p.x+=b.kx*dt; b.p.z+=b.kz*dt;
-    if(b.kt<=0&&!get(Math.floor(b.p.x),Y,Math.floor(b.p.z))) b.vy=-0.1; return; }
-  b.cd-=dt;
-  const me=gameInstance.pos;
-  let foe=null, best=7;
-  for(const o of S.bots) if(!o.out&&o.team!==b.team){ const d=o.p.distanceTo(b.p); if(d<best){best=d;foe=o;} }
-  if(b.team&&!S.dead&&!S.out&&me.distanceTo(b.p)<best){ best=me.distanceTo(b.p); foe='me'; }
-  if(b.team) for(const f in S.others){ const o=S.others[f]; if(o.out) continue; const d=Math.hypot(o.x-b.p.x,o.z-b.p.z); if(d<best){ best=d; foe={fid:f,p:o}; } }
-  let goal=foe==='me'?me:foe&&foe.p;
-  const live=[0,1,2,3].filter(i=>i!==b.team&&S.beds[i]);
-  if(!goal){
-    if(S.t<30) return;                          // grace period before bots push out
-    if(live.length){ const bed=TEAMS[live[(b.team+b.j)%live.length]].bed[0]; goal={x:bed[0]+0.5,z:bed[2]+0.5,i:TEAMS.findIndex(t=>t.bed[0]===bed)}; }
-    else { const o=S.bots.find(o=>!o.out&&o.team!==b.team); goal=o?o.p:b.team?me:null; }
-    if(!goal) return;
-  }
-  const dx=goal.x-b.p.x, dz=goal.z-b.p.z, d=Math.hypot(dx,dz);
-  b.mesh.rotation.y=Math.atan2(dx,dz);
-  if(d>1.6){
-    b.p.x+=dx/d*2.6*dt; b.p.z+=dz/d*2.6*dt;
-    const x=Math.floor(b.p.x), z=Math.floor(b.p.z); if(!get(x,Y,z)) set(x,Y,z,TEAMS[b.team].id);
-  } else if(foe){
-    if(b.cd>0) return; b.cd=1;
-    if(foe==='me') gameInstance.damage(3,'Slain by a bot');
-    else if(foe.fid) S.dealt[foe.fid]=(S.dealt[foe.fid]||0)+3;
-    else { foe.hp-=4; if(foe.hp<=0) kill(foe); }
-  } else if(goal.i!==undefined){
-    b.chew+=dt; if(b.chew>4){ S.beds[goal.i]=false; TEAMS[goal.i].bed.forEach(p=>set(...p,0)); say(TEAMS[goal.i].n+' bed destroyed!'); b.chew=0; }
-  }
-}
-function loop(now){
-  if(!S) return;
-  const dt=Math.min(0.05,(now-S.last)/1000); S.last=now;
-  const g=gameInstance;
-  if(S.ready&&document.getElementById('menuScreen').style.display==='none'){
-    S.t+=dt; S.hitCd-=dt; S.iron+=dt; g.hunger=g.maxHunger||20;
-    if(S.out){ home(); g.pos.y=S.Y+12; }
-    else if(S.dead){ S.dead=Math.max(0,S.dead-dt); home(); }
-    else if(g.pos.y<S.Y-7) down();
-    if(!S) return;
-    netTick(dt);
-    if(S.guest){ mirror(); return requestAnimationFrame(loop); }
-    for(const f in S.others){ const hs=S.others[f].hits||{}; S.seen=S.seen||{}; for(const k in hs) if(!S.seen[k]){ S.seen[k]=1; const b=S.bots[hs[k].i]; if(b&&!b.out&&(b.hp-=hs[k].d)<=0) kill(b); } }
-    TEAMS.forEach((t,i)=>{ if(S.beds[i]&&t.bed.some(p=>get(...p)!==t.id)){
-      if(i===0) t.bed.forEach(p=>set(...p,t.id));
-      else { S.beds[i]=false; say(t.n+' bed destroyed!'); } } });
-    for(const b of S.bots){ think(b,dt); if(!S) return; }
-    const alive=TEAMS.map((t,i)=>S.beds[i]||S.bots.some(b=>b.team===i&&!b.out)||(!i&&(!S.out||Object.values(S.others).some(o=>!o.out))));
-    if(alive.filter(Boolean).length===1) return stop(alive[0]?'VICTORY! Red wins.':'Your team was eliminated.');
-    info.textContent=`Iron: ${Math.floor(S.iron)}\n`+TEAMS.map((t,i)=>`${t.n}: ${S.beds[i]?'bed':'no bed'}, ${S.bots.filter(b=>b.team===i&&!b.out).length+(i?0:1)} alive`).join('\n');
-  }
-  if(!S.ready){ g.pos.set(0.5,S.Y+3,0.5); g.vel.set(0,0,0); g._fallPeakY=null; }
-  requestAnimationFrame(loop);
-}
-function stop(msg){
-  if(!S) return;
-  if(S.ps>1&&!S.guest) P('state').update({end:msg}).catch(fail);
-  if(S.off) S.off(); hideAv();
-  S.bots.forEach(b=>gameInstance.scene.remove(b.mesh));
-  gameInstance.damage=S.damage; S=null; hud.style.display='none'; say(msg);
-}
-addEventListener('keydown',e=>{ if(!S||e.repeat) return; ({KeyJ:wool,KeyK:sharp,KeyL:armor,KeyF:hit})[e.code]?.(); },true);
-addEventListener('mousedown',e=>{ if(S&&e.button===0){ if(document.pointerLockElement) hit(); } },true);
-})();
 </script>
 </body>
 </html>
