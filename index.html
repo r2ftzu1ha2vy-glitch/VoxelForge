@@ -24732,11 +24732,11 @@ function bwPut(uid, name, p, yaw, held, model, palette, swing){
   const r = BWS.g.otherPlayers.get(uid); if(r) r.sprint = !!p.sprint;
 }
 function bwSay(name, lines, chance = 0.6){
-  const S = BWS; if(!S || !S.q || S.q.length > 3 || Math.random() > chance || S.bots.some(b => b.name === name && b.team)) return;   // other teams' chat is private
+  const S = BWS; if(!S || !S.q || (chance < 1 && S.q.length > 3) || Math.random() > chance || S.bots.some(b => b.name === name && b.team)) return;   // other teams' chat is private
   const msg = lines[Math.floor(Math.random() * lines.length)];
-  if(S.said.includes(msg)) return;
+  if(chance < 1 && S.said.includes(msg)) return;
   S.said.push(msg); if(S.said.length > 8) S.said.shift();
-  const at = performance.now() + 700 + msg.length * 130 + Math.random() * 1200, i = 1 + Math.floor(Math.random() * (msg.length - 2));
+  const at = performance.now() + 200 + msg.length * 30 + Math.random() * 300, i = 1 + Math.floor(Math.random() * (msg.length - 2));
   if(msg.length > 6 && Math.random() < 0.09){
     S.q.push({ name, msg: msg.slice(0, i) + msg[i + 1] + msg[i] + msg.slice(i + 2), at });
     if(Math.random() < 0.5) S.q.push({ name, msg: '*' + msg, at: at + 1400 });
@@ -24757,16 +24757,16 @@ const BW_TALK = [   // [pattern, replies, order given to teammates]
   [/./, ['lol', 'fr', 'true', 'wdym', 'one sec', 'ok']],
 ];
 const REWIND_KEYS = [   // one sk-rewind- key per team, same order as BW_TEAMS; you play on the first
-  '',
-  '',
-  '',
-  '',
+  'sk-rewind-26fec03e0930ffa7cb86ccd83d1ee223',
+  'sk-rewind-c6a82d1418544086b2da67ac6ec01788',
+  'sk-rewind-8ed70138b8131fe006495384a4243bb4',
+  'sk-rewind-41efb95ebea531c6dc263b25403a7974',
 ];
 const BW_AI = { url: 'https://api.rewind.ai/v1/chat/completions/',  model: 'qwen/qwen-2.5-7b-instruct', busy: false, log: [] };
 async function bwAsk(S, b, text, again = true){
-  BW_AI.busy = true; const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 8000);
+  BW_AI.busy = true; const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 4000);
   try {
-    const r = await fetch(BW_AI.url, { method: 'POST', signal: stop.signal, headers: { Authorization: 'Bearer ' + REWIND_KEYS[b.team], 'Content-Type': 'application/json' },
+    const r = await fetch(BW_AI.url, { method: 'POST', signal: stop.signal, headers: { Authorization: 'Bearer ' + REWIND_KEYS[BW_CANON.findIndex(t => t[0] === BW_TEAMS[0][0])], 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: BW_AI.model, stream: false, max_tokens: 60, messages: [
         { role: 'system', content: 'You are ' + b.name + ', an AI bot in a Bedwars match on ' + BW_PICK.map + ', ' + (b.team ? 'playing against the user' : 'the user\'s teammate') + '. Reply like a casual gamer in chat: one short lowercase line, under 12 words, family friendly. If asked, say you are an AI.' },
         ...BW_AI.log.slice(-6), { role: 'user', content: text }] }) });
@@ -24777,24 +24777,35 @@ async function bwAsk(S, b, text, again = true){
     if(BWS !== S) return;
     S.g.addChatLine(b.name, reply, false);
     const other = S.bots.find(o => o !== b && o.team === b.team && !o.out);
-    if(again && other && Math.random() < 0.4) setTimeout(() => { if(BWS === S && !BW_AI.busy) bwAsk(S, other, 'your teammate ' + b.name + ' just said: ' + reply, false); }, 1200);
+    if(again && other && Math.random() < 0.4) setTimeout(() => { if(BWS === S && !BW_AI.busy) bwAsk(S, other, 'your teammate ' + b.name + ' just said: ' + reply, false); }, 500);
   } catch(err){ if(BWS === S){ S.g.addChatLine('Rewind', 'chat failed: ' + err.message, false); bwSay(b.name, ['lol', 'one sec', 'wdym'], 1); } }
   finally { clearTimeout(timer); BW_AI.busy = false; }
 }
+function bwParse(text, colors, names){   // one entry per clause: who it is about, what to do, which colour
+  return String(text).toLowerCase().replace(/’/g, "'").split(/\bwhile\b|\bwhilst\b|\bbut\b|\band\b|\bthen\b|[,.;!]|(?=\b(?:you|u|he|she)\b)/).map(c => c.trim()).filter(Boolean).map(c => {
+    const name = names.find(n => c.includes(n)), color = colors.find(k => new RegExp('\\b' + k + '\\b').test(c));
+    const self = !name && /^(?:ok |so )?(?:i|im|i'm|ill|i'll|ima|imma|me)\b/.test(c);
+    const order = /\b(help|come|inc|incoming|follow)\b/.test(c) ? 'help' : /\b(def|defend|protect|cover|stay)\b/.test(c) ? 'def' : color || /\b(rush\w*|attack\w*|go|goes|push\w*|bridge|path)\b/.test(c) ? 'rush' : null;
+    return { self, name, color, order, all: /\b(all|everyone|guys|we|yall)\b/.test(c) };
+  });
+}
 function bwReply(S, text){
-  const m = String(text).toLowerCase().trim(), [, lines, order] = BW_TALK.find(t => t[0].test(m));
-  const mates = S.bots.filter(b => !b.team && !b.out && !b.human), named = mates.find(b => m.includes(b.name.slice(5).toLowerCase()));
-  const ti = BW_TEAMS.findIndex((t, i) => i && m.includes(t[0].toLowerCase()));
-  if(order === 'rush' || (ti > 0 && order !== 'help' && order !== 'def')){
-    const who = named ? [named] : mates; if(!who.length) return;
-    if(ti > 0 && !S.beds[ti]){ bwSay(who[0].name, [BW_TEAMS[ti][0].toLowerCase() + ' bed is already gone'], 1); return; }
-    for(const b of who){ b.order = 'rush'; b.orderT = S.t + 120; if(ti > 0) b.target = ti; }
-    bwSay(who[0].name, ti > 0 ? ['ok rushing ' + BW_TEAMS[ti][0].toLowerCase()] : lines, 1); return;
+  const m = String(text).toLowerCase(), mates = S.bots.filter(b => !b.team && !b.out && !b.human); if(!mates.length) return;
+  const colors = BW_TEAMS.slice(1).map(t => t[0].toLowerCase()), names = mates.map(b => b.name.slice(5).toLowerCase());
+  const parts = bwParse(m, colors, names), jobs = parts.filter(p => p.order && !p.self);
+  for(const p of jobs){
+    const who = p.name ? [mates[names.indexOf(p.name)]] : p.all || /\byou (all|guys)\b/.test(m) ? mates : jobs.length > 1 ? [mates[jobs.indexOf(p) % mates.length]] : mates;
+    const ti = p.color ? colors.indexOf(p.color) + 1 : 0;
+    if(p.order === 'rush' && ti && !S.beds[ti]){ bwSay(who[0].name, [p.color + ' bed is already gone'], 1); continue; }
+    for(const b of who){ b.order = p.order; b.orderT = S.t + (p.order === 'rush' ? 120 : 25); b.route = null; b.needT = null; if(ti && p.order === 'rush') b.target = ti; }
+    bwSay(who[0].name, p.order === 'help' ? ['omw'] : p.order === 'def' ? ['k ill def'] : ti ? ['ok ill take ' + p.color, 'on it, rushing ' + p.color] : ['ok rushing'], 1);
   }
-  if(order){ const who = named && !named.team ? [named] : mates; if(!who.length) return; for(const b of who){ b.order = order; b.orderT = S.t + 25; } bwSay(who[0].name, lines, 1); return; }
-  const b = named || mates[Math.floor(Math.random() * mates.length)];
-  if(!b) return;
-  if(REWIND_KEYS[b.team] && !BW_AI.busy) bwAsk(S, b, String(text).slice(0, 200)); else bwSay(b.name, lines, named ? 1 : 0.8);
+  BW_AI.log.push({ role: 'user', content: String(text).slice(0, 200) }); BW_AI.log = BW_AI.log.slice(-8);
+  if(jobs.length) return;
+  if(parts.some(p => p.self && p.color)){ bwSay(mates[0].name, ['ok gl', 'k be careful', 'nice, go'], 1); return; }
+  const b = mates.find(o => m.includes(o.name.slice(5).toLowerCase())) || mates[Math.floor(Math.random() * mates.length)];
+  const [, lines] = BW_TALK.find(t => t[0].test(m.trim()));
+  if(REWIND_KEYS[BW_CANON.findIndex(t => t[0] === BW_TEAMS[0][0])] && !BW_AI.busy) bwAsk(S, b, String(text).slice(0, 200)); else bwSay(b.name, lines, 1);
 }
 function bwBuild(S){
   const w = S.g.world;
