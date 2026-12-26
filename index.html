@@ -24672,6 +24672,17 @@ function bwPlan(map){
     for(let h = 1; h <= 6; h++) for(const q of [-5, 5]) put(dx * m - dz * q, Y + h, dz * m + dx * q, h === 6 ? 196 : c.trim);
     for(let q = -5; q <= 5; q++) put(dx * m - dz * q, Y + 7, dz * m + dx * q, Math.abs(q) < 2 ? id : c.path);
   }
+  const far = Math.round(c.gap * 0.62);
+  for(const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]){   // corner shrines
+    const cx = sx * far, cz = sz * far; isle(cx, cz, 8, true, c.top);
+    for(const [px, pz] of [[5,0],[-5,0],[0,5],[0,-5]]){ for(let h = 1; h <= 5; h++) put(cx + px, Y + h, cz + pz, c.rock); put(cx + px, Y + 6, cz + pz, 196); }
+    for(let q = -5; q <= 5; q++){ put(cx + q, Y + 7, cz, c.trim); put(cx, Y + 7, cz + q, c.trim); }
+    for(let h = 9; h <= 13; h++){ const rr = 2 - Math.abs(h - 11); for(let x = -rr; x <= rr; x++) for(let z = -rr; z <= rr; z++) if(Math.abs(x) + Math.abs(z) <= rr) put(cx + x, Y + h, cz + z, c.leaf); }
+  }
+  for(let i = 0; i < 14; i++){ const a = i * Math.PI / 7 + 0.2, d = c.gap * (i % 2 ? 1.05 : 0.8), x = Math.round(Math.cos(a) * d), z = Math.round(Math.sin(a) * d), h = 14 + (i * 5) % 11;
+    if(Math.abs(x) < 20 || Math.abs(z) < 20) continue;
+    for(let q = -2; q <= 2; q++) for(let r = -2; r <= 2; r++){ const m = Math.abs(q) + Math.abs(r); if(m > 3) continue; put(x + q, Y + h, z + r, c.top); if(m < 2) put(x + q, Y + h - 1, z + r, c.rock); }
+    put(x, Y + h + 1, z, c.log); put(x, Y + h + 2, z, c.leaf); }
   for(const q of gens) put(q.x, Y, q.z, q.block);
   return { blocks, teams, gens };
 }
@@ -24868,6 +24879,51 @@ function bwFrame(now){
   }
 }
 requestAnimationFrame(bwFrame);
+function bwSplit(count, size){   // team index for each party slot
+  return Array.from({ length: count }, (_, i) => Math.floor(i / size));
+}
+const BW_PARTY = { code: null, slot: -1, members: {}, ref: null, msg: '' };
+function bwRedraw(){ if(BWS && BWS.kind === 'lobby') bwMenu(BWS); }
+async function bwPartyJoin(code, create){
+  try {
+    if(!fbDB && !initFirebase()) throw new Error('Firebase is not configured');
+    if(!fbAuth.currentUser) await fbAuth.signInAnonymously();
+    bwPartyLeave();
+    const uid = fbAuth.currentUser.uid, ref = fbDB.ref('bwParties/' + code + '/members');
+    const now = (await ref.once('value')).val() || {};
+    if(!create && !Object.keys(now).length) throw new Error('No party with that code');
+    for(let slot = 0; slot < 4; slot++){
+      const res = await ref.child(slot).transaction(v => v ? undefined : { uid, name: PLAYER_NAME.slice(0, 16) });
+      if(!res.committed) continue;
+      ref.child(slot).onDisconnect().remove();
+      Object.assign(BW_PARTY, { code, slot, ref, msg: '' });
+      ref.on('value', snap => { BW_PARTY.members = snap.val() || {}; bwRedraw(); });
+      return;
+    }
+    throw new Error('Party is full (4 max)');
+  } catch(e){ BW_PARTY.msg = e.message; bwRedraw(); }
+}
+function bwPartyLeave(){
+  const p = BW_PARTY; if(!p.ref) return;
+  p.ref.off(); p.ref.child(p.slot).onDisconnect().cancel(); p.ref.child(p.slot).remove();
+  Object.assign(p, { code: null, slot: -1, members: {}, ref: null });
+}
+function bwPartyUI(){
+  const box = el('div'), p = BW_PARTY, line = t => { const d = el('div'); d.textContent = t; box.append(d); };
+  if(!p.code){
+    const input = el('input'); input.placeholder = 'Party code'; input.maxLength = 6;
+    input.onkeydown = e => e.stopPropagation();
+    box.append(bwButton('Create party', () => bwPartyJoin(Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, 'X'), true)), input,
+      bwButton('Join party', () => { const c = input.value.trim().toUpperCase(); if(/^[A-Z0-9]{6}$/.test(c)) bwPartyJoin(c, false); }));
+  } else {
+    const list = Object.values(p.members), size = { SOLOS: 1, DUOS: 2, SQUADS: 4 }[BW_PICK.mode] || 2, teams = bwSplit(list.length, size);
+    line('Party ' + p.code + ' (' + list.length + '/4)');
+    list.forEach((m, i) => line(BW_TEAMS[teams[i]][0] + ': ' + m.name));
+    box.append(bwButton('Leave party', () => { bwPartyLeave(); bwRedraw(); }));
+  }
+  if(p.msg) line(p.msg);
+  return box;
+}
 function bwHome(S){ const s = S.teams[0].spawn; teleport(S.g, s.x + 0.5, BW.y + 1.2, s.z + 0.5); S.g.vel.set(0, 0, 0); S.g.yaw = Math.PI / 2; S.g._fallPeakY = null; }
 function bwDown(S){
   if(S.out || S.dead > 0) return;
@@ -25090,7 +25146,7 @@ function bwMenu(S){
   bwHud.replaceChildren();
   if(S.near) bwHud.append(bwButton(S.near === 'shop' ? 'Open shop' : 'Open upgrades', bwShop));
   if(S.over) bwHud.append(bwButton('Play again (' + BW_PICK.mode + ')', () => { BW_PICK = { mode: BW_PICK.mode, map: bwPickMap() }; bwGo(S.g, 'match'); }));
-  if(S.kind === 'lobby') bwHud.append(bwButton('Map: ' + BW_WANT, () => { const l = ['Random', ...Object.keys(BW_MAPS)]; BW_WANT = l[(l.indexOf(BW_WANT) + 1) % l.length]; bwMenu(S); }));
+  if(S.kind === 'lobby') bwHud.append(bwPartyUI());
   if(S.kind === 'match') bwHud.append(bwButton('Throw fireball (G)', bwThrow));
   if(S.kind === 'match') bwHud.append(bwButton('Back to Bedwars lobby', () => bwGo(S.g, 'lobby')));
   bwHud.append(bwButton('Back to Mineplex', () => vfTravel(S.g, () => joinRoom(MINEPLEX.sid))));
