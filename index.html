@@ -24783,7 +24783,7 @@ async function bwAsk(S, b, text, again = true){
 }
 function bwReply(S, text){
   const m = String(text).toLowerCase().trim(), [, lines, order] = BW_TALK.find(t => t[0].test(m));
-  const mates = S.bots.filter(b => !b.team && !b.out), named = mates.find(b => m.includes(b.name.slice(5).toLowerCase()));
+  const mates = S.bots.filter(b => !b.team && !b.out && !b.human), named = mates.find(b => m.includes(b.name.slice(5).toLowerCase()));
   const ti = BW_TEAMS.findIndex((t, i) => i && m.includes(t[0].toLowerCase()));
   if(order === 'rush' || (ti > 0 && order !== 'help' && order !== 'def')){
     const who = named ? [named] : mates; if(!who.length) return;
@@ -24812,13 +24812,13 @@ function bwBuild(S){
   for(const b of S.plan.blocks) w.setBlock(...b);
   for(const q of S.gens){ if(q.id === BW.gold) continue; const em = q.id === BW.emerald, t = makeHubSign({ text: em ? 'EMERALD' : q.id === BW.iron ? 'IRON + GOLD' : 'DIAMOND', sub: '', x: q.x + 0.5, dy: 3, z: q.z + 0.5, w: 4, color: em ? '#5dff8a' : '#6ff0ff' }); t.sp.position.set(q.x + 0.5, BW.y + 3.5, q.z + 0.5); S.g.scene.add(t.sp); }
   const size = BW.modes[BW_PICK.mode];
-  S.teams.forEach((t, ti) => { for(let j = ti ? 0 : 1; j < size; j++){
+  S.teams.forEach((t, ti) => { if(!S.guest) for(let j = bwHumans(S, t.id); j < size; j++){
     const n = S.bots.length;
     const b = { uid: 'bw_bot' + n, name: '[AI] ' + BW_NAMES[n], team: ti, builder: j === (ti ? 0 : 1), defend: j === 1 && size > 2, skill: 0.55 + Math.random() * 0.45, nerve: Math.random(), greedy: Math.random() < 0.35, seed: Math.random() * 40, model: Math.random() < 0.5 ? 'girl' : 'boy', palette: SKIN_PALETTES[Math.floor(Math.random() * SKIN_PALETTES.length)], gold: 0, dmg: 3 };
     bwRevive(S, b); S.bots.push(b);
   } });
   bwHome(S); bwKit(S);
-  S.g._say('Map: ' + BW_PICK.map + ' (' + BW_PICK.mode + '). You are Red. F or click to hit.');
+  S.g._say('Map: ' + BW_PICK.map + ' (' + BW_PICK.mode + '). You are ' + BW_TEAMS[0][0] + '. F or click to hit.');
 }
 function bwRevive(S, b){ const s = S.teams[b.team].mate; Object.assign(b, { x: s.x + 0.5, y: BW.y + 1, z: s.z + 0.5, vy: 0, vx: 0, vz: 0, kx: 0, kz: 0, pitch: 0, crouch: 0, flee: 0, grudge: null, dia: b.dia || 0, gold: 0, iron: 0, wool: 0, sword: 0, restock: true, wood: 0, stone: 0, dmg: 4, apples: 0, swing: b.swing || 0, hp: 20, out: false, wait: 0, cd: 1, idle: 0.5 + Math.random() * 2, chew: 0, yaw: b.yaw || 0, target: null, hop: 0, hopT: 0, act: 0, react: 0.4 }); }
 function bwKill(S, b){ b.out = true; b.wait = 5; if(b.tag) b.tag.visible = false; S.g._removeOtherPlayer(b.uid); bwSay(b.name, ['nooo', 'lag', 'gg', 'brb']); if(!S.beds[b.team]) S.g._say('FINAL KILL: ' + b.name); }
@@ -24879,50 +24879,120 @@ function bwFrame(now){
   }
 }
 requestAnimationFrame(bwFrame);
-function bwSplit(count, size){   // team index for each party slot
-  return Array.from({ length: count }, (_, i) => Math.floor(i / size));
-}
-const BW_PARTY = { code: null, slot: -1, members: {}, ref: null, msg: '' };
+function bwSplit(count, size){ return Array.from({ length: count }, (_, i) => Math.floor(i / size)); }
+const BW_CANON = BW_TEAMS.slice();
+const BW_PARTY = { host: null, data: null, invites: {}, match: 0, started: false, msg: '' };
 function bwRedraw(){ if(BWS && BWS.kind === 'lobby') bwMenu(BWS); }
-async function bwPartyJoin(code, create){
-  try {
-    if(!fbDB && !initFirebase()) throw new Error('Firebase is not configured');
-    if(!fbAuth.currentUser) await fbAuth.signInAnonymously();
-    bwPartyLeave();
-    const uid = fbAuth.currentUser.uid, ref = fbDB.ref('bwParties/' + code + '/members');
-    const now = (await ref.once('value')).val() || {};
-    if(!create && !Object.keys(now).length) throw new Error('No party with that code');
-    for(let slot = 0; slot < 4; slot++){
-      const res = await ref.child(slot).transaction(v => v ? undefined : { uid, name: PLAYER_NAME.slice(0, 16) });
-      if(!res.committed) continue;
-      ref.child(slot).onDisconnect().remove();
-      Object.assign(BW_PARTY, { code, slot, ref, msg: '' });
-      ref.on('value', snap => { BW_PARTY.members = snap.val() || {}; bwRedraw(); });
-      return;
-    }
-    throw new Error('Party is full (4 max)');
-  } catch(e){ BW_PARTY.msg = e.message; bwRedraw(); }
+const bwRef = path => fbDB.ref('bwParty/' + BW_PARTY.host + (path ? '/' + path : ''));
+const bwOrder = () => Object.keys((BW_PARTY.data && BW_PARTY.data.members) || {}).sort((a, b) => (b === BW_PARTY.host) - (a === BW_PARTY.host) || a.localeCompare(b));
+const bwColorOf = fid => BW_CANON[bwSplit(4, BW.modes[BW_PICK.mode])[Math.max(0, bwOrder().indexOf(fid))]][0];
+function bwOrient(){   // local team 0 is always "my team"; the world itself is identical for everyone
+  const mine = BW_PARTY.host ? bwColorOf(PLAYER_ID) : 'Red', own = BW_CANON.find(t => t[0] === mine);
+  BW_TEAMS.splice(0, 4, own, ...BW_CANON.filter(t => t !== own));
 }
-function bwPartyLeave(){
-  const p = BW_PARTY; if(!p.ref) return;
-  p.ref.off(); p.ref.child(p.slot).onDisconnect().cancel(); p.ref.child(p.slot).remove();
-  Object.assign(p, { code: null, slot: -1, members: {}, ref: null });
+function bwHumans(S, id){
+  const t = BW_CANON.find(c => c[1] === id)[0];
+  return BW_PARTY.host ? bwOrder().filter(f => bwColorOf(f) === t).length : (t === BW_TEAMS[0][0] ? 1 : 0);
+}
+async function bwSignIn(){
+  await FriendsNet.start();
+  if(BW_PARTY.listening) return;
+  BW_PARTY.listening = true;
+  fbDB.ref('bwInvites/' + PLAYER_ID).on('value', s => { BW_PARTY.invites = s.val() || {}; bwRedraw(); });
+}
+function bwWatch(host){
+  BW_PARTY.host = host; let first = true;
+  bwRef().on('value', s => {
+    const d = s.val();
+    if(!d || !d.members || !d.members[PLAYER_ID]){ bwLeave(); return; }
+    BW_PARTY.data = d;
+    if(first){ first = false; BW_PARTY.match = d.match ? d.match.id : 0; }
+    else if(d.match && d.match.id !== BW_PARTY.match && BWS && BWS.kind === 'lobby'){ BW_PARTY.match = d.match.id; BW_PICK = { mode: d.match.mode, map: d.match.map }; bwGo(BWS.g, 'match'); }
+    bwRedraw();
+  }, e => { BW_PARTY.msg = e.message; bwRedraw(); });
+}
+async function bwTry(fn){ try { await bwSignIn(); await fn(); BW_PARTY.msg = ''; } catch(e){ BW_PARTY.msg = e.message; } bwRedraw(); }
+const bwCreate = () => bwTry(async () => {
+  const ref = fbDB.ref('bwParty/' + PLAYER_ID);
+  await ref.set({ members: { [PLAYER_ID]: { name: PLAYER_NAME.slice(0, 16) } } });
+  ref.onDisconnect().remove(); bwWatch(PLAYER_ID);
+});
+const bwAccept = host => bwTry(async () => {
+  const ref = fbDB.ref('bwParty/' + host + '/members/' + PLAYER_ID);
+  await ref.set({ name: PLAYER_NAME.slice(0, 16) }); ref.onDisconnect().remove();
+  if(Object.keys((await fbDB.ref('bwParty/' + host + '/members').get()).val() || {}).length > 4){ await ref.remove(); throw new Error('Party is full (4 max)'); }
+  await fbDB.ref('bwInvites/' + PLAYER_ID + '/' + host).remove(); bwWatch(host);
+});
+const bwInvite = fid => bwTry(() => fbDB.ref('bwInvites/' + fid + '/' + PLAYER_ID).set({ name: PLAYER_NAME.slice(0, 16), t: Date.now() }));
+function bwLeave(){
+  const host = BW_PARTY.host; if(!host) return;
+  bwRef().off(); BW_PARTY.host = null; BW_PARTY.data = null;
+  fbDB.ref('bwParty/' + host + (host === PLAYER_ID ? '' : '/members/' + PLAYER_ID)).remove().catch(() => {});
+  bwRedraw();
 }
 function bwPartyUI(){
   const box = el('div'), p = BW_PARTY, line = t => { const d = el('div'); d.textContent = t; box.append(d); };
-  if(!p.code){
-    const input = el('input'); input.placeholder = 'Party code'; input.maxLength = 6;
-    input.onkeydown = e => e.stopPropagation();
-    box.append(bwButton('Create party', () => bwPartyJoin(Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, 'X'), true)), input,
-      bwButton('Join party', () => { const c = input.value.trim().toUpperCase(); if(/^[A-Z0-9]{6}$/.test(c)) bwPartyJoin(c, false); }));
+  if(!p.host){
+    box.append(bwButton('Create party', bwCreate), bwButton('Check invites', () => bwTry(() => {})));
+    for(const [host, v] of Object.entries(p.invites)) box.append(bwButton('Join ' + v.name, () => bwAccept(host)));
   } else {
-    const list = Object.values(p.members), size = { SOLOS: 1, DUOS: 2, SQUADS: 4 }[BW_PICK.mode] || 2, teams = bwSplit(list.length, size);
-    line('Party ' + p.code + ' (' + list.length + '/4)');
-    list.forEach((m, i) => line(BW_TEAMS[teams[i]][0] + ': ' + m.name));
-    box.append(bwButton('Leave party', () => { bwPartyLeave(); bwRedraw(); }));
+    const order = bwOrder();
+    line('Party (' + order.length + '/4)');
+    for(const f of order) line(bwColorOf(f) + ': ' + p.data.members[f].name);
+    if(p.host === PLAYER_ID){ if(order.length < 4) for(const f of FriendsNet.view().friends) if(!order.includes(f.id)) box.append(bwButton('Invite ' + (f.name || f.id), () => bwInvite(f.id))); }
+    else line('The host picks the mode pad to start.');
+    box.append(bwButton('Leave party', bwLeave));
   }
   if(p.msg) line(p.msg);
   return box;
+}
+function bwStart(g){
+  if(!BW_PARTY.host) return bwGo(g, 'match');
+  if(BW_PARTY.host !== PLAYER_ID){ g.showCenterMsg('Only the party host can start', 1000); return; }
+  if(BW_PARTY.starting) return;
+  BW_PARTY.starting = true;
+  const match = { id: Date.now(), mode: BW_PICK.mode, map: BW_PICK.map };
+  Promise.all(['blocks', 'state', 'guests'].map(k => bwRef(k).remove())).then(() => bwRef('match').set(match))
+    .then(() => { BW_PARTY.match = match.id; bwGo(g, 'match'); }).catch(e => { BW_PARTY.msg = e.message; bwRedraw(); })
+    .finally(() => { BW_PARTY.starting = false; });
+}
+// Host runs the bots. Every client owns its own player. Damage to things you don't own goes in a ledger the owner applies.
+function bwLink(S){
+  const g = S.g, w = g.world, raw = w.setBlock, id = BW_PARTY.match, host = BW_PARTY.host, mine = BW_TEAMS[0][0];
+  const ledger = {}, applied = {}, team = c => S.teams.findIndex(t => t.name === c), ref = bwRef();
+  w.setBlock = function(x, y, z, block, ...rest){
+    const out = raw.call(this, x, y, z, block, ...rest);
+    if(BWS === S) ref.child('blocks/' + x + '_' + y + '_' + z).set({ i: block, c: mine, by: PLAYER_ID });
+    return out;
+  };
+  const onBlock = s => { const v = s.val(), [x, y, z] = s.key.split('_').map(Number); if(v.by === PLAYER_ID) return;
+    if(!v.i && v.c !== mine && y === BW.y + 1 && S.teams[0].bed.some(p => p.x === x && p.z === z)) S.beds[0] = false;
+    raw.call(w, x, y, z, v.i); };
+  ref.child('blocks').on('child_added', onBlock); ref.child('blocks').on('child_changed', onBlock);
+  const entry = (uid, name, c) => { let e = S.bots.find(b => b.uid === uid);
+    if(!e){ e = { uid, name, team: team(c), remote: true, seed: 0, hp: 20, seen: 20, x: 0, y: BW.y + 1, z: 0, yaw: 0, swing: 0, model: 'boy', palette: SKIN_PALETTES[0] }; S.bots.push(e); }
+    return e; };
+  const timer = setInterval(() => {
+    const d = BW_PARTY.data;
+    if(BWS !== S || BW_PARTY.host !== host){ clearInterval(timer); w.setBlock = raw; ref.child('blocks').off(); return; }
+    if(!d) return;
+    for(const e of S.bots) if(e.remote){ if(e.hp < e.seen) ledger[e.uid] = (ledger[e.uid] || 0) + e.seen - e.hp; e.hp = e.seen = 20; }
+    const me = { id, x: g.pos.x, y: g.pos.y, z: g.pos.z, yaw: g.yaw, c: mine, out: S.out || S.dead > 0, ledger };
+    const state = d.state && d.state.id === id ? d.state : null;
+    const peers = Object.entries({ ...(d.guests || {}), ...(state ? { [host]: state.me } : {}) }).filter(([f, p]) => f !== PLAYER_ID && p.id === id && d.members[f]);
+    for(const [f, p] of peers) Object.assign(entry(f, d.members[f].name, p.c), { human: true, x: p.x, y: p.y, z: p.z, yaw: p.yaw, out: p.out });
+    S.bots = S.bots.filter(b => !b.human || d.members[b.uid]);
+    if(S.guest && state) for(const b of state.bots || []){ const e = entry(b.u, b.n, b.c); Object.assign(e, { x: b.x, y: b.y, z: b.z, yaw: b.yaw, pitch: b.p, crouch: b.k, swing: b.s, out: b.o }); }
+    if(S.guest && state) for(const c of state.dead || []) S.beds[team(c)] = false;
+    const total = uid => peers.reduce((n, [, p]) => n + ((p.ledger && p.ledger[uid]) || 0), 0);
+    const take = uid => { const t = total(uid), diff = t - (applied[uid] || 0); applied[uid] = t; return diff; };
+    const hurt = take(PLAYER_ID); if(hurt > 0 && !(S.dead > 0) && !S.out && !(S.count > 0)) g.damage(hurt * (1 - S.prot), 'Slain in battle');
+    if(!S.guest) for(const b of S.bots) if(!b.remote && !b.out){ const h = take(b.uid); if(h > 0 && (b.hp -= h) <= 0) bwKill(S, b); }
+    S.ready = bwOrder().every(f => f === PLAYER_ID || peers.some(([q]) => q === f)) && (!S.guest || !!state);
+    if(S.guest) ref.child('guests/' + PLAYER_ID).set(me);
+    else ref.child('state').set({ id, me, dead: S.teams.filter((t, i) => !S.beds[i]).map(t => t.name),
+      bots: S.bots.filter(b => !b.remote).map(b => ({ u: b.uid, n: b.name, c: S.teams[b.team].name, x: b.x, y: b.y + (b.hop || 0), z: b.z, yaw: b.yaw, p: b.pitch || 0, k: b.crouch || 0, s: b.swing || 0, o: !!b.out })) });
+  }, 150);
 }
 function bwHome(S){ const s = S.teams[0].spawn; teleport(S.g, s.x + 0.5, BW.y + 1.2, s.z + 0.5); S.g.vel.set(0, 0, 0); S.g.yaw = Math.PI / 2; S.g._fallPeakY = null; }
 function bwDown(S){
@@ -24988,6 +25058,7 @@ function bwHearts(S, b){
   b.tag.visible = !b.out; b.tag.position.set(b.x, b.y + b.hop + 2.55, b.z);
 }
 function bwThink(S, b, dt){
+  if(b.remote) return;
   if(b.out){ if(S.beds[b.team] && (b.wait -= dt) <= 0){ bwRevive(S, b); bwSay(b.name, ['back', 'ok again', 'who did that'], 0.25); } return; }
   const w = S.g.world, Y = BW.y, T = S.teams[b.team], solid = (x, y, z) => w.getBlock(Math.floor(x), Math.floor(y), Math.floor(z));
   if(b.vy < 0){ if(!b.tried && b.wool > 0 && b.y < Y + 0.4){ b.tried = true; if(Math.random() < b.skill * 0.4){ b.wool--; w.setBlock(Math.floor(b.x), Y, Math.floor(b.z), T.id); Object.assign(b, { y: Y + 1, vy: 0, kx: 0, kz: 0, crouch: 1, idle: 0.3 }); bwSay(b.name, ['CLUTCH', 'omg i lived', 'did u see that'], 0.7); return; } }
@@ -25156,12 +25227,14 @@ function bwTick(dt){
   if(!S.built){
     const lobby = S.kind === 'lobby'; g.vel.set(0, 0, 0); g.pos.y = lobby ? BW.lobbyY + 1.2 : BW.y + 3; g._fallPeakY = null;
     if((S.wait -= dt) > 0) return;
-    bwBuild(S); S.built = true; return;
+    bwBuild(S); S.built = true;
+    if(!lobby && BW_PARTY.host){ S.guest = BW_PARTY.host !== PLAYER_ID; S.party = true; if(S.guest) S.nextEvent = S.supply = 1e9; bwLink(S); }
+    return;
   }
   g.hunger = g.maxHunger || 20;
   if(S.kind === 'lobby'){
     const q = g.pos, i = [0,1,2].find(k => Math.abs(q.x - (k - 1) * 8 - 0.5) < 1.5 && Math.abs(q.z + 3.5) < 1.5 && Math.abs(q.y - BW.lobbyY - 1) < 0.5);
-    if(i !== undefined && !g._travelling){ BW_PICK = { mode: Object.keys(BW.modes)[i], map: bwPickMap() }; g.showCenterMsg('Joining ' + BW_PICK.mode + '...', 3000); bwGo(g, 'match'); }
+    if(i !== undefined && !g._travelling){ BW_PICK = { mode: Object.keys(BW.modes)[i], map: bwPickMap() }; g.showCenterMsg('Joining ' + BW_PICK.mode + '...', 3000); bwStart(g); }
     if(q.y < BW.lobbyY - 5) teleport(g, 0.5, BW.lobbyY + 1.2, 8.5);
     return;
   }
@@ -25169,6 +25242,7 @@ function bwTick(dt){
   const now = performance.now();
   while(S.q.length && S.q[0].at <= now){ const m = S.q.shift(); g.addChatLine(m.name, m.msg, false); }
   if(S.count > 0){
+    if(S.party && !S.ready && S.count < 1) S.count = 1;   // wait for everyone
     S.count -= dt; const p = S.teams[0].spawn; g.pos.x = p.x + 0.5; g.pos.z = p.z + 0.5; g.vel.x = g.vel.z = 0; if(g.pos.y < BW.y) bwHome(S);
     for(const b of S.bots){ b.yaw += Math.sin(S.count * 2 + b.seed) * dt * 1.5; b.crouch = Math.sin(S.count * 9 + b.seed) > 0.7 && b.seed < 14 ? 1 : 0; bwPut(b.uid, b.name, b, b.yaw, S.teams[b.team].id, b.model, b.palette, b.swing); }
     bwCount.style.display = 'block'; bwCount.textContent = BW_PICK.map + ' \u2022 ' + BW_PICK.mode + '\nStarting in ' + Math.max(1, Math.ceil(S.count));
@@ -25190,7 +25264,7 @@ function bwTick(dt){
     S.gens.push({ x: Math.round(Math.cos(a) * 9), z: Math.round(Math.sin(a) * 9), id: em ? BW.emerald : BW.diamond, n: em ? 2 : 4, t: 0, every: 1e9, cap: 4, drop: true });
     g.showCenterMsg('SUPPLY DROP at mid: ' + (em ? 'emeralds' : 'diamonds') + '!', 2500); }
   if((S.banter -= dt) <= 0 && S.bots.length){ S.banter = 18 + Math.random() * 30;
-    const mates = S.bots.filter(b => !b.team && !b.out);
+    const mates = S.bots.filter(b => !b.team && !b.out && !b.human);
     if(mates.length) bwSay(mates[Math.floor(Math.random() * mates.length)].name, ['anyone going mid?', 'need more iron', 'this map is huge', 'who keeps bridging at me', 'i almost fell lmao', 'watch the bridges', 'dias are up i think', 'my aim is so off today', 'brb jk', 'someone rush them pls'], 0.8); }
   const stage = S.t > 600 ? 3 : S.t > 360 ? 2 : S.t > 180 ? 1 : 0;
   if(stage > S.stage){ S.stage = stage;
@@ -25222,7 +25296,7 @@ setInterval(() => {
   const g = gameInstance, id = g && String(g.worldId), here = id && id.startsWith('bedwars_') && $('menuScreen').style.display === 'none' && !g._travelling && !g._quitting;
   if(!here){ bwHud.style.display = 'none'; bwPanel.style.display = 'none'; bwCount.style.display = 'none'; if(!g || !id.startsWith('bedwars_')) BWS = null; return; }
   if(!BWS || BWS.g !== g){
-    const kind = id.slice(8), plan = kind === 'match' ? bwPlan(BW_PICK.map) : null;
+    const kind = id.slice(8), plan = kind === 'match' ? (bwOrient(), bwPlan(BW_PICK.map)) : null;
     BWS = { g, kind, plan, count: kind === 'match' ? 10 : 0, q: [], said: [], balls: [], fire: 0, rush: 0, nextEvent: 45, bounty: null, streak: 0, supply: 40, base: plan && new Set(plan.blocks.map(b => b[0] + ',' + b[1] + ',' + b[2])), banter: 15, stage: 0, built: false, wait: 3, near: null, t: 0, hitCd: 0, dead: 0, out: false, over: false, sword: 0, sharp: 0, forge: 1, prot: 0, bots: [],
       teams: plan && plan.teams, gens: plan && plan.gens.map(q => ({ ...q, n: 0, t: 0 })), beds: [true, true, true, true], alive: [] };
     if(plan){ const S = BWS, base = g.damage; g.damage = function(a, cause){ if(a >= this.health && !this.dead){ bwDown(S); return; } return base.call(this, a, cause); }; }
