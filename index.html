@@ -24735,7 +24735,7 @@ function bwSay(name, lines, chance = 0.6){
 const BW_TALK = [   // [pattern, replies, order given to teammates]
   [/\b(help|come|inc|incoming)\b/, ['omw', 'coming', 'hold on im coming', 'where?? ok omw'], 'help'],
   [/\b(def|defend|protect|cover)\b/, ['k ill def', 'i got bed', 'ok staying home'], 'def'],
-  [/\b(rush|attack|go|push)\b/, ['lets go', 'ok rushing', 'bet, going now'], 'rush'],
+  [/\b(rush|attack|go|push|bridge|path)\b/, ['lets go', 'ok rushing', 'bet, going now'], 'rush'],
   [/\b(hi|hey|hello|yo|sup)\b/, ['hi', 'heyy', 'yo whats up', 'hii gl']],
   [/how are (you|u)|hru|wyd/, ['good u?', 'chillin, getting iron', 'trying not to die lol']],
   [/\b(gg|ggs)\b/, ['gg', 'ggs', 'gg that was close']],
@@ -24746,10 +24746,10 @@ const BW_TALK = [   // [pattern, replies, order given to teammates]
   [/./, ['lol', 'fr', 'true', 'wdym', 'one sec', 'ok']],
 ];
 const REWIND_KEYS = [   // one sk-rewind- key per team, same order as BW_TEAMS; you play on the first
-  'sk-rewind-26fec03e0930ffa7cb86ccd83d1ee223',
-  'sk-rewind-c6a82d1418544086b2da67ac6ec01788',
-  'sk-rewind-8ed70138b8131fe006495384a4243bb4',
-  'sk-rewind-41efb95ebea531c6dc263b25403a7974',
+  '',
+  '',
+  '',
+  '',
 ];
 const BW_AI = { url: 'https://api.rewind.ai/v1/chat/completions/',  model: 'qwen/qwen-2.5-7b-instruct', busy: false, log: [] };
 async function bwAsk(S, b, text, again = true){
@@ -24773,6 +24773,13 @@ async function bwAsk(S, b, text, again = true){
 function bwReply(S, text){
   const m = String(text).toLowerCase().trim(), [, lines, order] = BW_TALK.find(t => t[0].test(m));
   const mates = S.bots.filter(b => !b.team && !b.out), named = mates.find(b => m.includes(b.name.slice(5).toLowerCase()));
+  const ti = BW_TEAMS.findIndex((t, i) => i && m.includes(t[0].toLowerCase()));
+  if(order === 'rush' || (ti > 0 && order !== 'help' && order !== 'def')){
+    const who = named ? [named] : mates; if(!who.length) return;
+    if(ti > 0 && !S.beds[ti]){ bwSay(who[0].name, [BW_TEAMS[ti][0].toLowerCase() + ' bed is already gone'], 1); return; }
+    for(const b of who){ b.order = 'rush'; b.orderT = S.t + 120; if(ti > 0) b.target = ti; }
+    bwSay(who[0].name, ti > 0 ? ['ok rushing ' + BW_TEAMS[ti][0].toLowerCase()] : lines, 1); return;
+  }
   if(order){ const who = named && !named.team ? [named] : mates; if(!who.length) return; for(const b of who){ b.order = order; b.orderT = S.t + 25; } bwSay(who[0].name, lines, 1); return; }
   const b = named || mates[Math.floor(Math.random() * mates.length)];
   if(!b) return;
@@ -24883,6 +24890,31 @@ function bwHit(){
   }
 }
 function g_msg(S, t){ S.g.showCenterMsg(t, 1500); }
+// A* on the XZ grid: an existing block costs 1, open void costs 8 (it needs wool), so built bridges win
+function bwPath(S, b, tx, tz){
+  const w = S.g.world, Y = BW.y, N = 400, sx = Math.floor(b.x), sz = Math.floor(b.z), gx = Math.floor(tx), gz = Math.floor(tz), lim = 130;
+  const key = (x, z) => (x + 200) * N + z + 200, floors = new Map();
+  const floor = (x, z) => { const k = key(x, z); if(floors.has(k)) return floors.get(k); let h = null, solid = false;
+    for(let y = Y; y <= Y + 8; y++) if(w.getBlock(x, y, z)){ solid = true; if(!w.getBlock(x, y + 1, z) && !w.getBlock(x, y + 2, z)){ h = y; break; } }
+    if(h === null && solid) h = 999; floors.set(k, h); return h; };
+  const heap = [], push = n => { let i = heap.push(n) - 1; while(i){ const p = (i - 1) >> 1; if(heap[p].f <= n.f) break; heap[i] = heap[p]; i = p; } heap[i] = n; };
+  const pop = () => { const top = heap[0], n = heap.pop(); if(heap.length){ let i = 0; for(;;){ let c = i * 2 + 1; if(c >= heap.length) break; if(c + 1 < heap.length && heap[c + 1].f < heap[c].f) c++; if(heap[c].f >= n.f) break; heap[i] = heap[c]; i = c; } heap[i] = n; } return top; };
+  const start = { x: sx, z: sz, g: 0, f: 0, h: Math.floor(b.y - 0.9) }, cost = new Map([[key(sx, sz), 0]]);
+  let end = start, best = Infinity; push(start);
+  for(let it = 0; it < 30000 && heap.length; it++){
+    const n = pop(), left = Math.abs(n.x - gx) + Math.abs(n.z - gz);
+    if(left < best){ best = left; end = n; } if(left <= 1) break;
+    for(const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const x = n.x + dx, z = n.z + dz; if(Math.abs(x) > lim || Math.abs(z) > lim) continue;
+      const h = floor(x, z); if(h !== null && h - n.h > 1) continue;
+      const g = n.g + (h === null ? 8 : 1), k = key(x, z); if(cost.has(k) && cost.get(k) <= g) continue;
+      cost.set(k, g); push({ x, z, g, h: h === null ? n.h : h, gap: h === null, p: n, f: g + (Math.abs(x - gx) + Math.abs(z - gz)) * 1.2 });
+    }
+  }
+  const pts = []; let gaps = 0;
+  for(let n = end; n.p; n = n.p){ pts.unshift([n.x + 0.5, n.z + 0.5]); if(n.gap) gaps++; }
+  return { pts, gaps, tx, tz, at: S.t };
+}
 function bwCover(S, ti, layers){   // wool shell around a bed, nearest layer first
   const t = S.teams[ti], Y = BW.y, out = [], seen = new Set(t.bed.map(p => p.x + ',' + (Y + 1) + ',' + p.z));
   let edge = t.bed.map(p => [p.x, Y + 1, p.z]);
@@ -24916,11 +24948,12 @@ function bwThink(S, b, dt){
   const swing = () => { b.swing = (b.swing + 1) % 1000; };
   const walk = (x, z, stop) => {
     const d = Math.hypot(x - b.x, z - b.z); if(d <= stop){ b.vx = b.vz = 0; turn(x, z, 7); return true; }
-    const base = Math.atan2(z - b.z, x - b.x) + Math.sin(S.t * 0.9 + b.seed) * 0.12, fy = Math.floor(b.y + 0.1);
-    const open = a => !(solid(b.x + Math.cos(a) * 0.8, fy, b.z + Math.sin(a) * 0.8) && solid(b.x + Math.cos(a) * 0.8, fy + 1, b.z + Math.sin(a) * 0.8));
-    const o = [0, 0.8, -0.8, 1.6, -1.6].find(o => open(base + o)), a = base + (o || 0);
+    const fy = Math.floor(b.y + 0.1);
+    if(!b.route || S.t - b.route.at > 2.5 || Math.hypot(b.route.tx - x, b.route.tz - z) > 4) b.route = bwPath(S, b, x, z);
+    const pts = b.route.pts; while(pts.length && Math.hypot(pts[0][0] - b.x, pts[0][1] - b.z) < 0.35) pts.shift();
+    const [ax, az] = pts[0] || [x, z], a = Math.atan2(az - b.z, ax - b.x);
     const sprint = d > 3 && !(b.stall > 0) && !(b.back > 0); b.sprint = sprint;
-    const sp = (b.back > 0 ? -2.5 : sprint ? 6 : 4.3), k = Math.min(1, dt * 9);
+    const sp = (b.back > 0 ? -2.5 : sprint ? 6 : 4.3), k = 1;   // no drift, so narrow bridges stay underfoot
     b.vx += (Math.cos(a) * sp - b.vx) * k; b.vz += (Math.sin(a) * sp - b.vz) * k;
     const nx = b.x + b.vx * dt, nz = b.z + b.vz * dt;
     turn(b.back > 0 ? x : b.x + b.vx, b.back > 0 ? z : b.z + b.vz, 9);
@@ -24967,6 +25000,10 @@ function bwThink(S, b, dt){
   if(order === 'help' && !S.out){ walk(me.x, me.z, 2.5); return; }
   if(b.wool < 6) b.restock = true;
   if(b.wool >= 80) b.restock = false;
+  if(order === 'rush' && b.target !== null && S.beds[b.target]){
+    if(!(S.t - b.needT < 3)){ const p = S.teams[b.target].bed[1]; b.need = bwPath(S, b, p.x, p.z).gaps; b.needT = S.t; }
+    b.restock = b.wool < Math.min(64, b.need);
+  }
   if(b.restock){
     if(b.iron >= 4){
       if(walk(T.shop.x + 0.5, T.shop.z + 0.5, 1.8) && b.act <= 0){
@@ -24994,7 +25031,7 @@ function bwThink(S, b, dt){
     if(raider){ bwSay(b.name, ['inc!!', 'someone at our base', 'help def'], dt); walk(raider.x, raider.z, 2); return; }
     const a = S.t * 0.3 + b.seed; walk(s.x + 0.5 + Math.cos(a) * 3, s.z + 0.5 + Math.sin(a) * 3, 0.5); return;
   }
-  if(b.greedy){
+  if(b.greedy && order !== 'rush'){
     const q = S.gens.find(q => q.id === BW.diamond && q.n > 0 && Math.hypot(q.x - b.x, q.z - b.z) < 90);
     if(q){ if(walk(q.x + 0.5, q.z + 0.5, 1.2)){ b.dia += q.n; q.n = 0; b.idle = 0.4; if(b.dia >= 4){ b.dia -= 4; b.dmg += 0.5; bwSay(b.name, ['got dias', 'upgraded']); } } return; }
   }
