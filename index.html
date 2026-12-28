@@ -7322,24 +7322,37 @@ class World{
     const x = wx + sfbm2(wx*0.008, wz*0.008, s+11, 2)*28, z = wz + sfbm2(wx*0.008, wz*0.008, s+12, 2)*28;
     const cont = sfbm2(x*0.0024, z*0.0024, s+4242, 4);
     const range = smoothRange(-0.06, 0.28, sfbm2(x*0.0032, z*0.0032, s+8080, 3)) * smoothRange(-0.04, 0.2, cont);
-    // ridged multifractal: sharp crests, with finer spurs only where a bigger ridge already is
-    let peaks = 0;
+    let h = SEA_LEVEL + splineAt(CONTINENT_SPLINE, cont) + sfbm2(x*0.022, z*0.022, s+55, 3)*(7 + range*4);
     if(range > 0){
-      for(let i=0, f=0.0058, amp=0.62, w=1; i<3; i++, f*=2.2, amp*=0.5){
-        let r = 1 - Math.min(1, Math.abs(sfbm2(x*f, z*f, s+999+i*17, 2))*2.2);
-        r *= r; peaks += r*amp*w; w = Math.min(1, r*1.6);
+      // second warp bends ridgelines so they branch and curl
+      const mx = x + sfbm2(x*0.014, z*0.014, s+91, 2)*18, mz = z + sfbm2(x*0.014, z*0.014, s+92, 2)*18;
+      // ridged multifractal, rotated each octave to hide the noise grid
+      let peaks = 0, px = mx, pz = mz;
+      for(let i=0, f=0.0056, amp=0.6, w=1; i<5; i++, f*=2.1, amp*=0.5){
+        let r = 1 - Math.min(1, Math.abs(sfbm2(px*f, pz*f, s+999+i*17, 2))*2.2);
+        r *= r; peaks += r*amp*w; w = Math.min(1, r*1.7);
+        const t = px*0.8 - pz*0.6; pz = px*0.6 + pz*0.8; px = t;
+      }
+      const massif = smoothRange(-0.2, 0.3, sfbm2(x*0.0021, z*0.0021, s+6464, 3));   // some ranges tower, some stay low
+      let lift = 8 + massif*22 + peaks*(52 + massif*30);
+      // deep winding valleys and passes, shallower across the crests
+      const gully = 1 - smoothRange(0, 0.13, Math.abs(sfbm2(mx*0.0095, mz*0.0095, s+3131, 3)));
+      lift -= gully*gully*24*Math.max(0, 1 - peaks);
+      h += range*lift;
+      // stepped cliff bands and shelves in patches
+      const cliffs = smoothRange(0.0, 0.22, sfbm2(x*0.006, z*0.006, s+4747, 2)) * smoothRange(0.25, 0.7, range);
+      if(cliffs > 0){
+        const t = h/11, k = Math.floor(t);
+        h += ((k + smoothRange(0.32, 0.68, t - k))*11 - h)*cliffs*0.85;
       }
     }
-    let h = SEA_LEVEL + splineAt(CONTINENT_SPLINE, cont)
-          + range*(8 + peaks*82)
-          + sfbm2(x*0.022, z*0.022, s+55, 3)*(7 + range*5);
-    const knee = SEA_LEVEL + 66;                     // soft ceiling, so summits stay pointed instead of clipping flat
-    if(h > knee) h = knee + 24*(1 - Math.exp((knee - h)/24));
+    const knee = SEA_LEVEL + 68;                     // soft ceiling, so summits stay pointed instead of clipping flat
+    if(h > knee) h = knee + 27*(1 - Math.exp((knee - h)/27));
     // rivers follow the zero line of a slow noise and fade out in the mountains
     const river = (1 - smoothRange(0.018, 0.09, Math.abs(sfbm2(x*0.0028, z*0.0028, s+7070, 3)))) * (1 - smoothRange(0.1, 0.6, range));
     const bed = SEA_LEVEL - 3;
     if(h > bed) h += (bed - h)*river;
-    return Math.max(4, Math.min(120, Math.round(h)));
+    return Math.max(4, Math.min(124, Math.round(h)));
   }
   moistureAt(wx,wz){
     // Low frequency (0.008) + only 3 octaves already gives fairly coherent
@@ -23096,6 +23109,7 @@ function openUpgrades(g){
       case 'repeater': return (r.f & 1) === (f & 1);
       case 'observer': return r.s === H4D[f];
       case 'lever': case 'button': case 'plate': case 'torch': case 'rblock': case 'comparator': case 'sensor': return true;
+      case 'piston': return true;   // dust turns an arm toward an adjacent piston, so it powers it
     }
     return false;
   }
