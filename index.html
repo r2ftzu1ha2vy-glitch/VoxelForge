@@ -3180,6 +3180,28 @@ for(const id in BLOCKS){
   if(b.solid === undefined) b.solid = (b.name!=='air');
 }
 
+/* ---- sideways logs: hidden variants, turned like pistons (def.axis) ----
+   Ids are stored in saves, so they must never change: 7320 + logIndex*2 (+0 lies along x, +1 along z).
+   APPEND ONLY to LOG_BASES. The upright log keeps its original id. */
+const LOG_BASES = [6,258,259,260,261,262], LOG_SIDEWAYS = 7320;
+const LOG_AXIS_IDS = {}; // upright id -> [x id, z id]
+LOG_BASES.forEach((base, i)=>{
+  LOG_AXIS_IDS[base] = [[1,0,0],[0,0,1]].map((axis, a)=>{
+    const id = LOG_SIDEWAYS + i*2 + a;
+    if(BLOCKS[id]) console.error('LOGS: block id already taken', id);
+    const d = Object.assign({}, BLOCKS[base], { id, axis, texFrom:base, dropId:base });
+    Object.defineProperty(BLOCKS, id, { value:d, enumerable:false, writable:true, configurable:true });
+    LOG_IDS.add(id);
+    return id;
+  });
+});
+// Pure. The block to place for a held log and a look direction: the log runs along the dominant look axis.
+function logIdForLook(base, look){
+  const ax = Math.abs(look.x), ay = Math.abs(look.y), az = Math.abs(look.z);
+  if(ay >= ax && ay >= az) return base;
+  return LOG_AXIS_IDS[base][ax >= az ? 0 : 1];
+}
+
 /* ---- shaped blocks: doors (2 tall, open/close) + stairs, 4 facings each ----
    Orientation lives in hidden block ids 63..83 (non-enumerable, so every
    existing BLOCKS loop ignores them). Facing 0=-z 1=+x 2=+z 3=-x = the way the
@@ -14780,6 +14802,12 @@ class Game{
   }
   // 0 = not a shaped item, 1 = placed, -1 = refused (no room)
   _placeShaped(x,y,z,heldId){
+    if(LOG_AXIS_IDS[heldId]){ // upright logs take the normal placement path (0)
+      const id = logIdForLook(heldId, this.getLookRay().dir);
+      if(id===heldId) return 0;
+      this._setShaped(x,y,z,id);
+      return 1;
+    }
     if(heldId===LEVER.OFF){
       if(!this._placeNormal) return -1;
       this._setShaped(x,y,z, LEVER.placeId(this._placeNormal));
