@@ -1985,12 +1985,22 @@ function canvasToTexture(canvas){
 // ---- individual block face painters ----
 const TexturePainters = {
   grass_top(ctx, seed){
-    paintNoise(ctx,'#d6d6d6',seed,{variance:14, speckleChance:0.18, speckleColor:'#a4a4a4', speckleVariance:10});
+    paintNoise(ctx, '#5fa83f', seed, {variance:22, speckleChance:0.12, speckleColor:'#78c453', speckleVariance:30});
   },
   grass_side(ctx, seed){
-    TexturePainters.dirt(ctx, seed);
-    const r = mulberry32(seed+1);
-    for(let x=0;x<16;x++){ const h = 3 + Math.floor(r()*3); for(let y=0;y<h;y++){ const g = y===h-1 ? 160 : 200 + Math.floor(r()*30); ctx.fillStyle = `rgb(${g},${g},${g})`; ctx.fillRect(x,y,1,1); } }
+    paintNoise(ctx, '#8a5a35', seed, {variance:16});
+    // grass overhang strip on top ~30%
+    const rnd = mulberry32(seed+77);
+    for(let y=0;y<5;y++){
+      for(let x=0;x<TEX_SIZE;x++){
+        const hex = shade('#5fa83f', Math.floor((rnd()-0.5)*26));
+        ctx.fillStyle = hex; ctx.fillRect(x,y,1,1);
+      }
+    }
+    // jagged edge
+    for(let x=0;x<TEX_SIZE;x++){
+      if(rnd()<0.5){ ctx.fillStyle = shade('#5fa83f', Math.floor((rnd()-0.5)*26)); ctx.fillRect(x,5,1,1); }
+    }
   },
   dirt(ctx, seed){ paintNoise(ctx, '#8a5a35', seed, {variance:18, speckleChance:0.10, speckleColor:'#6b4326', speckleVariance:20}); },
   stone(ctx, seed){ paintNoise(ctx, '#8a8a8e', seed, {variance:14, speckleChance:0.12, speckleColor:'#6f6f74', speckleVariance:18}); },
@@ -5039,7 +5049,7 @@ function patchChunkShader(shader){
       '    float t = clamp( ( vColor.b - 0.05 ) / 0.9, 0.0, 1.0 );',
       '    vec3 tint = t < 0.5 ? mix( vec3(0.52,0.45,0.12), vec3(0.24,0.52,0.10), t*2.0 ) : mix( vec3(0.24,0.52,0.10), vec3(0.07,0.32,0.07), t*2.0-1.0 );',
       '    float spread = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));',
-      '    if( spread < 0.04 ) diffuseColor.rgb *= tint;',
+      '    if( spread < 0.06 ) diffuseColor.rgb *= tint;',
       '  }',
       '#endif',
       '#if defined( USE_COLOR_ALPHA )',
@@ -5728,7 +5738,7 @@ const SEA_LEVEL = 30;
 // Grassland biomes and the one tree each of them grows.
 const BIOME_TREES = { plains:'oak', forest:'oak', birch_forest:'birch', spruce_forest:'spruce', jungle:'jungle', dark_forest:'dark_oak', savanna:'acacia', cherry_grove:'cherry' };
 // Tree roll must exceed this (roll spans about 0..0.5), so lower = denser.
-const TREE_THRESHOLD = { plains:0.478, savanna:0.472, forest:0.41, birch_forest:0.41, spruce_forest:0.405, jungle:0.385, dark_forest:0.39, cherry_grove:0.44 };
+const TREE_THRESHOLD = { plains:0.478, savanna:0.472, forest:0.41, birch_forest:0.41, spruce_forest:0.405, jungle:0.385, dark_forest:0.39, cherry_grove:0.465 };
 const SNOW_TEMP = 0.19;          // columns colder than this (temperatureAt) are snow biome, with frozen water
 // ---- Cave generation tuning (see World._caveNode / _caveCarved) ----
 // Caves are carved from real 3D noise: "spaghetti" tunnels where two noise
@@ -7289,10 +7299,10 @@ class World{
     // instead of speckled.
     if(temp > 0.34 && moisture < 0.20) return 'desert';
     if(temp < 0.228) return 'spruce_forest';         // cool belt next to the snow
+    if(temp <= 0.31 && sfbm2(wx*0.004, wz*0.004, this.seed+6161, 2) > 0.14) return 'cherry_grove';
     if(temp > 0.30 && moisture > 0.285) return 'jungle';
     if(temp > 0.295 && moisture < 0.25) return 'savanna';
     if(moisture > 0.25){                             // temperate woods, split by their own slow noise
-      if(sfbm2(wx*0.006, wz*0.006, this.seed+6161, 2) > 0.14) return 'cherry_grove';
       const wood = sfbm2(wx*0.0045, wz*0.0045, this.seed+5252, 2);
       return wood < -0.17 ? 'birch_forest' : wood > 0.17 ? 'dark_forest' : 'forest';
     }
@@ -7333,6 +7343,14 @@ class World{
   _treeThreshold(biome, moisture){
     return TREE_THRESHOLD[biome] + (1-moisture)*0.015;
   }
+  // Treeless border around cherry groves, so no other crown ever reaches into one (and the reverse).
+  _cherryBorderOk(wx, wz, biome){
+    const cherry = biome==='cherry_grove', r = cherry ? 6 : 10;
+    for(const k of cherry ? [1] : [0.5, 1])
+      for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1],[0.7,0.7],[-0.7,0.7],[0.7,-0.7],[-0.7,-0.7]])
+        if((this.biomeAt(wx+Math.round(dx*r*k), wz+Math.round(dz*r*k))==='cherry_grove') !== cherry) return false;
+    return true;
+  }
   // Every biome grows exactly one kind of tree (see BIOME_TREES).
   _treeKindAt(wx, wz){
     return BIOME_TREES[this.biomeAt(wx,wz)] || 'oak';
@@ -7343,7 +7361,7 @@ class World{
     const lz = ((wz%CHUNK_SIZE)+CHUNK_SIZE)%CHUNK_SIZE;
     if(lx<2 || lx>=CHUNK_SIZE-2 || lz<2 || lz>=CHUNK_SIZE-2) return false;
     const biome = this.biomeAt(wx,wz);
-    if(!BIOME_TREES[biome]) return false;
+    if(!BIOME_TREES[biome] || !this._cherryBorderOk(wx,wz,biome)) return false;
     const surfaceY = this.heightAt(wx,wz);
     const moisture = this.moistureAt(wx,wz);
     const roll = hash2(wx,wz,this.seed+9001);
@@ -7836,7 +7854,7 @@ class World{
         // Thresholds below are set against that real ~0-0.5 range, not a
         // full 0..1 spread (an earlier >0.93 threshold could never be
         // crossed, so zero trees ever spawned).
-        if(BIOME_TREES[biome]){
+        if(BIOME_TREES[biome] && this._cherryBorderOk(wx,wz,biome)){
           const moisture = this.moistureAt(wx,wz);
           const roll = hash2(wx,wz,this.seed+9001);
           let threshold = this._treeThreshold(biome, moisture); // lower = more trees
@@ -26972,20 +26990,44 @@ const FROST = (function(){
 })();
 </script>
 <script>
-/* ---- grass templates: assets/blocks/Grass_top.png and Grass_side.png (side fringe, see-through below), white/grey ---- */
-Promise.all(PENDING_TEXTURE_LOADS.slice()).then(()=>{
-  const get = n => loadImageElement('assets/blocks/'+n+'.png', 1).catch(()=>null);
-  get('Grass_top').then(img=>{ if(img) BlockAtlas.setImage(slotKeyOf(1,'top'), img); });
-  Promise.all([get('Grass_side'), get('2_all')]).then(([fringe, dirt])=>{
-    if(!fringe) return;
-    const c = document.createElement('canvas'); c.width = fringe.width; c.height = fringe.height;
-    const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
-    if(dirt) x.drawImage(dirt, 0, 0, c.width, c.height);
-    else { const d = document.createElement('canvas'); d.width = d.height = 16; TexturePainters.dirt(d.getContext('2d'), 2); x.drawImage(d, 0, 0, c.width, c.height); }
-    x.drawImage(fringe, 0, 0);
-    BlockAtlas.setImage(slotKeyOf(1,'side'), c);
-  });
-});
+/* ---- grass layers: original texture underneath, grey Grass_top / Grass_side on top. Only grey texels are tinted by the shader.
+   The hook keeps the grey layer on top however late the base skin (1_top.png / 1_side.png) arrives. ---- */
+(function(){
+  const blank = ()=>{ const c = document.createElement('canvas'); c.width = c.height = 16; return c; };
+  const paint = (name, seed)=>{ const c = blank(); TexturePainters[name](c.getContext('2d'), seed); return c; };
+  // stand-in grey layers, used until the PNGs exist
+  const top = blank(), side = blank(), t = top.getContext('2d'), e = side.getContext('2d');
+  for(let x=0;x<16;x++){
+    for(let y=0;y<16;y++){ const g = 185 + ((x*7 + y*13 + x*y) % 6)*10; t.fillStyle = `rgb(${g},${g},${g})`; t.fillRect(x,y,1,1); }
+    const h = 4 + (x*5 % 3); e.drawImage(top, x,0,1,h, x,0,1,h);
+  }
+  const k1 = slotKeyOf(1,'top'), k2 = slotKeyOf(1,'side');
+  const fallback = { [k1]:paint('grass_top', 1), [k2]:paint('grass_side', 1) };
+  const base = Object.assign({}, fallback), over = { [k1]:top, [k2]:side };
+  const rawSet = BlockAtlas.setImage.bind(BlockAtlas), rawReset = BlockAtlas.reset.bind(BlockAtlas);
+  function compose(key){
+    const b = base[key], o = over[key], c = blank(), x = c.getContext('2d');
+    c.width = c.height = Math.max(16, b.width, o.width);
+    const l = blank(); l.width = l.height = c.width;
+    const lx = l.getContext('2d'); lx.imageSmoothingEnabled = x.imageSmoothingEnabled = false;
+    lx.drawImage(o, 0,0, c.width, c.height);
+    try{   // hard edges: half-see-through texels would mix with the base and lose their tint
+      const d = lx.getImageData(0,0,c.width,c.height);
+      for(let i=3;i<d.data.length;i+=4) d.data[i] = d.data[i] < 128 ? 0 : 255;
+      lx.putImageData(d,0,0);
+    }catch(err){ console.warn('Grass layer: cannot read pixels', err); }
+    x.drawImage(b, 0,0, c.width, c.height); x.drawImage(l, 0,0);
+    rawSet(key, c);
+  }
+  BlockAtlas.setImage = (key, img)=>{ if(key in base){ base[key] = img; compose(key); } else rawSet(key, img); };
+  BlockAtlas.reset = key =>{ if(key in base){ base[key] = fallback[key]; compose(key); } else rawReset(key); };
+  compose(k1); compose(k2);
+  for(const [name, key] of [['Grass_top', k1], ['Grass_side', k2]])
+    loadImageElement('assets/blocks/'+name+'.png', 2)
+      .catch(()=> loadImageElement('assets/blocks/'+name.toLowerCase()+'.png', 1))
+      .then(img=>{ over[key] = img; compose(key); console.info('Grass layer loaded:', name); })
+      .catch(()=> console.warn('Grass layer not found, using the stand-in:', name));
+})();
 </script>
 <script>
 /* ---- VILLAGES + VILLAGERS ----
