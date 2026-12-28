@@ -2373,6 +2373,8 @@ function buildBlockTexture(name, seed){
     P['leaves_'+k] = (ctx,seed)=> paintNoise(ctx, T.leaf, seed, {variance:26, speckleChance:0.25, speckleColor:T.leafSpeck, speckleVariance:20});
   });
   P.jungle_planks = plank('#a0703a', '#74502a');
+  P.packed_ice = (ctx,seed)=> paintNoise(ctx,'#a9c9ee',seed,{variance:12, speckleChance:0.12, speckleColor:'#d8ebff', speckleVariance:10});
+  P.blue_ice = (ctx,seed)=> paintNoise(ctx,'#6f9fe6',seed,{variance:14, speckleChance:0.14, speckleColor:'#9cc4f7', speckleVariance:12});
   // build_battle: red vs blue halves split by a gold stripe, with a dark frame
   P.build_battle = function(ctx, seed){
     const rnd = mulberry32(seed);
@@ -2624,6 +2626,9 @@ const BLOCKS = {
   267: {name:'dark_oak_leaves', tex:{all:'leaves_dark_oak'}, transparent:true, leafy:true, hardness:0.15},
   268: {name:'jungle_planks', tex:{all:'jungle_planks'}, hardness:1.0, tool:'axe'},
   269: {name:'sapling', tex:{all:'sapling'}, transparent:true, boxes:[[0.15,0,0.15,0.85,0.75,0.85]], hardness:0.05},   // plant on grass or dirt: grows into an oak tree
+  7340: {name:'packed_ice', tex:{all:'packed_ice'}, hardness:0.8, tool:'pickaxe'},
+  7341: {name:'blue_ice', tex:{all:'blue_ice'}, hardness:1.2, tool:'pickaxe'},
+  7342: {name:'snow_layer', tex:{all:'snow'}, texFrom:12, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1, tool:'shovel'},
   // ---- cushions 4000-4015 (above the hidden variant ids). Placed as free objects by CushionManager, never as voxels ----
   4000: {name:'cushion_white', tex:{all:'cushion_white'}, cushion:0, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
   4001: {name:'cushion_red', tex:{all:'cushion_red'}, cushion:1, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1},
@@ -5707,10 +5712,10 @@ function playBreakSound(blockName){
 ------------------------------------------------------------------------- */
 const CHUNK_SIZE = 16;
 const MIN_Y = -10;            // world floor (bedrock layer)
-const MAX_Y = 260;            // highest block that can be placed (build limit)
+const MAX_Y = 356;            // highest block that can be placed (build limit)
 const WORLD_HEIGHT = MAX_Y + 1; // blocks are valid for MIN_Y <= y < WORLD_HEIGHT
 const CY_MIN = Math.floor(MIN_Y / CHUNK_SIZE);   // -1: lowest chunk layer
-const CY_MAX = Math.floor(MAX_Y / CHUNK_SIZE);   // 16: highest chunk layer
+const CY_MAX = Math.floor(MAX_Y / CHUNK_SIZE);   // 22: highest chunk layer
 const CY_BASE_HI = 7;         // terrain tops out below y=128, so chunks above this are only streamed when the player is up high
 const CHUNKS_Y = CY_BASE_HI - CY_MIN + 1; // chunk layers always streamed
 const SEA_LEVEL = 30;
@@ -7798,6 +7803,8 @@ class World{
       }
     }
     this._stampHalos(chunk);
+    if(typeof FROST!=='undefined') FROST.stamp(this, chunk);
+    if(typeof VILLAGE!=='undefined') VILLAGE.stamp(this, chunk);
     chunk.generated = true;
     this._stampSprings(chunk);
 
@@ -16549,7 +16556,7 @@ class Game{
   // ---- ice: no grip. Standing on ice, the walking velocity is eased toward what the keys ask for instead of snapping to it, and the
   // momentum is kept when you step or jump off. Ordinary ground behaves exactly as before. ----
   _isIceAt(x,y,z){
-    const ids = this._iceIds || (this._iceIds = new Set(Object.keys(BLOCKS).filter(k=> BLOCKS[k] && BLOCKS[k].name === 'ice').map(Number)));
+    const ids = this._iceIds || (this._iceIds = new Set(Object.keys(BLOCKS).filter(k=> BLOCKS[k] && ['ice','packed_ice','blue_ice'].includes(BLOCKS[k].name)).map(Number)));
     return ids.has(this.world.getBlock(Math.floor(x), Math.floor(y), Math.floor(z)));
   }
   _iceSlide(delta, wx, wz, hasInput, inW){
@@ -26908,6 +26915,176 @@ P.updateMobs = function(delta){
 /* ---- COIL LASERS end ---- */
 </script>
 
+<script>
+/* ---- FROST: ice spikes, icebergs and snow drifts. Seeded, so chunks regenerate identically.
+   Ids are stored in saves: 7340 packed_ice, 7341 blue_ice, 7342 snow_layer. ---- */
+const FROST = (function(){
+  const CELL = 24, PACKED = 7340, BLUE = 7341, LAYER = 7342, SNOW = 12;
+  const cold = (world, x, z, biome)=> biome==='snow' || biome==='snowy_peak' || (biome==='ocean' && world.temperatureAt(x,z) < SNOW_TEMP);
+
+  // The one spike owned by a cell, or null. Its footprint never leaves the cell, so a column only checks its own.
+  function spikeAt(world, gx, gz){
+    const s = world.seed|0, roll = k => hash2(gx, gz, s+k);
+    const field = sfbm2(gx*0.11, gz*0.11, s+7401, 2) > 0.08;          // dense spike fields, lonely spikes elsewhere
+    if(roll(7402) > (field ? 0.75 : 0.08)) return null;
+    const r = 2 + Math.floor(roll(7403)*4);                           // 2..5
+    const x = gx*CELL + 6 + Math.floor(roll(7404)*12), z = gz*CELL + 6 + Math.floor(roll(7405)*12);
+    const biome = world.biomeAt(x,z);
+    if(!cold(world, x, z, biome)) return null;
+    const tall = roll(7406) > 0.9;
+    const h = tall ? 34 + Math.floor(roll(7407)*22) : 8 + Math.floor(roll(7407)*18);
+    return { x, z, r, h: biome==='ocean' ? Math.ceil(h*0.6) : h };
+  }
+  // pure: height of the spike at distance d from its centre
+  const spikeHeight = (r, h, d)=> d > r ? 0 : Math.max(1, Math.round(h * Math.pow(1 - d/(r+0.6), 1.3)));
+
+  function stamp(world, chunk){
+    if(isFlatLike()) return;
+    const N = CHUNK_SIZE, ox = chunk.cx*N, oy = chunk.cy*N, oz = chunk.cz*N, s = world.seed|0;
+    const put = (lx, y, lz, id, onlyAir)=>{
+      const ly = y - oy;
+      if(ly >= 0 && ly < N && (!onlyAir || chunk.get(lx,ly,lz)===0)) chunk.set(lx,ly,lz,id);
+    };
+    for(let lx=0; lx<N; lx++) for(let lz=0; lz<N; lz++){
+      const x = ox+lx, z = oz+lz;
+      if(world.isArchClearing(x,z) || world.isFarlands(x,z)) continue;
+      const biome = world.biomeAt(x,z), ground = world.heightAt(x,z);   // ground = first level above the terrain
+
+      if(biome==='snow' || biome==='snowy_peak'){
+        const drift = sfbm2(x*0.07, z*0.07, s+7408, 2);
+        const ly = ground-1-oy;   // only drift onto real snow (not over cave mouths or bare cliffs)
+        const onSnow = ly < 0 || ly >= N || chunk.get(lx,ly,lz)===SNOW;
+        if(onSnow && drift > 0.04){
+          const full = drift > 0.17;
+          if(full) put(lx, ground, lz, SNOW, true);
+          if(!full || drift > 0.22) put(lx, ground + (full ? 1 : 0), lz, LAYER, true);
+        }
+      }
+
+      const c = spikeAt(world, Math.floor(x/CELL), Math.floor(z/CELL));
+      if(!c) continue;
+      const top = spikeHeight(c.r, c.h, Math.hypot(x-c.x, z-c.z));
+      if(!top || !cold(world, x, z, biome)) continue;
+      const base = biome==='ocean' ? SEA_LEVEL-3 : ground-3;            // rooted, so slopes leave no floating edge
+      const from = biome==='ocean' ? SEA_LEVEL+1 : ground;
+      for(let y=Math.max(base,oy); y<Math.min(from+top, oy+N); y++){
+        const vein = hash2(x + y*31, z - y*17, s+7409);
+        put(lx, y, lz, vein < 0.14 ? BLUE : PACKED, false);
+      }
+    }
+  }
+  return { stamp, spikeHeight };
+})();
+</script>
+<script>
+/* ---- VILLAGES + VILLAGERS ----
+   At most one village per CELL x CELL area, built from the world seed. Its centre stays CELL/4 from the cell
+   edges, so a chunk only ever has to look at its own cell. Villagers are local, not saved and not synced. */
+const VILLAGE = (function(){
+  const CELL = 192, HALF = 20, CHANCE = 0.6;
+  const HOUSES = [[-12,-12,1],[0,-13,1],[12,-12,1],[-12,11,-1],[12,11,-1]];   // dx, dz, door side along z
+  const COBBLE = 4, LOG = 6, PLANKS = 8, GLASS = 9, WATER = 10, GRAVEL = 26, ROOF = 189, GRASS = 1, DIRT = 2;
+
+  // pure: boxes [x0,y0,z0,x1,y1,z1,id], inclusive, later boxes overwrite earlier ones. y = first air level.
+  function layout(cx, y, cz){
+    const B = [], box = (x0,y0,z0,x1,y1,z1,id)=> B.push([cx+x0, y+y0, cz+z0, cx+x1, y+y1, cz+z1, id]);
+    box(-HALF,-6,-HALF, HALF,-2,HALF, DIRT); box(-HALF,-1,-HALF, HALF,-1,HALF, GRASS); box(-HALF,0,-HALF, HALF,14,HALF, 0);
+    box(-16,-1,-1, 16,-1,1, GRAVEL);
+    for(const [x,z,s] of HOUSES){
+      box(x-1,-1,Math.min(0,z+4*s), x+1,-1,Math.max(0,z+4*s), GRAVEL);
+      box(x-3,-1,z-3, x+3,-1,z+3, COBBLE); box(x-3,0,z-3, x+3,3,z+3, PLANKS); box(x-2,0,z-2, x+2,3,z+2, 0);
+      for(const a of [-3,3]) for(const b of [-3,3]) box(x+a,0,z+b, x+a,3,z+b, LOG);
+      for(const a of [-3,3]) box(x+a,1,z-1, x+a,1,z+1, GLASS);
+      box(x,0,z+3*s, x,1,z+3*s, 0);
+      box(x-4,4,z-4, x+4,4,z+4, ROOF); box(x-2,5,z-2, x+2,5,z+2, ROOF);
+    }
+    box(-2,-3,-2, 1,0,1, COBBLE); box(-1,-2,-1, 0,0,0, WATER);
+    for(const a of [-2,1]) for(const b of [-2,1]) box(a,1,b, a,2,b, LOG);
+    box(-2,3,-2, 1,3,1, COBBLE);
+    return B;
+  }
+  const cache = new WeakMap();
+  function villageAt(world, wx, wz){
+    if(WORLD_TYPE !== 'default' && WORLD_TYPE !== 'flat') return null;
+    const gx = Math.floor(wx/CELL), gz = Math.floor(wz/CELL), key = gx+','+gz;
+    let m = cache.get(world); if(!m) cache.set(world, m = new Map());
+    if(m.has(key)) return m.get(key);
+    let v = null;
+    const s = world.seed|0;
+    if(hash2(gx, gz, s+9001) < CHANCE){
+      const x = gx*CELL + CELL/4 + Math.floor(hash2(gx,gz,s+9002)*CELL/2);
+      const z = gz*CELL + CELL/4 + Math.floor(hash2(gx,gz,s+9003)*CELL/2);
+      const hs = [[0,0],[-HALF,-HALF],[HALF,-HALF],[-HALF,HALF],[HALF,HALF]].map(([a,b])=> world.heightAt(x+a, z+b));
+      const flat = Math.max(...hs) - Math.min(...hs) <= 5 && (isFlatLike() || Math.min(...hs) > SEA_LEVEL);
+      if(flat && !world.isArchClearing(x,z) && !world.isFarlands(x,z) && ['plains','savanna','forest','desert'].includes(world.biomeAt(x,z)))
+        v = { key, x, z, y:hs[0], boxes:layout(x, hs[0], z) };
+    }
+    m.set(key, v);
+    return v;
+  }
+  function stamp(world, chunk){
+    const N = CHUNK_SIZE, ox = chunk.cx*N, oy = chunk.cy*N, oz = chunk.cz*N;
+    const v = villageAt(world, ox, oz);
+    if(!v) return;
+    for(const [x0,y0,z0,x1,y1,z1,id] of v.boxes)
+      for(let x=Math.max(x0,ox); x<=Math.min(x1,ox+N-1); x++)
+        for(let y=Math.max(y0,oy); y<=Math.min(y1,oy+N-1); y++)
+          for(let z=Math.max(z0,oz); z<=Math.min(z1,oz+N-1); z++) chunk.set(x-ox, y-oy, z-oz, id);
+  }
+
+  /* ---------- villagers ---------- */
+  const geo = new THREE.BoxGeometry(1,1,1), mats = {};
+  const mat = c => mats[c] || (mats[c] = new THREE.MeshLambertMaterial({ color:c }));
+  const ROBES = [0x7a5230, 0xe8e4da, 0x4f7a3a, 0x6a4a8a, 0x3a3a3a];
+  function model(robe){
+    const g = new THREE.Group();
+    const part = (w,h,d,x,y,z,c)=>{ const m = new THREE.Mesh(geo, mat(c)); m.scale.set(w,h,d); m.position.set(x,y,z); g.add(m); return m; };
+    const legs = [-0.13, 0.13].map(x => part(0.2,0.6,0.22, x,0.3,0, 0x4a3020));
+    part(0.52,0.75,0.34, 0,0.97,0, robe); part(0.66,0.18,0.22, 0,1.05,-0.24, robe);       // body, folded arms
+    part(0.46,0.5,0.46, 0,1.6,0, 0xbd8b72); part(0.1,0.22,0.12, 0,1.5,-0.28, 0xa5735c);   // head, nose
+    for(const x of [-0.11, 0.11]) part(0.09,0.06,0.02, x,1.66,-0.235, 0x2f7a3a);           // eyes
+    part(0.36,0.05,0.02, 0,1.74,-0.235, 0x3a2418);                                         // brow
+    return { g, legs };
+  }
+  function tick(game, delta){
+    const list = game.villagers || (game.villagers = []), dt = Math.min(delta, 0.05);
+    const v = villageAt(game.world, Math.floor(game.pos.x), Math.floor(game.pos.z));
+    if(v && Math.hypot(game.pos.x-v.x, game.pos.z-v.z) < 64 && !list.some(m => m.home.key === v.key) && game._mobReady(v.x, v.y, v.z)){
+      HOUSES.forEach(([dx,dz,s], i)=>{
+        const x = v.x+dx+0.5, z = v.z+dz+5*s+0.5;   // on the path outside the door
+        if(!game._mobReady(x, v.y, z)) return;
+        const { g, legs } = model(ROBES[i]);
+        game.scene.add(g);
+        list.push({ home:v, group:g, legs, pos:new THREE.Vector3(x, v.y, z), yaw:0, wanderT:0, wanderYaw:0, wandering:false, phase:0 });
+      });
+    }
+    for(let i=list.length-1; i>=0; i--){
+      const m = list[i], h = m.home;
+      if(Math.hypot(game.pos.x-h.x, game.pos.z-h.z) > 96 || m.pos.y < -80){ game.scene.remove(m.group); list.splice(i,1); continue; }
+      if(!game._mobReady(m.pos.x, m.pos.y, m.pos.z)) continue;
+      const px = game.pos.x-m.pos.x, pz = game.pos.z-m.pos.z, near = Math.hypot(px,pz) < 3;
+      m.wanderT -= dt;
+      if(m.wanderT <= 0){
+        const far = Math.hypot(h.x-m.pos.x, h.z-m.pos.z) > 17;
+        m.wanderYaw = far ? Math.atan2(m.pos.x-h.x, m.pos.z-h.z) : Math.random()*Math.PI*2;
+        m.wanderT = 2 + Math.random()*3; m.wandering = far || Math.random() < 0.6;
+      }
+      const speed = !near && m.wandering ? 0.9 : 0;
+      const face = near ? Math.atan2(-px,-pz) : speed ? m.wanderYaw : m.yaw;   // forward is (-sin, -cos)
+      const x0 = m.pos.x, z0 = m.pos.z;
+      game._moveAnimal(m, -Math.sin(face), -Math.cos(face), speed, dt, 0.3, 1.8);
+      m.yaw += Math.atan2(Math.sin(face-m.yaw), Math.cos(face-m.yaw)) * Math.min(1, dt*8);
+      const moved = Math.hypot(m.pos.x-x0, m.pos.z-z0);
+      m.phase += moved*7;
+      m.legs.forEach((l, k)=> l.rotation.x = moved > 1e-4 ? Math.sin(m.phase + k*Math.PI)*0.5 : 0);
+      m.group.position.copy(m.pos); m.group.rotation.y = m.yaw;
+    }
+  }
+  const P = Game.prototype, base = P.updateMobs;
+  P.updateMobs = function(delta){ base.apply(this, arguments); tick(this, delta); };
+  return { layout, villageAt, stamp };
+})();
+</script>
 <script>
 /* ---- Structure block (7300): import / export .vfstruct (format: VFSTRUCT.md) ---- */
 const SB_ID = 7300, SB_MAX = 48;
