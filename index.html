@@ -1985,22 +1985,12 @@ function canvasToTexture(canvas){
 // ---- individual block face painters ----
 const TexturePainters = {
   grass_top(ctx, seed){
-    paintNoise(ctx, '#5fa83f', seed, {variance:22, speckleChance:0.12, speckleColor:'#78c453', speckleVariance:30});
+    paintNoise(ctx,'#d6d6d6',seed,{variance:14, speckleChance:0.18, speckleColor:'#a4a4a4', speckleVariance:10});
   },
   grass_side(ctx, seed){
-    paintNoise(ctx, '#8a5a35', seed, {variance:16});
-    // grass overhang strip on top ~30%
-    const rnd = mulberry32(seed+77);
-    for(let y=0;y<5;y++){
-      for(let x=0;x<TEX_SIZE;x++){
-        const hex = shade('#5fa83f', Math.floor((rnd()-0.5)*26));
-        ctx.fillStyle = hex; ctx.fillRect(x,y,1,1);
-      }
-    }
-    // jagged edge
-    for(let x=0;x<TEX_SIZE;x++){
-      if(rnd()<0.5){ ctx.fillStyle = shade('#5fa83f', Math.floor((rnd()-0.5)*26)); ctx.fillRect(x,5,1,1); }
-    }
+    TexturePainters.dirt(ctx, seed);
+    const r = mulberry32(seed+1);
+    for(let x=0;x<16;x++){ const h = 3 + Math.floor(r()*3); for(let y=0;y<h;y++){ const g = y===h-1 ? 160 : 200 + Math.floor(r()*30); ctx.fillStyle = `rgb(${g},${g},${g})`; ctx.fillRect(x,y,1,1); } }
   },
   dirt(ctx, seed){ paintNoise(ctx, '#8a5a35', seed, {variance:18, speckleChance:0.10, speckleColor:'#6b4326', speckleVariance:20}); },
   stone(ctx, seed){ paintNoise(ctx, '#8a8a8e', seed, {variance:14, speckleChance:0.12, speckleColor:'#6f6f74', speckleVariance:18}); },
@@ -2343,6 +2333,7 @@ function buildBlockTexture(name, seed){
     spruce:   { side:'#4b341e', end:'#6b4d2c', leaf:'#2f6b45', leafSpeck:'#1f4e31' },
     jungle:   { side:'#5a4424', end:'#7a5a30', leaf:'#2f9a2a', leafSpeck:'#1d7a1c' },
     acacia:   { side:'#6b6560', end:'#a85a35', leaf:'#7aa32e', leafSpeck:'#5a8220' },
+    cherry:   { side:'#4a2530', end:'#d9928f', leaf:'#f2a7c3', leafSpeck:'#ffd6e7' },
     dark_oak: { side:'#3a2a18', end:'#4a3820', leaf:'#2b5a27', leafSpeck:'#1c3f1a' },
   };
   Object.keys(TREE_TYPES).forEach(k=>{
@@ -2372,6 +2363,7 @@ function buildBlockTexture(name, seed){
     };
     P['leaves_'+k] = (ctx,seed)=> paintNoise(ctx, T.leaf, seed, {variance:26, speckleChance:0.25, speckleColor:T.leafSpeck, speckleVariance:20});
   });
+  P.cherry_planks = plank('#e3a8a0', '#b97872');
   P.jungle_planks = plank('#a0703a', '#74502a');
   P.packed_ice = (ctx,seed)=> paintNoise(ctx,'#a9c9ee',seed,{variance:12, speckleChance:0.12, speckleColor:'#d8ebff', speckleVariance:10});
   P.blue_ice = (ctx,seed)=> paintNoise(ctx,'#6f9fe6',seed,{variance:14, speckleChance:0.14, speckleColor:'#9cc4f7', speckleVariance:12});
@@ -2626,6 +2618,9 @@ const BLOCKS = {
   267: {name:'dark_oak_leaves', tex:{all:'leaves_dark_oak'}, transparent:true, leafy:true, hardness:0.15},
   268: {name:'jungle_planks', tex:{all:'jungle_planks'}, hardness:1.0, tool:'axe'},
   269: {name:'sapling', tex:{all:'sapling'}, transparent:true, boxes:[[0.15,0,0.15,0.85,0.75,0.85]], hardness:0.05},   // plant on grass or dirt: grows into an oak tree
+  7343: {name:'cherry_log', tex:{top:'log_top_cherry', bottom:'log_top_cherry', side:'log_cherry'}, hardness:1.0, tool:'axe'},
+  7344: {name:'cherry_leaves', tex:{all:'leaves_cherry'}, transparent:true, leafy:true, hardness:0.15},
+  7345: {name:'cherry_planks', tex:{all:'cherry_planks'}, hardness:1.0, tool:'axe'},
   7340: {name:'packed_ice', tex:{all:'packed_ice'}, hardness:0.8, tool:'pickaxe'},
   7341: {name:'blue_ice', tex:{all:'blue_ice'}, hardness:1.2, tool:'pickaxe'},
   7342: {name:'snow_layer', tex:{all:'snow'}, texFrom:12, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1, tool:'shovel'},
@@ -2989,7 +2984,7 @@ const BLOCKS = {
 // lifted out until REDSTONE registers them, so the loops in between see the same table as before
 const REDSTONE_ROWS = {};
 for(const id in BLOCKS) if(+id >= 5000 && +id < 7000){ REDSTONE_ROWS[id] = BLOCKS[id]; delete BLOCKS[id]; }
-const LOG_IDS = new Set([6,258,259,260,261,262]);
+const LOG_IDS = new Set([6,258,259,260,261,262,7343]);
 const LEAF_IDS = new Set([7,263,264,265,266,267]);
 // Inventory stacks: survival holds at most MAX_STACK of one item. INF_COUNT (= MAX_STACK + 1) is the
 // "infinite" marker used only by creative stacks (shown as ∞); survival can never reach it.
@@ -3188,7 +3183,7 @@ for(const id in BLOCKS){
 /* ---- sideways logs: hidden variants, turned like pistons (def.axis) ----
    Ids are stored in saves, so they must never change: 7320 + logIndex*2 (+0 lies along x, +1 along z).
    APPEND ONLY to LOG_BASES. The upright log keeps its original id. */
-const LOG_BASES = [6,258,259,260,261,262], LOG_SIDEWAYS = 7320;
+const LOG_BASES = [6,258,259,260,261,262,7343], LOG_SIDEWAYS = 7320;
 const LOG_AXIS_IDS = {}; // upright id -> [x id, z id]
 LOG_BASES.forEach((base, i)=>{
   LOG_AXIS_IDS[base] = [[1,0,0],[0,0,1]].map((axis, a)=>{
@@ -5040,6 +5035,12 @@ function patchChunkShader(shader){
       '  float vfTl = max( vColor.r - 1.0, 0.0 ) * ( 1.0 / 4.2 );',
       '  vec3 vfTorch = vec3( 1.0 + 7.0 * vfTl, 1.0 + 4.8 * vfTl, 1.0 + 2.0 * vfTl );',
       '  diffuseColor.rgb *= mix( vec3( 1.0 ), vfTorch, uTorch ) * vColor.g;',
+      '  if( vColor.b < 0.99 ){',   // grass: tint only the grey texels, so dirt keeps its own colour
+      '    float t = clamp( ( vColor.b - 0.05 ) / 0.9, 0.0, 1.0 );',
+      '    vec3 tint = t < 0.5 ? mix( vec3(0.52,0.45,0.12), vec3(0.24,0.52,0.10), t*2.0 ) : mix( vec3(0.24,0.52,0.10), vec3(0.07,0.32,0.07), t*2.0-1.0 );',
+      '    float spread = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));',
+      '    if( spread < 0.04 ) diffuseColor.rgb *= tint;',
+      '  }',
       '#endif',
       '#if defined( USE_COLOR_ALPHA )',
       '  diffuseColor.a *= vColor.a;',
@@ -5303,9 +5304,9 @@ function vfMeshChunk(job, T){
             U.push(u0 + (u1-u0)*u, v0 + (v1-v0)*v);
             if(L){
               const lit = torchLit(vx,vy,vz,fd.nx,fd.ny,fd.nz);
-              C.push(1 + 4.2*lit, shade, 1);
+              C.push(1 + 4.2*lit, shade, id===1 && fd.ny>=0 ? 0 : 1);
             } else {
-              C.push(1,shade,1);
+              C.push(1,shade, id===1 && fd.ny>=0 ? 0 : 1);
             }
             if(li === 2) C.push(alpha);
           }
@@ -5445,6 +5446,11 @@ function buildChunkGroup(chunk, data){
     geo.setAttribute('position', new THREE.BufferAttribute(l.pos, 3));
     geo.setAttribute('normal',   new THREE.BufferAttribute(l.nor, 3));
     geo.setAttribute('uv',       new THREE.BufferAttribute(l.uv, 2));
+    for(let i=0, v=0; i<l.col.length; i+=l.colSize, v+=3){   // b = 0 marks a grass face: store its place on the colour gradient
+      if(l.col[i+2] !== 0) continue;
+      const m = gameInstance.world.moistureAt(chunk.cx*CHUNK_SIZE + l.pos[v], chunk.cz*CHUNK_SIZE + l.pos[v+2]);
+      l.col[i+2] = 0.05 + 0.9*Math.max(0, Math.min(1, (m - 0.17)/0.17));
+    }
     geo.setAttribute('color',    new THREE.BufferAttribute(l.col, l.colSize));
     geo.setIndex(new THREE.BufferAttribute(l.idx, 1));
     geo.boundingSphere = bound.clone();
@@ -5720,9 +5726,9 @@ const CY_BASE_HI = 7;         // terrain tops out below y=128, so chunks above t
 const CHUNKS_Y = CY_BASE_HI - CY_MIN + 1; // chunk layers always streamed
 const SEA_LEVEL = 30;
 // Grassland biomes and the one tree each of them grows.
-const BIOME_TREES = { plains:'oak', forest:'oak', birch_forest:'birch', spruce_forest:'spruce', jungle:'jungle', dark_forest:'dark_oak', savanna:'acacia' };
+const BIOME_TREES = { plains:'oak', forest:'oak', birch_forest:'birch', spruce_forest:'spruce', jungle:'jungle', dark_forest:'dark_oak', savanna:'acacia', cherry_grove:'cherry' };
 // Tree roll must exceed this (roll spans about 0..0.5), so lower = denser.
-const TREE_THRESHOLD = { plains:0.478, savanna:0.472, forest:0.41, birch_forest:0.41, spruce_forest:0.405, jungle:0.385, dark_forest:0.39 };
+const TREE_THRESHOLD = { plains:0.478, savanna:0.472, forest:0.41, birch_forest:0.41, spruce_forest:0.405, jungle:0.385, dark_forest:0.39, cherry_grove:0.44 };
 const SNOW_TEMP = 0.19;          // columns colder than this (temperatureAt) are snow biome, with frozen water
 // ---- Cave generation tuning (see World._caveNode / _caveCarved) ----
 // Caves are carved from real 3D noise: "spaghetti" tunnels where two noise
@@ -7286,6 +7292,7 @@ class World{
     if(temp > 0.30 && moisture > 0.285) return 'jungle';
     if(temp > 0.295 && moisture < 0.25) return 'savanna';
     if(moisture > 0.25){                             // temperate woods, split by their own slow noise
+      if(sfbm2(wx*0.006, wz*0.006, this.seed+6161, 2) > 0.14) return 'cherry_grove';
       const wood = sfbm2(wx*0.0045, wz*0.0045, this.seed+5252, 2);
       return wood < -0.17 ? 'birch_forest' : wood > 0.17 ? 'dark_forest' : 'forest';
     }
@@ -7890,8 +7897,8 @@ class World{
   // remembered for the neighbouring chunk and applied when it is generated.
   _placeTypedTree(kind, wx, groundY, wz){
     const rnd = (salt)=> Math.min(0.999, hash2(wx,wz,this.seed+salt)*2);
-    const LOG = { birch:258, spruce:259, jungle:260, acacia:261, dark_oak:262 }[kind];
-    const LEAF = LOG + 5;
+    const LOG = { birch:258, spruce:259, jungle:260, acacia:261, dark_oak:262, cherry:7343 }[kind];
+    const LEAF = kind==='cherry' ? 7344 : LOG + 5;
     const G = (x,y,z)=>{ this.setBlock(x,y,z,LOG,true); };
     const L = (x,y,z)=>{ if(this.getBlock(x,y,z)===0) this.setBlock(x,y,z,LEAF,true); };
     // ragged leaf disc; ext = extra width east/south for 2x2 trunks
@@ -7903,7 +7910,11 @@ class World{
         L(cx+dx, y, cz+dz);
       }
     };
-    if(kind==='birch'){
+    if(kind==='cherry'){                                       // short trunk, wide rounded pink crown
+      const h = 4 + Math.floor(rnd(13)*3), top = groundY+h;
+      for(let y=groundY; y<top; y++) G(wx,y,wz);
+      disc(wx,top-2,wz,3,0,0.45,41); disc(wx,top-1,wz,4,0,0.3,43); disc(wx,top,wz,3,0,0.2,47); disc(wx,top+1,wz,2,0,0,53);
+    } else if(kind==='birch'){
       const h = 5 + Math.floor(rnd(13)*3);                    // 5-7, slim and pale
       for(let i=0;i<h;i++) G(wx,groundY+i,wz);
       const top = groundY+h;
@@ -9695,7 +9706,7 @@ const KEY = {};
 // Key rebinding. Game code keeps testing the DEFAULT code; vfKey() translates the physical key at the input boundary.
 const BIND_DEFS = [['Forward','KeyW'],['Back','KeyS'],['Left','KeyA'],['Right','KeyD'],['Jump','Space'],['Sprint','ShiftLeft'],
   ['Crouch','KeyZ'],['Fly down / dive','ControlLeft'],['Inventory','KeyE'],['Toggle fly','KeyF'],['Drop','KeyQ'],
-  ['Camera view','KeyV'],['Map','KeyM'],['Chat','Enter'],...[1,2,3,4,5,6,7,8,9].map(n=>['Hotbar '+n,'Digit'+n])];
+  ['Camera view','KeyV'],['Chat','Enter'],...[1,2,3,4,5,6,7,8,9].map(n=>['Hotbar '+n,'Digit'+n])];
 let BINDS = {};
 try{ const v = JSON.parse(localStorage.getItem('vf_keys')||'{}'); for(const [,d] of BIND_DEFS) if(v && typeof v[d]==='string') BINDS[d]=v[d]; }catch(e){}
 const boundKey = d => BINDS[d] || d;
@@ -10154,6 +10165,7 @@ const RECIPES = [
   // planks from a log (shapeless-ish: any single log cell)
   { pattern:[[6,0,0],[0,0,0],[0,0,0]], out:{id:8,count:4}, shapeless:true, inputs:[6] },
   // other tree types: logs -> their own planks; any planks make sticks / a crafting table
+  { pattern:[[7343,0,0],[0,0,0],[0,0,0]], out:{id:7345,count:4}, shapeless:true, inputs:[7343] },
   { pattern:[[258,0,0],[0,0,0],[0,0,0]], out:{id:187,count:4}, shapeless:true, inputs:[258] },
   { pattern:[[259,0,0],[0,0,0],[0,0,0]], out:{id:186,count:4}, shapeless:true, inputs:[259] },
   { pattern:[[260,0,0],[0,0,0],[0,0,0]], out:{id:268,count:4}, shapeless:true, inputs:[260] },
@@ -10364,6 +10376,7 @@ const RECIPES_2x2 = [
   { pattern:[[8,8],[8,8]], out:{id:18,count:1} },
   { pattern:[[116,0],[100,0]], out:{id:41,count:4} },
   { pattern:[[113,0],[100,0]], out:{id:141,count:1} }, // carver: iron ingot over a stick
+  { pattern:[[7343,0],[0,0]], out:{id:7345,count:4}, shapeless:true, inputs:[7343] },
   { pattern:[[258,0],[0,0]], out:{id:187,count:4}, shapeless:true, inputs:[258] },
   { pattern:[[259,0],[0,0]], out:{id:186,count:4}, shapeless:true, inputs:[259] },
   { pattern:[[260,0],[0,0]], out:{id:268,count:4}, shapeless:true, inputs:[260] },
@@ -10473,7 +10486,7 @@ const LOCATE_BIOME_ALIASES = {
   mesa:'desert', // no dedicated mesa biome — desert is the closest match
   volcanic:'volcanic', volcano:'volcanic', lava:'volcanic',
   mountain:'mountains', mountains:'mountains', hills:'mountains',
-  snowy_peak:'snowy_peak', snow:'snow', snowy:'snow', tundra:'snow', snowypeak:'snowy_peak', 'snowy peak':'snowy_peak', peak:'snowy_peak', ice:'snow',
+  snowy_peak:'snowy_peak', snow:'snow', snowy:'snow', tundra:'snow', cherry:'cherry_grove', cherry_grove:'cherry_grove', snowypeak:'snowy_peak', 'snowy peak':'snowy_peak', peak:'snowy_peak', ice:'snow',
   forest:'forest', woods:'forest', oak:'forest', jungle:'jungle',
   birch:'birch_forest', birch_forest:'birch_forest', 'birch forest':'birch_forest',
   spruce:'spruce_forest', taiga:'spruce_forest', spruce_forest:'spruce_forest', 'spruce forest':'spruce_forest',
@@ -12794,6 +12807,15 @@ class Game{
     const parts = trimmed.split(/\s+/).slice(1).join(' ').trim().toLowerCase();
     if(!parts){
       this.addChatLine('System', 'Usage: /locate <biome> — e.g. /locate jungle, /locate desert, /locate mountains', false);
+      return true;
+    }
+    if(parts==='village' || parts==='villages'){
+      const px = Math.floor(this.pos.x), pz = Math.floor(this.pos.z); let best = null;
+      for(let i=-30;i<=30;i++) for(let j=-30;j<=30;j++){
+        const v = VILLAGE.villageAt(this.world, px+i*192, pz+j*192), d = v ? Math.hypot(v.x-px, v.z-pz) : Infinity;
+        if(v && (!best || d < best.d)) best = { x:v.x, y:v.y, z:v.z, d };
+      }
+      this.addChatLine('System', best ? `Nearest village: x ${best.x}, y ${best.y}, z ${best.z} (${Math.round(best.d)} blocks)` : 'No village found nearby in this world.', false);
       return true;
     }
     const target = LOCATE_BIOME_ALIASES[parts];
@@ -21995,38 +22017,11 @@ for(const [id, bg, ink] of [[PAPER,'#f4efdc','#c9c2a6'], [MAP,'#d8c590','#4f7d46
   EMBEDDED_ITEM_ICONS[id] = c.toDataURL();
 }
 for(const p of [8, ...PLANK_TYPES_ANY]) RECIPES.push({ pattern:[[p,0,0],[p,0,0],[p,0,0]], out:{id:PAPER,count:3} });
-RECIPES.push({ pattern:[[PAPER,PAPER,PAPER],[0,0,0],[0,0,0]], out:{id:MAP,count:1} });
 
 // waypoints (kept in this browser, per world)
 const wpKey = () => 'vf_wp_' + (ONLINE_MODE ? WORLD_ID : WORLD_SEED);
 const wps = () => { try{ return JSON.parse(localStorage.getItem(wpKey())) || []; }catch(e){ return []; } };
 
-// minimap: north (-z) up, 2 blocks per sample
-const map = el('canvas', { width:64, height:64 });
-map.style.cssText = 'position:fixed;top:56px;right:10px;width:128px;height:128px;image-rendering:pixelated;border:2px solid #222;z-index:15;display:none;pointer-events:none';
-document.body.appendChild(map);
-let mapOn = true;
-window.addEventListener('keydown', e=>{ if(vfKey(e.code)==='KeyM' && !e.repeat && !/INPUT|TEXTAREA/.test(e.target.tagName)) mapOn = !mapOn; });
-setInterval(()=>{
-  const g = gameInstance;
-  const show = !!(g && mapOn && !g._quitting && !g.dead && $('hud').style.display==='block' && (GAME_MODE==='creative' || g.inventoryCounts[MAP] > 0));
-  map.style.display = show ? 'block' : 'none';
-  if(!show) return;
-  const x = map.getContext('2d'), px = Math.floor(g.pos.x), pz = Math.floor(g.pos.z);
-  for(let j=0;j<64;j++) for(let i=0;i<64;i++){
-    const wx = px+(i-32)*2, wz = pz+(j-32)*2, h = Math.floor(g.world.heightAt(wx,wz));
-    let top = h + 20; while(top > h && !g.world.getBlock(wx,top,wz)) top--;
-    x.fillStyle = top > h+1 ? '#8a7260' : (BIOME_THUMB_COLORS[g.world.biomeAt(wx,wz)] || '#444');
-    x.fillRect(i,j,1,1);
-  }
-  for(const w of wps()){
-    const c = v => Math.max(1, Math.min(61, 32+v/2));
-    x.fillStyle = '#ffe14d'; x.fillRect(c(w.x-px), c(w.z-pz), 2, 2);
-  }
-  const d = g.camera.getWorldDirection(new THREE.Vector3()), n = Math.hypot(d.x,d.z) || 1;
-  x.fillStyle = '#fff'; x.fillRect(31,31,3,3);
-  x.fillStyle = '#e33'; x.fillRect(32+d.x/n*3, 32+d.z/n*3, 2, 2);
-}, 500);
 
 // owner commands
 const teleport = (g,x,y,z) => { g.pos.set(x,y,z); g.vel.set(0,0,0); g._fallPeakY = null; };
@@ -26975,6 +26970,22 @@ const FROST = (function(){
   }
   return { stamp, spikeHeight };
 })();
+</script>
+<script>
+/* ---- grass templates: assets/blocks/Grass_top.png and Grass_side.png (side fringe, see-through below), white/grey ---- */
+Promise.all(PENDING_TEXTURE_LOADS.slice()).then(()=>{
+  const get = n => loadImageElement('assets/blocks/'+n+'.png', 1).catch(()=>null);
+  get('Grass_top').then(img=>{ if(img) BlockAtlas.setImage(slotKeyOf(1,'top'), img); });
+  Promise.all([get('Grass_side'), get('2_all')]).then(([fringe, dirt])=>{
+    if(!fringe) return;
+    const c = document.createElement('canvas'); c.width = fringe.width; c.height = fringe.height;
+    const x = c.getContext('2d'); x.imageSmoothingEnabled = false;
+    if(dirt) x.drawImage(dirt, 0, 0, c.width, c.height);
+    else { const d = document.createElement('canvas'); d.width = d.height = 16; TexturePainters.dirt(d.getContext('2d'), 2); x.drawImage(d, 0, 0, c.width, c.height); }
+    x.drawImage(fringe, 0, 0);
+    BlockAtlas.setImage(slotKeyOf(1,'side'), c);
+  });
+});
 </script>
 <script>
 /* ---- VILLAGES + VILLAGERS ----
