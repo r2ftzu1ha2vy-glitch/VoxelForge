@@ -2638,6 +2638,14 @@ const BLOCKS = {
   7343: {name:'cherry_log', tex:{top:'log_top_cherry', bottom:'log_top_cherry', side:'log_cherry'}, hardness:1.0, tool:'axe'},
   7344: {name:'cherry_leaves', tex:{all:'leaves_cherry'}, transparent:true, leafy:true, hardness:0.15},
   7345: {name:'cherry_planks', tex:{all:'cherry_planks'}, hardness:1.0, tool:'axe'},
+  // ---- deepslate 7400 and its ores 7401-7406: same mining rules and drops as the normal ore, hardness + 1 ----
+  7400: {name:'deepslate', tex:{all:'deepslate'}, hardness:2.5, tool:'pickaxe'},
+  7401: {name:'deepslate_coal_ore', tex:{all:'deepslate_coal_ore'}, hardness:3.0, tool:'pickaxe', dropId:116},
+  7402: {name:'deepslate_iron_ore', tex:{all:'deepslate_iron_ore'}, hardness:3.5, tool:'pickaxe', minTier:1, dropId:117},
+  7403: {name:'deepslate_gold_ore', tex:{all:'deepslate_gold_ore'}, hardness:4.0, tool:'pickaxe', minTier:2, dropId:118},
+  7404: {name:'deepslate_diamond_ore', tex:{all:'deepslate_diamond_ore'}, hardness:4.5, tool:'pickaxe', minTier:2, dropId:115},
+  7405: {name:'deepslate_copper_ore', tex:{all:'deepslate_copper_ore'}, hardness:3.5, tool:'pickaxe', minTier:1, dropId:7220},
+  7406: {name:'deepslate_redstone_ore', tex:{all:'deepslate_redstone_ore'}, hardness:4, tool:'pickaxe', minTier:2, dropId:5000, dropCount:4, transparent:false, solid:true},
   7340: {name:'packed_ice', tex:{all:'packed_ice'}, hardness:0.8, tool:'pickaxe'},
   7341: {name:'blue_ice', tex:{all:'blue_ice'}, hardness:1.2, tool:'pickaxe'},
   7342: {name:'snow_layer', tex:{all:'snow'}, texFrom:12, transparent:true, noCollide:true, boxes:[[0,0,0,1,0.25,1]], hardness:0.1, tool:'shovel'},
@@ -3135,7 +3143,7 @@ const INV_GROUP_ORDER = {
   items:  ['Tools','Armor','Food','Materials','Buckets','Spawn eggs','Music','Utility'],
 };
 const INV_NATURE_TERRAIN = new Set([1,2,3,5,12,17,24,25,26,27,29,59,60,61,236,7340,7341,7342]);
-const INV_NATURE_ORES    = new Set([13,14,15,16]);
+const INV_NATURE_ORES    = new Set([13,14,15,16,7203]);
 const INV_NATURE_PLANTS  = new Set([6,7,38,39,40,229,258,259,260,261,262,263,264,265,266,267,7343,7344]);
 const INV_UTILITY_BLOCKS = new Set([18,19,30,41,43,150,195,196,4052]);
 function invCategoryOf(id){
@@ -3193,13 +3201,7 @@ function oreDropFor(blockId){
 
 // Deepslate and deepslate ores. Each ore keeps the regular ore's mining rules and drop.
 const DEEPSLATE_Y = -24;                 // every block below this height is the deepslate version
-const DEEPSLATE_OF = { 3:7400 };         // regular block id -> deepslate block id
-BLOCKS[7400] = ALL_DEFS[7400] = {name:'deepslate', tex:{all:'deepslate'}, hardness:2.5, tool:'pickaxe'};
-[[13,7401,116],[14,7402,117],[15,7403,118],[16,7404,115],[7203,7405,7220],[6301,7406,5000]].forEach(([from,to,drop])=>{
-  const o = BLOCKS[from] || REDSTONE_ROWS[from], tex = 'deepslate_' + o.name;
-  BLOCKS[to] = ALL_DEFS[to] = {...o, name:tex, tex:{all:tex}, hardness:o.hardness + 1, dropId:drop};
-  DEEPSLATE_OF[from] = to;
-});
+const DEEPSLATE_OF = { 3:7400, 13:7401, 14:7402, 15:7403, 16:7404, 7203:7405, 6301:7406 }; // regular id -> deepslate id (rows are in BLOCKS)
 
 // fill in defaults
 for(const id in BLOCKS){
