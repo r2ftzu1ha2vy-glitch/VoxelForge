@@ -5139,9 +5139,25 @@ const chunkTorchUniform = { value: 0.3 };
 // Set from Game._applyExtraGraphics(); chunk meshes built later pick it up too.
 let CHUNK_SHADOWS = false;
 
+// Share of cherry grove around a point: sampled on a 4-block lattice, then interpolated, so the two greens fade into each other.
+function cherryBlend(w, wx, wz){
+  const cache = w._cherryMix || (w._cherryMix = new Map());
+  const node = (i,k)=>{
+    const key = i+','+k; let f = cache.get(key);
+    if(f === undefined){
+      f = 0;
+      for(let a=-2;a<=2;a++) for(let b=-2;b<=2;b++) if(w.biomeAt((i+a)*4, (k+b)*4) === 'cherry_grove') f += 1/25;
+      cache.set(key, f);
+    }
+    return f;
+  };
+  const i = Math.floor(wx/4), k = Math.floor(wz/4), x = wx/4 - i, z = wz/4 - k;
+  return (node(i,k)*(1-x) + node(i+1,k)*x)*(1-z) + (node(i,k+1)*(1-x) + node(i+1,k+1)*x)*z;
+}
 function patchChunkShader(shader){
+  shader.vertexShader = 'attribute float aCherry;\nvarying float vCherry;\n' + shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\nvCherry = aCherry;');
   shader.uniforms.uTorch = chunkTorchUniform;
-  shader.fragmentShader = 'uniform float uTorch;\n' + shader.fragmentShader.replace(
+  shader.fragmentShader = 'uniform float uTorch;\nvarying float vCherry;\n' + shader.fragmentShader.replace(
     '#include <color_fragment>',
     [
       // vertex colour layout: r = 1 + 4.2*torchLight, g = static shade (leaf stacking), b = unused (1)
@@ -5152,7 +5168,7 @@ function patchChunkShader(shader){
       '  if( vColor.b < 0.99 ){',   // grass: tint only the grey texels, so dirt keeps its own colour
       '    float t = clamp( ( vColor.b - 0.05 ) / 0.9, 0.0, 1.0 );',
       '    vec3 tint = t < 0.5 ? mix( vec3(0.52,0.45,0.12), vec3(0.24,0.52,0.10), t*2.0 ) : mix( vec3(0.24,0.52,0.10), vec3(0.07,0.32,0.07), t*2.0-1.0 );',
-      '    if( vColor.b < -0.5 ) tint = vec3(0.47,0.70,0.40);',
+      '    tint = mix( tint, vec3(0.47,0.70,0.40), clamp( vCherry, 0.0, 1.0 ) );',
       '    float spread = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));',
       '    if( spread < 0.06 ) diffuseColor.rgb *= tint;',
       '  }',
@@ -5561,23 +5577,16 @@ function buildChunkGroup(chunk, data){
     geo.setAttribute('position', new THREE.BufferAttribute(l.pos, 3));
     geo.setAttribute('normal',   new THREE.BufferAttribute(l.nor, 3));
     geo.setAttribute('uv',       new THREE.BufferAttribute(l.uv, 2));
+    const cherry = new Float32Array(l.pos.length/3);   // 0..1 blend toward the cherry grove pastel
     for(let i=0, v=0; i<l.col.length; i+=l.colSize, v+=3){   // b = 0 marks a grass face: store its place on the colour gradient
       if(l.col[i+2] !== 0) continue;
       if(WORLD_TYPE === 'flat'){ l.col[i+2] = 0.5; continue; }   // one plain green, no gradient (0.5 = gradient midpoint)
       const wx = chunk.cx*CHUNK_SIZE + l.pos[v], wz = chunk.cz*CHUNK_SIZE + l.pos[v+2], w = gameInstance.world;
-      // step half a block inward so every vertex of a side face agrees on the biome
-      const q = (v/12)|0, c = q*12;
-      const fx = chunk.cx*CHUNK_SIZE + (l.pos[c]+l.pos[c+3]+l.pos[c+6]+l.pos[c+9])/4 - l.nor[c]*0.5;
-      const fz = chunk.cz*CHUNK_SIZE + (l.pos[c+2]+l.pos[c+5]+l.pos[c+8]+l.pos[c+11])/4 - l.nor[c+2]*0.5;
-      const bk = Math.floor(fx)+','+Math.floor(fz), seen = w._tintBiome || (w._tintBiome = new Map());
-      if(!seen.has(bk)) seen.set(bk, w.biomeAt(Math.floor(fx), Math.floor(fz)));
-      if(seen.get(bk) === 'cherry_grove'){   // b = -1: cherry grove pastel green
-        l.col[i+2] = -1;
-        continue;
-      }
+      cherry[v/3] = cherryBlend(w, wx, wz);
       const m = w.moistureAt(wx, wz);
       l.col[i+2] = 0.05 + 0.9*Math.max(0, Math.min(1, (m - 0.17)/0.17));
     }
+    geo.setAttribute('aCherry', new THREE.BufferAttribute(cherry, 1));
     geo.setAttribute('color',    new THREE.BufferAttribute(l.col, l.colSize));
     geo.setIndex(new THREE.BufferAttribute(l.idx, 1));
     geo.boundingSphere = bound.clone();
@@ -8717,7 +8726,7 @@ function buildHeldObject(id){
         const uv = geo.attributes.uv;
         const faces = ['side','side','top','bottom','side','side']; // px, nx, py, ny, pz, nz
         for(let f=0; f<6; f++){
-          const r = BlockAtlas.rect(iconFaceKey(id, faces[f]));
+          const r = BlockAtlas.rect(heldFaceKey(id, faces[f]));
           for(let v=0; v<4; v++){
             const i = f*4 + v;
             uv.setXY(i, r[0] + uv.getX(i)*(r[2]-r[0]), r[1] + uv.getY(i)*(r[3]-r[1]));
@@ -17129,7 +17138,7 @@ class Game{
         const uv = geo.attributes.uv;
         const faces = ['side','side','top','bottom','side','side']; // px, nx, py, ny, pz, nz
         for(let f=0; f<6; f++){
-          const r = BlockAtlas.rect(iconFaceKey(id, faces[f]));
+          const r = BlockAtlas.rect(heldFaceKey(id, faces[f]));
           for(let v=0; v<4; v++){
             const i = f*4 + v;
             uv.setXY(i, r[0] + uv.getX(i)*(r[2]-r[0]), r[1] + uv.getY(i)*(r[3]-r[1]));
@@ -19549,6 +19558,8 @@ const MISSING_ICON_URLS = new Set();
 const shapeIconCache = {};
 // iconFaces: a block can show another face's art in its inventory icon / held model (the placeable piston is the face-down variant, so its icon shows the pad on top)
 function iconFaceKey(id, face){ const b = BLOCKS[id]; return faceMaterialKey(id, (b && b.iconFaces && b.iconFaces[face]) || face); }
+// held grass uses its original art; the grey tint layer only belongs on the placed block
+function heldFaceKey(id, face){ return id === 1 && face !== 'bottom' ? 'grassraw_' + (face === 'top' ? 'top' : 'side') : iconFaceKey(id, face); }
 function shapeIconDataUrl(blockId){
   const ver = BlockAtlas.texture.version;
   const hit = shapeIconCache[blockId];
@@ -27305,10 +27316,12 @@ const FROST = (function(){
     }catch(err){ console.warn('Grass layer: cannot read pixels', err); }
     x.drawImage(b, 0,0, c.width, c.height); x.drawImage(l, 0,0);
     rawSet(key, c);
+    rawSet(key === k1 ? 'grassraw_top' : 'grassraw_side', b);
   }
   BlockAtlas.setImage = (key, img)=>{ if(key in base){ base[key] = img; compose(key); } else rawSet(key, img); };
   BlockAtlas.reset = key =>{ if(key in base){ base[key] = fallback[key]; compose(key); } else rawReset(key); };
   window.grassBaseArt = face => base[face === 'top' ? k1 : k2];
+  SLOT_PAINT.grassraw_top = 'grass_top'; SLOT_PAINT.grassraw_side = 'grass_side';
   compose(k1); compose(k2);
   for(const [name, key] of [['Grass_top', k1], ['Grass_side', k2]])
     loadImageElement('assets/blocks/'+name+'.png', 2)
