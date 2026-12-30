@@ -7256,10 +7256,15 @@ class World{
     if(this.liquidQueue.size===0) return;
     const cells = Array.from(this.liquidQueue);
     this.liquidQueue.clear();
-    const n = Math.min(budget, cells.length);
-    for(let i=n;i<cells.length;i++) this.liquidQueue.add(cells[i]);
-    for(let i=0;i<n;i++){
-      const [x,y,z] = cells[i].split(',').map(Number);
+    // Only real liquid cells use up the budget; dry cells are thrown away, so a pile of them cannot stall a waterfall.
+    const wet = [];
+    for(let j=0;j<cells.length;j++){
+      if(wet.length >= budget){ this.liquidQueue.add(cells[j]); continue; }
+      const [x,y,z] = cells[j].split(',').map(Number), d = BLOCKS[this._fb(x,y,z)];
+      if(d && d.liquid) wet.push(cells[j]);
+    }
+    for(let i=0;i<wet.length;i++){
+      const [x,y,z] = wet[i].split(',').map(Number);
       this._checkLiquidCell(x,y,z);
     }
   }
