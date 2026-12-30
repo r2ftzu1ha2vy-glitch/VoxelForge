@@ -3192,10 +3192,10 @@ function oreDropFor(blockId){
 // Deepslate and deepslate ores. Each ore keeps the regular ore's mining rules and drop.
 const DEEPSLATE_Y = -24;                 // every block below this height is the deepslate version
 const DEEPSLATE_OF = { 3:7400 };         // regular block id -> deepslate block id
-BLOCKS[7400] = {name:'deepslate', tex:{all:'deepslate'}, hardness:2.5, tool:'pickaxe'};
+BLOCKS[7400] = ALL_DEFS[7400] = {name:'deepslate', tex:{all:'deepslate'}, hardness:2.5, tool:'pickaxe'};
 [[13,7401,116],[14,7402,117],[15,7403,118],[16,7404,115],[7203,7405,7220],[6301,7406,5000]].forEach(([from,to,drop])=>{
-  const o = BLOCKS[from], tex = 'deepslate_' + o.name;
-  BLOCKS[to] = {...o, name:tex, tex:{all:tex}, hardness:o.hardness + 1, dropId:drop};
+  const o = BLOCKS[from] || REDSTONE_ROWS[from], tex = 'deepslate_' + o.name;
+  BLOCKS[to] = ALL_DEFS[to] = {...o, name:tex, tex:{all:tex}, hardness:o.hardness + 1, dropId:drop};
   DEEPSLATE_OF[from] = to;
 });
 
