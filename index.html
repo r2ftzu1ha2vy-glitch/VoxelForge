@@ -15512,6 +15512,11 @@ class Game{
     if(ITEMS[heldId] && ITEMS[heldId].spawnEgg){ // spawn egg: creative only, spawns the mob on the clicked face
       const egg = ITEMS[heldId];
       if(GAME_MODE!=='creative' && !egg.survivalUse) return;
+      // checked before the egg is used up
+      if(!this._canSpawnOn(egg.spawnEgg, this.world.getBlock(px,py-1,pz))){
+        this.showCenterMsg(egg.spawnEgg==='penguin' ? 'Penguins need snow or ice' : 'Animals need grass', 1200);
+        return;
+      }
       if(GAME_MODE!=='creative'){ // boat is used up
         if(!(this.inventoryCounts[heldId] > 0)) return;
         if(--this.inventoryCounts[heldId] <= 0){ delete this.inventoryCounts[heldId]; const i = this.hotbar.indexOf(heldId); if(i!==-1) this.hotbar[i] = 0; this.selectedBlock = 0; }
@@ -15991,15 +15996,15 @@ class Game{
     const map = {}; let n = 0;
     const r2 = (v)=> Math.round(v*100)/100;
     // Zombies first, nearest first, so the 26-mob cap can never push a nearby zombie out of the list (it would
-    // vanish and re-appear on other screens, which looks like teleporting). Range 64 so mobs don't blink out at 40.
+    // vanish and re-appear on other screens, which looks like teleporting). Range 128 so players who are apart still share mobs.
     const cand = [];
     for(const m of this.hostiles) cand.push([m,'zombie']);
     for(const m of this.animals) cand.push([m, m.kind]);
     const dist = (m)=> Math.hypot(m.pos.x-this.pos.x, m.pos.z-this.pos.z);
-    const near = cand.filter(([m])=> m.netId && m.health > 0 && dist(m) <= 64)
+    const near = cand.filter(([m])=> m.netId && m.health > 0 && dist(m) <= 128)
                      .sort((a,b)=> (a[1]==='zombie' ? 0 : 1) - (b[1]==='zombie' ? 0 : 1) || dist(a[0]) - dist(b[0]));
     for(const [m,k] of near){
-      if(n >= 26) break;
+      if(n >= 64) break;   // 40 animals + 24 zombies
       map[m.netId] = { k, x:r2(m.pos.x), y:r2(m.pos.y), z:r2(m.pos.z),
         yaw:r2(Math.atan2(Math.sin(m.yaw), Math.cos(m.yaw))), hp:Math.round(m.health*10)/10 };
       n++;
@@ -16013,6 +16018,12 @@ class Game{
     const key = JSON.stringify(map);
     if(key === this._mobsKey && now - (this._mobsT||0) < 2000) return;
     if(!this._mobsSent || now - (this._mobsDC||0) > 30000){ ref.onDisconnect().remove(); this._mobsDC = now; }
+    // Firebase fires no child_changed for an identical value, so an idle list would expire on other screens: nudge one yaw.
+    if(key === this._mobsKey){
+      this._mobBeat = !this._mobBeat;
+      const first = map[near[0][0].netId];
+      if(this._mobBeat) first.yaw = r2(first.yaw + 0.01);
+    }
     this._mobsSent = true; this._mobsKey = key; this._mobsT = now;
     ref.set(map).catch(err=>{
       if(!this._mobWarned){ this._mobWarned = true; console.warn('Mob sync rejected — add the "mobs" rules to your database.', err); }
@@ -16286,7 +16297,8 @@ class Game{
     // Passive animals: keep a small population loosely near the player, on
     // grass, in daylight-agnostic fashion (they just don't like to spawn at
     // night, matching classic survival-game rules).
-    const maxAnimals = document.body.classList.contains('mobile-ui') ? 60 : 90, maxHostiles = 24; // was 26 / 12
+    // online, everyone's animals are drawn on every screen, so each player keeps fewer and all of them get sent
+    const maxAnimals = ONLINE_MODE ? 40 : document.body.classList.contains('mobile-ui') ? 60 : 90, maxHostiles = 24;
     const px = Math.floor(this.pos.x), pz = Math.floor(this.pos.z);
     // Herds of 2-4 of one kind, four attempts a second, equal odds for cow, pig and sheep.
     this._animalSpawnT = (this._animalSpawnT||0) + (delta||0.016);
@@ -16295,12 +16307,14 @@ class Game{
       if(this.animals.length < maxAnimals && !this.isNight){
         const ang = Math.random()*Math.PI*2, rad = 14 + Math.random()*24;
         const cx = px + Math.floor(Math.cos(ang)*rad), cz = pz + Math.floor(Math.sin(ang)*rad);
-        const kind = ['cow','pig','sheep','penguin'][Math.floor(Math.random()*4)];
+        const land = ['cow','pig','sheep'][Math.floor(Math.random()*3)];   // one herd, one land kind
         for(let n = 2 + Math.floor(Math.random()*3); n > 0 && this.animals.length < maxAnimals; n--){
           const ax = cx + Math.floor(Math.random()*7) - 3, az = cz + Math.floor(Math.random()*7) - 3;
-          if(!BIOME_TREES[this.world.biomeAt(ax,az)]) continue;
-          const ay = this.world.heightAt(ax,az)+1;
-          if(this.isSolidAt(ax,ay-1,az) && !this.isSolidAt(ax,ay,az)) this.spawnAnimal(ax+0.5, ay, az+0.5, kind);
+          const ay = Math.max(this.world.heightAt(ax,az), SEA_LEVEL+1);   // first air block: above the land, or above sea ice
+          const ground = this.world.getBlock(ax,ay-1,az);
+          // grass (1) for cow, pig and sheep; snow (12) or ice for penguins
+          const kind = this._canSpawnOn(land, ground) ? land : this._canSpawnOn('penguin', ground) ? 'penguin' : null;
+          if(kind && !this.isSolidAt(ax,ay,az)) this.spawnAnimal(ax+0.5, ay, az+0.5, kind);
         }
       }
     }
@@ -16319,6 +16333,12 @@ class Game{
     }
   }
 
+  // grass (1) for cow, pig, sheep; snow (12), ice (29), packed ice (7340), blue ice (7341) for penguins
+  _canSpawnOn(kind, ground){
+    if(kind==='cow' || kind==='pig' || kind==='sheep') return ground === 1;
+    if(kind==='penguin') return ground === 12 || ground === 29 || ground === 7340 || ground === 7341;
+    return true; // boats and zombies have no ground rule
+  }
   spawnMobOfKind(kind,x,y,z){
     if(kind==='zombie') this.spawnHostile(x,y,z,true); else this.spawnAnimal(x,y,z,kind);
   }
@@ -27310,6 +27330,7 @@ const FROST = (function(){
   const fallback = { [k1]:paint('grass_top', 1), [k2]:paint('grass_side', 1) };
   const base = Object.assign({}, fallback), over = { [k1]:top, [k2]:side };
   const rawSet = BlockAtlas.setImage.bind(BlockAtlas), rawReset = BlockAtlas.reset.bind(BlockAtlas);
+  let hidden = false; // skyblock and build battle show the base art alone
   function compose(key){
     const b = base[key], o = over[key], c = blank(), x = c.getContext('2d');
     c.width = c.height = Math.max(16, b.width, o.width);
@@ -27321,7 +27342,7 @@ const FROST = (function(){
       for(let i=3;i<d.data.length;i+=4) d.data[i] = d.data[i] < 128 ? 0 : 255;
       lx.putImageData(d,0,0);
     }catch(err){ console.warn('Grass layer: cannot read pixels', err); }
-    x.drawImage(b, 0,0, c.width, c.height); x.drawImage(l, 0,0);
+    x.drawImage(b, 0,0, c.width, c.height); if(!hidden) x.drawImage(l, 0,0);
     rawSet(key, c);
     rawSet(key === k1 ? 'grassraw_top' : 'grassraw_side', b);
   }
@@ -27330,6 +27351,12 @@ const FROST = (function(){
   window.grassBaseArt = face => base[face === 'top' ? k1 : k2];
   SLOT_PAINT.grassraw_top = 'grass_top'; SLOT_PAINT.grassraw_side = 'grass_side';
   compose(k1); compose(k2);
+  const publishBase = Game.prototype._publishMobs; // runs every frame, paused or not
+  Game.prototype._publishMobs = function(){
+    const hide = WORLD_TYPE === 'skyblock' || WORLD_TYPE === 'buildbattle';
+    if(hide !== hidden){ hidden = hide; compose(k1); compose(k2); }
+    return publishBase.apply(this, arguments);
+  };
   for(const [name, key] of [['Grass_top', k1], ['Grass_side', k2]])
     loadImageElement('assets/blocks/'+name+'.png', 2)
       .catch(()=> loadImageElement('assets/blocks/'+name.toLowerCase()+'.png', 1))
