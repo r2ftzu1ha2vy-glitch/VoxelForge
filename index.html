@@ -1200,14 +1200,19 @@
   body.mobile-ui #inventoryPanel .invHead{padding-left:44px; padding-right:0; min-height:42px;}
   body.mobile-ui #craftingPanel #craftTitle{padding-left:44px; min-height:42px;}
   /* ---------- phone inventory: hotbar first, bigger touch targets ---------- */
-  body.mobile-ui #inventoryPanel .invBox, body.mobile-ui #inventoryPanel .invCols, body.mobile-ui #inventoryPanel .invLeft, body.mobile-ui #inventoryPanel .invRight{display:contents;}
-  body.mobile-ui #inventoryPanel .invBox{display:flex; flex-direction:column;}
-  body.mobile-ui #inventoryPanel .invBox > *, body.mobile-ui #inventoryPanel .invLeft > *, body.mobile-ui #inventoryPanel .invRight > *{flex-shrink:0; order:5;}
+  /* two columns: inventory on the left, crafting on the right, each scrolling on its own */
+  body.mobile-ui #inventoryPanel .invBox{display:flex; flex-direction:column; width:calc(100vw - 8px); max-width:none; max-height:calc(100dvh - 8px); overflow:hidden; padding:8px; box-sizing:border-box;}
+  body.mobile-ui #inventoryPanel .invCols{display:grid; grid-template-columns:minmax(0,1.6fr) minmax(128px,1fr); grid-template-rows:minmax(0,1fr); gap:8px; min-height:0; height:calc(100dvh - 26px);}
+  body.mobile-ui #inventoryPanel .invLeft, body.mobile-ui #inventoryPanel .invRight{display:flex; flex-direction:column; min-width:0; min-height:0; overflow-y:auto; overscroll-behavior:contain;}
+  body.mobile-ui #inventoryPanel .invLeft > *, body.mobile-ui #inventoryPanel .invRight > *{flex-shrink:0; order:5;}
   body.mobile-ui #inventoryPanel .invHead{order:0;}
   body.mobile-ui #inventoryPanel #hbEditor{order:1; margin-bottom:8px;}
   body.mobile-ui #inventoryPanel .vfTabs{order:2;}
-  body.mobile-ui #inventoryPanel #invSearch{order:3;}
-  body.mobile-ui #inventoryPanel #invGrid{order:4; grid-template-columns:repeat(auto-fill,minmax(54px,1fr)); max-height:38vh; max-height:38dvh;}
+  body.mobile-ui #inventoryPanel #invSearch{order:3; width:100%; box-sizing:border-box;}
+  body.mobile-ui #inventoryPanel #invGrid{order:4; grid-template-columns:repeat(auto-fill,minmax(46px,1fr)); max-height:none; overflow:visible;}
+  body.mobile-ui #inventoryPanel #invCraftSection{margin:0; padding-left:0; padding-right:0;}
+  body.mobile-ui #inventoryPanel .craftWrap{flex-direction:column; align-items:center; gap:6px;}
+  body.mobile-ui #inventoryPanel .craftArrow{transform:rotate(90deg);}
   body.mobile-ui #inventoryPanel .vfTab{min-height:44px;}
   body.mobile-ui #inventoryPanel #invSearch{min-height:44px; font-size:16px;}
   body.mobile-ui #inventoryPanel .dropRow .vf-btn{min-height:44px;}
@@ -8788,7 +8793,7 @@ function _armorMat(tier, shade){
   const k = tier+':'+shade;
   if(!_armorMats[k]){
     const c = new THREE.Color(ARMOR_TIER_COLORS[tier]); c.multiplyScalar(shade);
-    _armorMats[k] = new THREE.MeshLambertMaterial({ color:c });
+    _armorMats[k] = new THREE.MeshLambertMaterial({ color:c, visible:!_armorCustom[tier] || shade===0.99 });
   }
   return _armorMats[k];
 }
@@ -8801,7 +8806,25 @@ const ARMOR_PAL = {
 };
 // model-pixel size of each box [w,h,d] per armor piece
 const ARMOR_DIMS = { head:[8,8,8], chest:[8,12,4], arm:[4,5,4], belt:[8,3,4], leg:[4,8,4], boot:[4,4,4], pauldron:[4,2,4] };
-const _armorTexCache = {}, _armorSetCache = {};
+const _armorTexCache = {}, _armorSetCache = {}, _armorCustom = {};
+// Armor art like block art, one PNG per face: assets/items/<tier>_<piece>_<top|side|front|back>.png
+// Arms, shoulders and belt first try their own name, e.g. iron_chestplate_arm_front.png. Missing faces use _side.
+function _loadArmorPng(tex, tier, kind, face){
+  const piece = {head:'helmet', chest:'chestplate', arm:'chestplate', pauldron:'chestplate', belt:'leggings', leg:'leggings', boot:'boots'}[kind];
+  const base = 'assets/items/' + ['','iron','gold','diamond'][tier] + '_' + piece;
+  const stems = (kind==='arm' || kind==='pauldron' || kind==='belt') ? [base+'_'+kind, base] : [base];
+  const faces = face === 'side' ? ['side'] : [face === 'cap' ? 'top' : face, 'side'];
+  const urls = stems.flatMap(s=> faces.map(f=> s+'_'+f+'.png'));
+  const next = i=>{
+    if(i >= urls.length) return;
+    loadImageElement(urls[i], 1).then(img=>{
+      tex.dispose(); tex.image = img; tex.needsUpdate = true;
+      _armorCustom[tier] = true;                       // the art is now the whole model: hide the plain trim pieces
+      for(const k in _armorMats) if(k.startsWith(tier+':') && !k.endsWith(':0.99')) _armorMats[k].visible = false;
+    }, ()=> next(i+1));
+  };
+  next(0);
+}
 function _armorFaceTex(tier, kind, face){ // face: 'front' | 'back' | 'side' | 'cap'
   const key = tier+':'+kind+':'+face;
   if(_armorTexCache[key]) return _armorTexCache[key];
@@ -8866,6 +8889,7 @@ function _armorFaceTex(tier, kind, face){ // face: 'front' | 'back' | 'side' | '
   }
   const tex = new THREE.CanvasTexture(c);
   tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+  _loadArmorPng(tex, tier, kind, face);
   return (_armorTexCache[key] = tex);
 }
 // six materials in BoxGeometry face order for one piece
@@ -8909,7 +8933,7 @@ function setModelArmor(model, code){
     mesh.position.set(ox*P, oy*P, oz*P); mesh.userData.armor = true; m.add(mesh);
   };
   const head=code&3, chest=(code>>2)&3, legs=(code>>4)&3, feet=(code>>6)&3;
-  if(model.bust) model.bust.setArmor(chest, chest ? _armorMat(chest, 1) : null);
+  if(model.bust) model.bust.setArmor(chest, chest ? _armorMat(chest, 0.99) : null);
   // helmet: plated dome with a face opening and a raised crest
   add('head','head',head,1.0, 0,4,0);
   flat('head',head, 1.4,1.6,7, 0,9.5,0.2, 'dark');
@@ -19568,7 +19592,9 @@ function shapeIconDataUrl(blockId){
     const t = tile(id, face), W = t[2], H = t[3];
     ctx.save();
     ctx.setTransform((pu[0]-p0[0])/W, (pu[1]-p0[1])/W, (pv[0]-p0[0])/H, (pv[1]-p0[1])/H, p0[0], p0[1]);
-    try{ ctx.drawImage(atlas, t[0], t[1], W, H, 0, 0, W, H); }catch(e){}
+    // inventory icons show grass with its original art, without the grey Grass_top / Grass_side tint layer
+    const art = id === 1 && face !== 'bottom' && window.grassBaseArt && window.grassBaseArt(face === 'top' ? 'top' : 'side');
+    try{ if(art) ctx.drawImage(art, 0, 0, W, H); else ctx.drawImage(atlas, t[0], t[1], W, H, 0, 0, W, H); }catch(e){}
     if(shade > 0){ ctx.globalCompositeOperation = 'source-atop'; ctx.fillStyle = 'rgba(0,0,0,'+shade+')'; ctx.fillRect(0, 0, W, H); }
     ctx.restore();
   };
@@ -27282,6 +27308,7 @@ const FROST = (function(){
   }
   BlockAtlas.setImage = (key, img)=>{ if(key in base){ base[key] = img; compose(key); } else rawSet(key, img); };
   BlockAtlas.reset = key =>{ if(key in base){ base[key] = fallback[key]; compose(key); } else rawReset(key); };
+  window.grassBaseArt = face => base[face === 'top' ? k1 : k2];
   compose(k1); compose(k2);
   for(const [name, key] of [['Grass_top', k1], ['Grass_side', k2]])
     loadImageElement('assets/blocks/'+name+'.png', 2)
