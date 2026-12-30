@@ -1202,7 +1202,7 @@
   /* ---------- phone inventory: hotbar first, bigger touch targets ---------- */
   /* two columns: inventory on the left, crafting on the right, each scrolling on its own */
   body.mobile-ui #inventoryPanel .invBox{display:flex; flex-direction:column; width:calc(100vw - 8px); max-width:none; max-height:calc(100dvh - 8px); overflow:hidden; padding:8px; box-sizing:border-box;}
-  body.mobile-ui #inventoryPanel .invCols{display:grid; grid-template-columns:minmax(0,1.6fr) minmax(128px,1fr); grid-template-rows:minmax(0,1fr); gap:8px; min-height:0; height:calc(100dvh - 26px);}
+  body.mobile-ui #inventoryPanel .invCols{display:grid; grid-template-columns:minmax(0,1.6fr) minmax(128px,1fr); grid-template-rows:minmax(0,1fr); align-items:stretch; gap:8px; min-height:0; height:calc(100dvh - 26px);}
   body.mobile-ui #inventoryPanel .invLeft, body.mobile-ui #inventoryPanel .invRight{display:flex; flex-direction:column; min-width:0; min-height:0; overflow-y:auto; overscroll-behavior:contain;}
   body.mobile-ui #inventoryPanel .invLeft > *, body.mobile-ui #inventoryPanel .invRight > *{flex-shrink:0; order:5;}
   body.mobile-ui #inventoryPanel .invHead{order:0;}
@@ -1213,6 +1213,8 @@
   body.mobile-ui #inventoryPanel #invCraftSection{margin:0; padding-left:0; padding-right:0;}
   body.mobile-ui #inventoryPanel .craftWrap{flex-direction:column; align-items:center; gap:6px;}
   body.mobile-ui #inventoryPanel .craftArrow{transform:rotate(90deg);}
+  /* slots fill both columns, so a swipe that starts on one must still scroll (also while carrying a stack) */
+  body.mobile-ui #inventoryPanel .invCols, body.mobile-ui #inventoryPanel .invCols *{touch-action:pan-y !important;}
   body.mobile-ui #inventoryPanel .vfTab{min-height:44px;}
   body.mobile-ui #inventoryPanel #invSearch{min-height:44px; font-size:16px;}
   body.mobile-ui #inventoryPanel .dropRow .vf-btn{min-height:44px;}
