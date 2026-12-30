@@ -9754,50 +9754,85 @@ function mobTexture(canvas){
 
 // ---- Baby animals: 8x8 pixel tiles (face | coat | front of body), big head, stubby legs ----
 const BABY_CHANCE = 0.2; // per spawned animal, natural or egg
+// Hand-placed 8x8 tiles. One texel is one model pixel: a face smaller than 8 samples the middle of its tile.
+// tiles: F face, C coat, T top of head / coat detail, L legs, N snout or beak, E ears / horns
 const BABY_ART = {
-  cow:     { coat:'#f0ebe0', leg:'#6a4430', face(f){ f('#6a4430',0,0,3,3); f('#e9a5a0',2,5,4,3); f('#7b3446',3,6); f('#7b3446',4,6); } },
-  pig:     { coat:'#f0a8b4', leg:'#e08c9c', face(f){ f('#e68a9c',2,5,4,2); f('#7b3446',3,5); f('#7b3446',4,5); } },
-  sheep:   { coat:'#eee6d2', leg:'#c9a584', face(f){ f('#d9b89a',1,2,6,6); f('#e59a9a',3,6,2,1); } },
-  penguin: { coat:'#2b3348', leg:'#f2a02c', belly:'#f4f4f0', face(f){ f('#f4f4f0',1,2,2,5); f('#f4f4f0',5,2,2,5); f('#f4f4f0',3,4,2,3); f('#f2a02c',3,5,2,1); } },
+  cow: { pal:{W:'#fbf6ec',S:'#eee5d6',B:'#8a5a3c',K:'#1d1512',P:'#f7a9b4',M:'#f6bcc0',H:'#e9dcb8'},
+    F:['BBBWWWWW','BBBWWWWW','BBWWWWWW','WWWWWWWW','WKWWWWKW','PKWWWWKP','WWWWWWWW','WWWWWWWW'],
+    C:['WWWWWWWW','WBBWWWWW','BBBBWWWW','BBBWWWWW','WBWWWBBW','WWWWBBBW','WWWWWBWW','SSSSSSSS'],
+    T:['BBBWWWWW','BBBBWWWW','BBWWWWWW','WWWWWWWW','WWWWWWWW','WWWWWBBW','WWWWWBBW','WWWWWWWW'],
+    L:'W', N:'M', E:'H', dot:'#8d4a55' },
+  pig: { pal:{W:'#f9b9c4',S:'#eea3b1',K:'#2a1620',P:'#f48ea3',M:'#ee8fa4',D:'#d9788e'},
+    F:['WWWWWWWW','WWWWWWWW','WWWWWWWW','WKWWWWKW','WKWWWWKW','PPWWWWPP','WWWWWWWW','WWWWWWWW'],
+    C:['WWWWWWWW','WWWWWWWW','WWWWWWWW','WWWWWWWW','WWWWWWWW','WWWWWWWW','SWWWWWWS','SSSSSSSS'],
+    L:'S', N:'M', E:'D', dot:'#8a3d52' },
+  sheep: { pal:{W:'#fffaf0',S:'#eadfcb',F:'#f0cfae',K:'#241a14',P:'#f59f9f',M:'#d79c8c'},
+    F:['WWWWWWWW','WSWWSWWS','WFFFFFFW','FFFFFFFF','FKFFFFKF','PKFFFFKP','FFFMMFFF','WFFFFFFW'],
+    C:['WWWSWWWW','WSWWWWSW','WWWWSWWW','SWWWWWWS','WWSWWWWW','WWWWWSWW','WSWWWWWW','SSWSSWSS'],
+    L:'F', E:'F' },
+  penguin: { pal:{W:'#ffffff',N:'#3d4a6b',S:'#333e5c',K:'#14100f',P:'#f8a5b6',O:'#ffad33'},
+    F:['NNNNNNNN','NNNNNNNN','NWWNNWWN','WWWWWWWW','WKWWWWKW','PKWWWWKP','WWWWWWWW','NWWWWWWN'],
+    C:['NNNNNNNN','NNNNNNNN','NNNNNNNN','NNNNNNNN','NNNNNNNN','NNNNNNNN','SNNNNNNS','SSSSSSSS'],
+    B:['NWWWWWWN','NWWWWWWN','WWWWWWWW','WWWWWWWW','WWWWWWWW','WWWWWWWW','NWWWWWWN','NNWWWWNN'],
+    L:'O', N:'O', E:'S' },
 };
+const BABY_TILES = ['F','C','T','L','N','E','B'];
 const BABY_TEX = {};
 function getBabyTexture(kind){
   if(BABY_TEX[kind]) return BABY_TEX[kind];
-  const a = BABY_ART[kind], c = makeCanvas(32), x = c.getContext('2d');
-  const f = (col,px,py,w=1,h=1)=>{ x.fillStyle = col; x.fillRect(px,py,w,h); };
-  f(a.coat,0,0,24,32); f(a.belly || a.coat,17,0,6,32);
-  if(kind==='cow') f('#6a4430',10,2,4,3);
-  a.face(f);
-  f('#14100f',1,3); f('#14100f',6,3); // two dot eyes
-  const t = mobTexture(c);
-  t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
-  return (BABY_TEX[kind] = t);
+  const a = BABY_ART[kind], c = makeCanvas(64), x = c.getContext('2d');
+  BABY_TILES.forEach((name, i)=>{
+    const art = a[name] || a.C; // a letter is a flat tile, rows are pixel art
+    for(let py=0; py<8; py++) for(let px=0; px<8; px++){
+      x.fillStyle = a.pal[typeof art === 'string' ? art : art[py][px]];
+      x.fillRect(i*8+px, py, 1, 1);
+    }
+  });
+  if(a.dot){ x.fillStyle = a.dot; x.fillRect(4*8+2, 4, 1, 1); x.fillRect(4*8+5, 4, 1, 1); } // nostrils
+  return (BABY_TEX[kind] = mobTexture(c));
 }
 function buildBabyModel(kind){
-  const P = 1/16, art = BABY_ART[kind], tex = getBabyTexture(kind), group = new THREE.Group(), meshes = [], legs = [];
+  const P = 1/20, tex = getBabyTexture(kind), group = new THREE.Group(), meshes = [], legs = [];
   group.rotation.order = 'YXZ';
-  // canvas is 32x32, tiles sit in its top 8 rows. BoxGeometry face 5 is -Z, the front.
-  const box = (w,h,d,x,y,z,front,side,to)=>{
+  // BoxGeometry face order: +x -x +y -y +z -z; -Z is the front
+  const box = (w,h,d,x,y,z,tile,over={},to)=>{
     const geo = new THREE.BoxGeometry(w*P,h*P,d*P), uv = geo.attributes.uv;
+    const size = [[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
     for(let i=0;i<uv.count;i++){
-      const tile = Math.floor(i/4)===5 ? front : side;
-      uv.setXY(i, (tile*8 + 0.05 + uv.getX(i)*(tile===2 ? 7 : 7.9))/32, (24 + uv.getY(i)*8)/32);
+      const face = Math.floor(i/4), col = BABY_TILES.indexOf(over[face] || tile);
+      const tw = Math.min(8,size[face][0]), th = Math.min(8,size[face][1]);
+      const u0 = col*8 + Math.floor((8-tw)/2), v0 = Math.floor((8-th)/2);
+      uv.setXY(i, (u0 + 0.02 + uv.getX(i)*(tw-0.04))/64, 1 - (v0 + 0.02 + (1-uv.getY(i))*(th-0.04))/64);
     }
     const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
     m.position.set(x*P,y*P,z*P); (to||group).add(m); meshes.push(m); return m;
   };
-  const legBox = (x,z)=>{
-    const pivot = new THREE.Group(); pivot.position.set(x*P, 3*P, z*P); group.add(pivot); legs.push(pivot);
-    const m = box(2,3,2, 0,-1.5,0, 1,1, pivot);
-    m.material.map = null; m.material.color.set(art.leg);
+  const leg = (w,h,d,x,z)=>{
+    const pivot = new THREE.Group(); pivot.position.set(x*P, h*P, z*P); group.add(pivot); legs.push(pivot);
+    box(w,h,d, 0,-h/2,0, 'L', {}, pivot);
   };
-  const bird = kind==='penguin';
-  const body = bird ? box(6,6,5, 0,5.5,0, 2,1) : box(6,5,8, 0,5.5,1, 1,1);
-  const head = bird ? box(7,7,6, 0,11.5,-0.5, 0,1) : box(7,7,6, 0,9.5,-4.5, 0,1);
-  if(bird){ legBox(-1.8,-0.5); legBox(1.8,-0.5); box(1,4,3, -3.5,5.5,0, 1,1); box(1,4,3, 3.5,5.5,0, 1,1); }
-  else {
-    for(const [x,z] of [[-2,-1.5],[2,-1.5],[-2,3.5],[2,3.5]]) legBox(x,z);
-    for(const x of [-3.5,3.5]) box(2,2,1, x,13,-4, 1,1); // ears
+  let body, head;
+  if(kind==='penguin'){
+    body = box(8,6,7, 0,4,0, 'C', {5:'B'});
+    head = box(8,8,8, 0,10.9,0, 'C', {5:'F'});
+    box(2,1,2, 0,8.9,-4.9, 'N');
+    for(const x of [-4.5,4.5]) box(1,4,3, x,4.5,0, 'E');
+    for(const x of [-2,2]) leg(3,1,4, x,-1);
+  } else {
+    body = box(7,6,8, 0,6,2, 'C');
+    head = box(8,8,8, 0,10,-4, 'C', kind==='sheep' ? {5:'F'} : {5:'F', 2:'T'});
+    for(const [x,z] of [[-2,0],[2,0],[-2,4.5],[2,4.5]]) leg(3,3,3, x,z);
+    if(kind==='sheep'){
+      box(9,2,8, 0,14.2,-3.4, 'C');
+      for(const x of [-4.8,4.8]) box(2,2,2, x,11,-4, 'E');
+    } else {
+      box(4,3,1, 0,7.5,-8.5, 'N');
+      if(kind==='pig') for(const x of [-2.8,2.8]) box(2,2,1, x,14.8,-5.5, 'E');
+      else {
+        for(const x of [-2.5,2.5]) box(1,2,1, x,14.8,-4, 'E');
+        for(const x of [-5,5]) box(2,2,1, x,11.5,-4, 'C');
+      }
+    }
   }
   return { group, parts:{ body, head, legs, flashMeshes:meshes } };
 }
