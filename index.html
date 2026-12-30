@@ -7820,7 +7820,7 @@ class World{
   _oreVeinMap(cx,cy,cz){
     const CS = CHUNK_SIZE;
     if(cy*CS > 150) return null;
-    const map = new Uint8Array(CS*CS*CS);
+    const map = new Uint16Array(CS*CS*CS);   // 16 bit: ore ids go above 255 (redstone ore is 6301)
     const y0 = cy*CS;
     const DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
     let any = false;
