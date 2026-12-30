@@ -3184,6 +3184,16 @@ function oreDropFor(blockId){
   return map[blockId] || null;
 }
 
+// Deepslate and deepslate ores. Each ore keeps the regular ore's mining rules and drop.
+const DEEPSLATE_Y = -24;                 // every block below this height is the deepslate version
+const DEEPSLATE_OF = { 3:7400 };         // regular block id -> deepslate block id
+BLOCKS[7400] = {name:'deepslate', tex:{all:'deepslate'}, hardness:2.5, tool:'pickaxe'};
+[[13,7401,116],[14,7402,117],[15,7403,118],[16,7404,115],[7203,7405,7220],[6301,7406,5000]].forEach(([from,to,drop])=>{
+  const o = BLOCKS[from], tex = 'deepslate_' + o.name;
+  BLOCKS[to] = {...o, name:tex, tex:{all:tex}, hardness:o.hardness + 1, dropId:drop};
+  DEEPSLATE_OF[from] = to;
+});
+
 // fill in defaults
 for(const id in BLOCKS){
   const b = BLOCKS[id];
@@ -3696,6 +3706,20 @@ const REDSTONE = (function(){
     paintNoise(ctx, '#b8251c', seed, {variance:20, speckleChance:0.22, speckleColor:'#ff5a3c', speckleVariance:30});
     ctx.fillStyle = '#7a1510'; for(const a of [0,15]){ ctx.fillRect(a,0,1,16); ctx.fillRect(0,a,16,1); }
   };
+  const slate = (ctx, seed)=>paintNoise(ctx, '#4b4b51', seed, {variance:12, speckleChance:0.16, speckleColor:'#35353b', speckleVariance:10});
+  TP.deepslate = slate;
+  for(const ore of ['coal_ore','iron_ore','gold_ore','diamond_ore','cw_copper_ore','redstone_ore']){
+    const key = 'deepslate_' + (ore === 'cw_copper_ore' ? 'copper_ore' : ore);
+    TP[key] = (ctx, seed)=>{
+      TP[ore](ctx, seed);
+      const w = ctx.canvas.width, ht = ctx.canvas.height, art = ctx.getImageData(0, 0, w, ht), d = art.data;
+      for(let i=0;i<d.length;i+=4){     // darken only the grey stone, leaving the ore flecks bright
+        const hi = Math.max(d[i],d[i+1],d[i+2]), lo = Math.min(d[i],d[i+1],d[i+2]);
+        if(hi - lo < 16 && hi > 80){ d[i]*=0.54; d[i+1]*=0.54; d[i+2]*=0.58; }
+      }
+      ctx.putImageData(art, 0, 0);
+    };
+  }
   TP.redstone_ore = (ctx, seed)=>{
     paintNoise(ctx, '#8a8a8e', seed, {variance:14, speckleChance:0.12, speckleColor:'#6f6f74', speckleVariance:18});
     const rnd = mulberry32(seed + 5);
@@ -5123,7 +5147,7 @@ function patchChunkShader(shader){
       '  if( vColor.b < 0.99 ){',   // grass: tint only the grey texels, so dirt keeps its own colour
       '    float t = clamp( ( vColor.b - 0.05 ) / 0.9, 0.0, 1.0 );',
       '    vec3 tint = t < 0.5 ? mix( vec3(0.52,0.45,0.12), vec3(0.24,0.52,0.10), t*2.0 ) : mix( vec3(0.24,0.52,0.10), vec3(0.07,0.32,0.07), t*2.0-1.0 );',
-      '    if( vColor.b < -0.5 ) tint = mix( vec3(0.34,0.50,0.20), vec3(0.78,0.36,0.44), clamp( -vColor.b - 1.0, 0.0, 1.0 ) );',
+      '    if( vColor.b < -0.5 ) tint = vec3(0.47,0.70,0.40);',
       '    float spread = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));',
       '    if( spread < 0.06 ) diffuseColor.rgb *= tint;',
       '  }',
@@ -5534,6 +5558,7 @@ function buildChunkGroup(chunk, data){
     geo.setAttribute('uv',       new THREE.BufferAttribute(l.uv, 2));
     for(let i=0, v=0; i<l.col.length; i+=l.colSize, v+=3){   // b = 0 marks a grass face: store its place on the colour gradient
       if(l.col[i+2] !== 0) continue;
+      if(WORLD_TYPE === 'flat'){ l.col[i+2] = 0.5; continue; }   // one plain green, no gradient (0.5 = gradient midpoint)
       const wx = chunk.cx*CHUNK_SIZE + l.pos[v], wz = chunk.cz*CHUNK_SIZE + l.pos[v+2], w = gameInstance.world;
       // step half a block inward so every vertex of a side face agrees on the biome
       const q = (v/12)|0, c = q*12;
@@ -5541,8 +5566,8 @@ function buildChunkGroup(chunk, data){
       const fz = chunk.cz*CHUNK_SIZE + (l.pos[c+2]+l.pos[c+5]+l.pos[c+8]+l.pos[c+11])/4 - l.nor[c+2]*0.5;
       const bk = Math.floor(fx)+','+Math.floor(fz), seen = w._tintBiome || (w._tintBiome = new Map());
       if(!seen.has(bk)) seen.set(bk, w.biomeAt(Math.floor(fx), Math.floor(fz)));
-      if(seen.get(bk) === 'cherry_grove'){   // b <= -1: -1 green .. -2 pink
-        l.col[i+2] = -1.5 - 0.5*Math.sin(wx*0.31)*Math.sin(wz*0.27);
+      if(seen.get(bk) === 'cherry_grove'){   // b = -1: cherry grove pastel green
+        l.col[i+2] = -1;
         continue;
       }
       const m = w.moistureAt(wx, wz);
@@ -5814,10 +5839,10 @@ function playBreakSound(blockName){
    biome moisture, cave carving and tree placement, seeded per world.
 ------------------------------------------------------------------------- */
 const CHUNK_SIZE = 16;
-const MIN_Y = -10;            // world floor (bedrock layer)
+const MIN_Y = -100;           // world floor (bedrock layer)
 const MAX_Y = 356;            // highest block that can be placed (build limit)
 const WORLD_HEIGHT = MAX_Y + 1; // blocks are valid for MIN_Y <= y < WORLD_HEIGHT
-const CY_MIN = Math.floor(MIN_Y / CHUNK_SIZE);   // -1: lowest chunk layer
+const CY_MIN = Math.floor(MIN_Y / CHUNK_SIZE);   // lowest chunk layer
 const CY_MAX = Math.floor(MAX_Y / CHUNK_SIZE);   // 22: highest chunk layer
 const CY_BASE_HI = 7;         // terrain tops out below y=128, so chunks above this are only streamed when the player is up high
 const CHUNKS_Y = CY_BASE_HI - CY_MIN + 1; // chunk layers always streamed
@@ -7305,6 +7330,49 @@ class World{
   }
 
   // height map function (world x,z) -> surface Y
+  _canyonAt(x,z){   // 0 outside, 1 on a canyon floor
+    const mask = smoothRange(0.02, 0.22, sfbm2(x*0.0016, z*0.0016, this.seed+5151, 2));
+    if(mask <= 0) return {mask:0, cut:0};
+    const n = Math.abs(sfbm2((x+sfbm2(x*0.012, z*0.012, this.seed+5152, 2)*22)*0.0031, z*0.0031, this.seed+5153, 3));
+    const k = mask*(1 - smoothRange(0.015, 0.11, n));
+    return {mask, cut:(smoothRange(0,0.3,k) + smoothRange(0.38,0.55,k) + smoothRange(0.7,0.9,k))/3};   // stepped walls
+  }
+  // One possible cavern per 56-block cell, always inside its cell. q < 1 is inside.
+  _roomAt(wx,wz){
+    const G = 56, i = Math.floor(wx/G), k = Math.floor(wz/G);
+    const r = n => Math.min(0.999, hash2(i,k,this.seed+n)*2);
+    if(r(8101) > 0.6) return null;
+    const rad = 14 + r(8102)*8, ry = 7 + r(8103)*4;
+    const w = 1 + sfbm2(wx*0.09, wz*0.09, this.seed+8104, 2)*0.35;
+    const flat = ((wx - (i*G+26+r(8105)*4))**2 + (wz - (k*G+26+r(8106)*4))**2) / (rad*w)**2;
+    if(flat >= 1.35) return null;
+    const cy = Math.round(-64 + r(8107)*72);
+    return {flat, cy, ry, lake: Math.floor(cy - ry*0.45), q(y){ return this.flat + ((y-this.cy)/this.ry)**2; }};
+  }
+  // Natural arch or curled overhang: at most one per 80-block cell.
+  _archCell(i,k){
+    const map = this._arches || (this._arches = new Map()), key = i+','+k;
+    if(map.has(key)) return map.get(key);
+    const r = n => Math.min(0.999, hash2(i,k,this.seed+n)*2);
+    let a = null;
+    if(r(8201) < 0.55){
+      const G = 80, x = Math.floor(i*G+24+r(8202)*32), z = Math.floor(k*G+24+r(8203)*32);
+      const half = 8 + Math.floor(r(8204)*7), rise = 9 + Math.floor(r(8205)*7), alongX = r(8206) < 0.5;
+      const e0 = this.heightAt(x-(alongX?half:0), z-(alongX?0:half)), e1 = this.heightAt(x+(alongX?half:0), z+(alongX?0:half));
+      const overhang = r(8207) < 0.4;
+      const base = overhang ? e0 : Math.min(e0,e1);
+      if(base >= SEA_LEVEL+6 && base+rise <= 121 && (overhang || Math.abs(e0-e1) <= 14)) a = {x,z,half,rise,alongX,overhang,base};
+    }
+    map.set(key,a); return a;
+  }
+  _archSolid(a,wx,wy,wz){
+    if(!a) return false;
+    const u = a.alongX ? wx-a.x : wz-a.z, v = a.alongX ? wz-a.z : wx-a.x;
+    if(Math.abs(v) > 2 || (a.overhang && u > a.half*0.2) || wy < a.base-3) return false;
+    const t = Math.hypot(u/a.half, Math.max(0, wy-a.base)/a.rise);
+    return t >= 0.72 && t <= 1.08 - Math.abs(v)*0.04;
+  }
+
   heightAt(wx,wz){
     if(isFlatLike()) return WORLD_TYPE==='skyblock' ? SKY_SURFACE_Y : FLAT_SURFACE_Y;
     const cache = this._heights || (this._heights = new Map());
@@ -7345,6 +7413,11 @@ class World{
         const t = h/11, k = Math.floor(t);
         h += ((k + smoothRange(0.32, 0.68, t - k))*11 - h)*cliffs*0.85;
       }
+    }
+    const can = this._canyonAt(wx,wz);
+    if(can.mask > 0 && h > SEA_LEVEL+4){
+      h += can.mask*14*(1 - range);                  // raise a plateau so the canyon has depth
+      h -= (h - (SEA_LEVEL+2))*can.cut;
     }
     const knee = SEA_LEVEL + 68;                     // soft ceiling, so summits stay pointed instead of clipping flat
     if(h > knee) h = knee + 27*(1 - Math.exp((knee - h)/27));
@@ -7543,7 +7616,7 @@ class World{
   //   { dx, dz }  the direction of the open side   { ys }  y of the source   { hN }  the surface y of the column it pours into
   _springAt(wx,wz){
     if(isFlatLike() || this.isFarlands(wx,wz)) return null;
-    if(Math.min(0.999, hash2(wx,wz,this.seed+9091)*2) > SPRING_CHANCE) return null;   // hash2 fills ~0..0.5: rescale
+    if(Math.min(0.999, hash2(wx,wz,this.seed+9091)*2) > SPRING_CHANCE*4) return null;   // hash2 fills ~0..0.5: rescale
     const hC = this.heightAt(wx,wz);
     if(hC < SEA_LEVEL + SPRING_MIN_Y) return null;
     let bh = hC, dx = 0, dz = 0;
@@ -7553,7 +7626,7 @@ class World{
     }
     if(hC - bh < SPRING_MIN_DROP || bh <= SEA_LEVEL) return null;
     const biome = this.biomeAt(wx,wz);                                                 // the dearer check goes last
-    if(biome !== 'mountains' && biome !== 'snowy_peak' && biome !== 'volcanic') return null;
+    if(!(this._canyonAt(wx,wz).mask > 0.5) && biome !== 'mountains' && biome !== 'snowy_peak' && biome !== 'volcanic') return null;
     const lo = bh + 1, hi = hC - 2;                                                    // inside the rock, below the top layer, above the foot of the slope
     const ys = lo + Math.floor(Math.min(0.999, hash2(wx,wz,this.seed+9092)*2) * (hi - lo + 1));
     return { dx, dz, ys, hN:bh, lava: biome === 'volcanic' };
@@ -7822,6 +7895,8 @@ class World{
   // True when the generator removed the block at (wx,wy,wz) as part of a cave.
   _isCaveAir(wx,wy,wz,surfaceY){
     const depth = surfaceY - wy;
+    const room = depth > 6 ? this._roomAt(wx,wz) : null;
+    if(room && room.q(wy) < 1) return wy > room.lake;
     const entrance = this._caveEntranceAt(wx,wz,surfaceY);
     if(depth < (entrance ? 1 : CAVE_MIN_DEPTH)) return false;
     const f = this._caveOut || (this._caveOut = new Float32Array(3));
@@ -7880,6 +7955,7 @@ class World{
             else if(wy < FLAT_SURFACE_Y-1) id = 2;
             else if(wy === FLAT_SURFACE_Y-1) id = 1;
             if(hc){ const hi = wy - hc.lo; if(hi >= 0 && hi < hc.ids.length && hc.ids[hi] >= 0) id = hc.ids[hi]; }
+            if(wy < DEEPSLATE_Y) id = DEEPSLATE_OF[id] || id;
             chunk.set(lx,ly,lz,id);
           }
           continue;
@@ -7889,6 +7965,8 @@ class World{
         const caveEntrance = this._caveEntranceAt(wx,wz,surfaceY);
         const top = this._surfaceBlock(wx,wz,biome,surfaceY);
         const frozen = surfaceY <= SEA_LEVEL && this.temperatureAt(wx,wz) < SNOW_TEMP;
+        const room = this._roomAt(wx,wz);
+        const arch = this._archCell(Math.floor(wx/80), Math.floor(wz/80));
         for(let ly=0; ly<CHUNK_SIZE; ly++){
           const wy = cy*CHUNK_SIZE+ly;
           let id = 0;
@@ -7935,6 +8013,17 @@ class World{
               if(this._caveCarved(cv[0],cv[1],cv[2],depth,caveEntrance,wy)) id = wy <= MIN_Y+4 ? 52 : 0; // lava pools on the deepest floors
             }
           }
+          if(room && wy > MIN_Y+1 && wy < surfaceY-6){
+            const q = room.q(wy), roll = Math.min(0.999, hash2(wx,wz,this.seed+8108)*2);
+            if(q < 1){
+              id = wy <= room.lake ? 10 : 0;
+              if(wy > room.cy && q > 0.72 && roll < 0.035) id = 195;                  // hanging glow growth
+            } else if(q < 1.35 && wy <= room.lake){
+              id = (q < 1.15 && roll > 0.95) ? 196 : 3;                               // sealed lake shell, lit here and there
+            }
+          }
+          if(wy >= surfaceY && wy > MIN_Y && this._archSolid(arch,wx,wy,wz)) id = 3;
+          if(wy < DEEPSLATE_Y) id = DEEPSLATE_OF[id] || id;
           chunk.set(lx,ly,lz,id);
         }
       }
