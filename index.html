@@ -3083,8 +3083,7 @@ const ITEMS = {
   276: { name:'carrot', isItem:true, icon:'carrot', food:3, sat:3.6, plants:'carrot' },
   277: { name:'potato', isItem:true, icon:'potato', food:1, sat:0.6, plants:'potato' },
   278: { name:'baked_potato', isItem:true, icon:'baked_potato', food:5, sat:6 },
-  143: { name:'paper', isItem:true, icon:'paper' },
-  144: { name:'map', isItem:true, icon:'map' },
+  // 143 and 144 are retired (old saves may still hold them): do not reuse
   // ---- clockwork dunes: ids must match CLOCKWORK.ID ----
   7220: { name:'raw_copper', isItem:true, icon:'raw_copper' },
   7221: { name:'copper_ingot', isItem:true, icon:'copper_ingot' },
@@ -14847,6 +14846,10 @@ class Game{
   }
 
   updateHotbarUI(){
+    // retired items 143 and 144 are dropped from saved inventories
+    for(const id of [143,144]) delete this.inventoryCounts[id];
+    this.hotbar = this.hotbar.map(id => (id===143 || id===144) ? 0 : id);
+    if(this.selectedBlock===143 || this.selectedBlock===144) this.selectedBlock = 0;
     // survival: a stack that hit 0 leaves the hotbar (and your hand) instead of showing "0"
     if(GAME_MODE!=='creative'){
       // survival can never hold more than itemCap() of anything (INF_COUNT is creative-only), whatever path added it
@@ -22440,16 +22443,6 @@ window.addEventListener('DOMContentLoaded', ()=>{
 (function(){
 const P = Game.prototype, $ = id => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-
-// paper (3 planks in a column) and map (3 paper in a row)
-const PAPER = 143, MAP = 144;   // 142 is shears
-for(const [id, bg, ink] of [[PAPER,'#f4efdc','#c9c2a6'], [MAP,'#d8c590','#4f7d46']]){
-  const c = el('canvas', { width:16, height:16 }), x = c.getContext('2d');
-  x.fillStyle = bg; x.fillRect(3,2,10,12); x.fillStyle = ink;
-  for(const [px,py] of [[5,4],[7,6],[8,7],[9,10],[5,11]]) x.fillRect(px,py,3,1);
-  EMBEDDED_ITEM_ICONS[id] = c.toDataURL();
-}
-for(const p of [8, ...PLANK_TYPES_ANY]) RECIPES.push({ pattern:[[p,0,0],[p,0,0],[p,0,0]], out:{id:PAPER,count:3} });
 
 // waypoints (kept in this browser, per world)
 const wpKey = () => 'vf_wp_' + (ONLINE_MODE ? WORLD_ID : WORLD_SEED);
