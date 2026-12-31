@@ -3064,9 +3064,6 @@ const ITEMS = {
   123: { name:'pig_spawn_egg', isItem:true, icon:'egg_pig', spawnEgg:'pig' },
   7500: { name:'boat', isItem:true, icon:'boat_item', spawnEgg:'boat', survivalUse:true },
   7501: { name:'penguin_spawn_egg', isItem:true, icon:'egg_penguin', spawnEgg:'penguin' },
-  7510: { name:'chicken_spawn_egg', isItem:true, icon:'egg_chicken', spawnEgg:'chicken' },
-  7511: { name:'bunny_spawn_egg', isItem:true, icon:'egg_bunny', spawnEgg:'bunny' },
-  7512: { name:'fox_spawn_egg', isItem:true, icon:'egg_fox', spawnEgg:'fox' },
   124: { name:'apple', isItem:true, icon:'apple', food:4, sat:2.4 },
   125: { name:'banana', isItem:true, icon:'banana', food:3, sat:1.8 },
   126: { name:'bucket', isItem:true, icon:'bucket', bucket:'empty' },
@@ -9790,14 +9787,6 @@ const BABY_ART = {
     B:['NWWWWWWN','NWWWWWWN','WWWWWWWW','WWWWWWWW','WWWWWWWW','WWWWWWWW','NWWWWWWN','NNWWWWNN'],
     L:'O', N:'O', E:'S' },
 };
-Object.assign(BABY_ART, {
-  chicken:{ pal:{W:'#fffdf6',S:'#ece6d8',K:'#14100f',P:'#f8a5b6',O:'#ffab2e',R:'#e5484d'},
-    F:['WWWWWWWW','WWWWWWWW','WWWWWWWW','WKWWWWKW','WKWWWWKW','PWWWWWWP','WWWWWWWW','WWWWWWWW'], C:'W', L:'O', N:'O', E:'R' },
-  bunny:{ pal:{W:'#d9b99b',S:'#c4a184',K:'#1d1512',P:'#f59fae',B:'#fff6ea'},
-    F:['WWWWWWWW','WWWWWWWW','WWWWWWWW','WKWWWWKW','WKWWWWKW','PBBPPBBP','WBBBBBBW','WWWWWWWW'], C:'W', L:'B', E:'P', N:'B' },
-  fox:{ pal:{W:'#f08a3c',B:'#fff4e8',K:'#1d1512',D:'#5a3420'},
-    F:['WWWWWWWW','WWWWWWWW','WWWWWWWW','WKWWWWKW','WKWWWWKW','BBWWWWBB','BBBBBBBB','BBBBBBBB'], C:'W', L:'D', E:'D', N:'B' },
-});
 const BABY_TILES = ['F','C','T','L','N','E','B'];
 const BABY_TEX = {};
 function getBabyTexture(kind){
@@ -9834,19 +9823,7 @@ function buildBabyModel(kind){
     box(w,h,d, 0,-h/2,0, 'L', {}, pivot);
   };
   let body, head;
-  if(kind==='chicken'){
-    body = box(6,6,7, 0,6,1, 'C'); head = box(6,6,5, 0,11,-3, 'C', {5:'F'});
-    box(2,1,2, 0,9.8,-6.4, 'N'); box(1,2,3, 0,15,-3, 'E');
-    for(const x of [-3.5,3.5]) box(1,4,5, x,6.5,1, 'C');
-    for(const x of [-1.5,1.5]) leg(1,3,2, x,0.5);
-  } else if(kind==='bunny' || kind==='fox'){
-    const fox = kind==='fox';
-    body = box(6,5,fox?9:6, 0,5,2, 'C'); head = box(8,7,6, 0,9,-4, 'C', {5:'F'});
-    for(const [x,z] of [[-2,-0.5],[2,-0.5],[-2,4],[2,4]]) leg(2,3,2, x,z);
-    for(const x of [-2.5,2.5]) box(2, fox?3:6, 1, x, fox?14:15.5, -3.5, 'E');
-    if(fox){ box(4,4,6, 0,6,9, 'C'); box(4,4,2, 0,6,13, 'N'); box(3,2,2, 0,6.7,-7.8, 'N'); }
-    else box(3,3,3, 0,6,6, 'N');
-  } else if(kind==='penguin'){
+  if(kind==='penguin'){
     body = box(8,6,7, 0,4,0, 'C', {5:'B'});
     head = box(8,8,8, 0,10.9,0, 'C', {5:'F'});
     box(2,1,2, 0,8.9,-4.9, 'N');
@@ -14891,8 +14868,8 @@ class Game{
 
   updateHotbarUI(){
     // retired items 143 and 144 are dropped from saved inventories
-    for(const id of [143,144]) delete this.inventoryCounts[id];
-    this.hotbar = this.hotbar.map(id => (id===143 || id===144) ? 0 : id);
+    for(const id of [143,144,7510,7511,7512]) delete this.inventoryCounts[id];
+    this.hotbar = this.hotbar.map(id => (id===143 || id===144 || (id>=7510 && id<=7512)) ? 0 : id);
     if(this.selectedBlock===143 || this.selectedBlock===144) this.selectedBlock = 0;
     // survival: a stack that hit 0 leaves the hotbar (and your hand) instead of showing "0"
     if(GAME_MODE!=='creative'){
@@ -15647,7 +15624,7 @@ class Game{
       if(GAME_MODE!=='creative' && !egg.survivalUse) return;
       // checked before the egg is used up
       if(!this._canSpawnOn(egg.spawnEgg, this.world.getBlock(px,py-1,pz))){
-        this.showCenterMsg(egg.spawnEgg==='penguin' || egg.spawnEgg==='fox' ? 'This animal needs snow or ice' : 'Animals need grass', 1200);
+        this.showCenterMsg(egg.spawnEgg==='penguin' ? 'Penguins need snow or ice' : 'Animals need grass', 1200);
         return;
       }
       if(GAME_MODE!=='creative'){ // boat is used up
@@ -15910,9 +15887,6 @@ class Game{
      despawn once they drift far outside the loaded render distance so the mob
      list doesn't grow forever as the player explores. */
   buildMobModel(kind, baby){
-    if((kind==='chicken' || kind==='bunny' || kind==='fox')){ // one chunky model; adults are scaled up
-      const made = buildBabyModel(kind); if(!baby) made.group.scale.setScalar(1.35); return made;
-    }
     if(baby && BABY_ART[kind]) return buildBabyModel(kind);
     const group = new THREE.Group();
     function box(w,h,d,color){
@@ -16453,9 +16427,7 @@ class Game{
           const ay = Math.max(this.world.heightAt(ax,az), SEA_LEVEL+1);   // first air block: above the land, or above sea ice
           const ground = this.world.getBlock(ax,ay-1,az);
           // grass (1) for cow, pig and sheep; snow (12) or ice for penguins
-          const roll = Math.random();
-          const kind = this._canSpawnOn(land, ground) ? (roll < 0.18 ? 'chicken' : roll < 0.35 ? 'bunny' : land)
-            : this._canSpawnOn('penguin', ground) ? (roll < 0.3 ? 'fox' : 'penguin') : null;
+          const kind = this._canSpawnOn(land, ground) ? land : this._canSpawnOn('penguin', ground) ? 'penguin' : null;
           if(kind && !this.isSolidAt(ax,ay,az)) this.spawnAnimal(ax+0.5, ay, az+0.5, kind);
         }
       }
@@ -16477,8 +16449,7 @@ class Game{
 
   // grass (1) for cow, pig, sheep; snow (12), ice (29), packed ice (7340), blue ice (7341) for penguins
   _canSpawnOn(kind, ground){
-    if(kind==='cow' || kind==='pig' || kind==='sheep' || kind==='chicken' || kind==='bunny') return ground === 1;
-    if(kind==='fox') return this._canSpawnOn('penguin', ground);
+    if(kind==='cow' || kind==='pig' || kind==='sheep') return ground === 1;
     if(kind==='penguin') return ground === 12 || ground === 29 || ground === 7340 || ground === 7341;
     return true; // boats and zombies have no ground rule
   }
@@ -19664,9 +19635,6 @@ const ItemIconPainters = {
   egg_cow(ctx){ ItemIconPainters._egg(ctx,'#e8e0d0','#3a2a20'); },
   egg_sheep(ctx){ ItemIconPainters._egg(ctx,'#f1ede4','#d9a58c'); },
   egg_penguin(ctx){ ItemIconPainters._egg(ctx,'#2b3348','#f4f4f0'); },
-  egg_chicken(ctx){ ItemIconPainters._egg(ctx,'#fffdf6','#e5484d'); },
-  egg_bunny(ctx){ ItemIconPainters._egg(ctx,'#d9b99b','#f59fae'); },
-  egg_fox(ctx){ ItemIconPainters._egg(ctx,'#f08a3c','#fff4e8'); },
   boat_item(ctx){ const k = ctx.canvas.width/16, r=(x,y,w,h,c)=>{ ctx.fillStyle=c; ctx.fillRect(x*k,y*k,w*k,h*k); }; r(1,7,14,2,'#c99a5b'); r(2,9,12,3,'#9a6b38'); r(4,12,8,1,'#6e4a26'); },
   egg_pig(ctx){ ItemIconPainters._egg(ctx,'#e8a0a8','#d88090'); },
   raw_meat(ctx){
@@ -27571,6 +27539,16 @@ const VILLAGE = (function(){
     box(-2,-3,-2, 1,0,1, COBBLE); box(-1,-2,-1, 0,0,0, WATER);
     for(const a of [-2,1]) for(const b of [-2,1]) box(a,1,b, a,2,b, LOG);
     box(-2,3,-2, 1,3,1, ROOF);
+    for(const [x0, wool] of [[4,32],[-7,33]]){                     // two market stalls, striped roofs
+      for(const a of [x0,x0+3]) for(const b of [4,7]) box(a,0,b, a,2,b, LOG);
+      box(x0+1,0,4, x0+2,0,4, PLANKS);
+      for(let i=0;i<4;i++) box(x0+i,3,4, x0+i,3,7, i%2 ? 31 : wool);
+      box(x0+1,0,7, x0+1,0,7, 43); box(x0+2,0,7, x0+2,0,7, 229);
+    }
+    for(const a of [15,18]) for(const b of [-9,-6]) box(a,0,b, a,6,b, COBBLE);   // bell tower
+    box(15,5,-9, 18,5,-6, PLANKS); box(16,5,-8, 17,5,-7, 0); box(16,6,-8, 17,6,-7, 197); box(15,7,-9, 18,7,-6, ROOF); box(16,8,-8, 17,8,-7, ROOF);
+    box(3,-2,15, 7,-1,19, COBBLE); box(4,-1,16, 6,-1,18, WATER);                  // pond
+    for(let x=-7;x<=-3;x++) for(let z=-19;z<=-17;z++) box(x,0,z, x,0,z, z===-18 ? 0 : (x&1) ? 38 : 39);   // melon and pumpkin garden
     return B;
   }
   const cache = new WeakMap();
@@ -27938,41 +27916,20 @@ Object.assign(EMBEDDED_ITEM_ICONS, {
 });
 </script>
 <script>
-/* ---- villager trades (V) and advancements (J) ---- */
+/* ---- villager trades (V) ---- */
 (function(){
 const JOBS = { // name: [job, trades as [give id, count, get id, count]]
-  Pip:['Farmer',[[274,8,114,1],[114,1,275,6],[114,1,7510,1]]], Momo:['Miner',[[116,12,113,2],[113,4,115,1],[4,32,116,6]]],
-  Juniper:['Smith',[[113,5,7800,1],[115,6,7805,1],[115,5,7808,1]]], Biscuit:['Baker',[[273,12,275,2],[275,6,114,1],[114,2,7511,1]]] };
-const ADV = [ // id, title, hint, test(have)
-  ['wood','Timber!','Hold a log',h=>h(6)], ['table','Workbench','Hold a crafting table',h=>h(18)],
-  ['iron','Iron age','Get an iron ingot',h=>h(113)], ['gold','Shiny','Get a gold ingot',h=>h(114)],
-  ['diamond','Diamonds!','Get a diamond',h=>h(115)], ['deep','Deep down','Hold deepslate',h=>h(7400)],
-  ['pick','Unstoppable','Own a diamond pickaxe',h=>h(7805)], ['bread','Freshly baked','Get bread',h=>h(275)],
-  ['disc','Now playing','Own a music disc',h=>[...Array(20)].some((_,i)=>h(280+i))],
-  ['baby','Tiny friend','Meet a baby animal'], ['fox','Snow fox','Meet a fox'], ['trade','Good deal','Trade with a villager'] ];
-const KEY = 'vf_adv', done = new Set();
-try{ for(const id of JSON.parse(localStorage.getItem(KEY)) || []) done.add(id); }catch(e){}
+  Pip:['Farmer',[[274,8,114,1],[114,1,275,6],[114,1,122,1]]], Momo:['Miner',[[116,12,113,2],[113,4,115,1],[4,32,116,6]]],
+  Juniper:['Smith',[[113,5,7800,1],[115,6,7805,1],[115,5,7808,1]]], Biscuit:['Baker',[[273,12,275,2],[275,6,114,1],[114,2,123,1]]] };
 const box = (css)=>{ const d = document.createElement('div'); d.style.cssText = 'position:fixed;z-index:9999;font:14px sans-serif;color:#fff;background:#2b2138ee;border:2px solid #f5a9cf;border-radius:10px;padding:8px 12px;display:none;'+css; document.body.appendChild(d); return d; };
-const toast = box('top:70px;right:10px;'), panel = box('top:10%;left:50%;transform:translateX(-50%);max-height:75%;overflow:auto;min-width:260px;');
+const panel = box('top:10%;left:50%;transform:translateX(-50%);max-height:75%;overflow:auto;min-width:260px;');
 const bar = box('bottom:110px;right:10px;background:none;border:0;padding:0;display:flex;gap:6px;');
 const btn = (parent, text, fn)=>{ const b = document.createElement('button'); b.textContent = text; b.style.cssText = 'display:block;margin:4px 0;padding:6px 10px;cursor:pointer'; b.onclick = fn; parent.appendChild(b); return b; };
-let toastTimer = 0, open = '';
-function award(id){
-  if(done.has(id)) return;
-  done.add(id); try{ localStorage.setItem(KEY, JSON.stringify([...done])); }catch(e){}
-  toast.textContent = '🏆 ' + ADV.find(a => a[0] === id)[1]; toast.style.display = 'block';
-  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toast.style.display = 'none', 3500);
-}
+let open = '';
 const close = ()=>{ open = ''; panel.style.display = 'none'; };
 function show(kind, title){
   open = kind; panel.textContent = title; panel.style.display = 'block';
   if(document.exitPointerLock) document.exitPointerLock();
-}
-function showAdv(){
-  if(open === 'adv') return close();
-  show('adv', 'Advancements ' + done.size + '/' + ADV.length);
-  for(const [id, title, hint] of ADV){ const row = document.createElement('div'); row.textContent = (done.has(id) ? '✅ ' : '⬜ ') + title + ': ' + hint; panel.appendChild(row); }
-  btn(panel, 'Close', close);
 }
 const nearest = g => (g.villagers || []).find(v => Math.hypot(v.pos.x-g.pos.x, v.pos.y-g.pos.y, v.pos.z-g.pos.z) < 3.5);
 function showTrade(g, v){
@@ -27986,29 +27943,28 @@ function showTrade(g, v){
         if((g.inventoryCounts[a]||0) < n || g._invRoom(b) < m) return g.showCenterMsg('Not enough items or no room', 1200);
         g.inventoryCounts[a] -= n; if(g.inventoryCounts[a] <= 0) delete g.inventoryCounts[a];
       }
-      g._giveItem(b, m); g._refreshAll(); award('trade'); showTrade(g, v);
+      g._giveItem(b, m); g._refreshAll(); showTrade(g, v);
     });
     el.disabled = !creative && (g.inventoryCounts[a]||0) < n;
   }
   btn(panel, 'Close', close);
 }
 const trade = ()=>{ const g = gameInstance, v = g && nearest(g); if(open === 'trade') close(); else if(v) showTrade(g, v); };
-btn(bar, '🏆', showAdv); const tradeBtn = btn(bar, 'Trade (V)', trade);
+btn(bar, 'Trade', trade);
+let wasNear = false;
 document.addEventListener('keydown', e=>{
   if(!gameInstance || e.repeat || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
-  if(e.code === 'KeyJ') showAdv(); else if(e.code === 'KeyV') trade(); else if(e.code === 'Escape') close();
+  if(e.code === 'KeyV') trade(); else if(e.code === 'Escape') close();
 });
 setInterval(()=>{
   const g = typeof gameInstance !== 'undefined' && gameInstance;
-  bar.style.display = g && g.pos ? 'flex' : 'none';
-  if(!g || !g.pos) return;
-  tradeBtn.style.display = nearest(g) ? 'block' : 'none';
-  if(open === 'trade' && !nearest(g)) close();
-  if(GAME_MODE !== 'creative') for(const [id,,,test] of ADV) if(test && test(i => (g.inventoryCounts[i]||0) > 0)) award(id);
-  for(const m of g.animals || []){
-    if(Math.hypot(m.group.position.x-g.pos.x, m.group.position.z-g.pos.z) > 8) continue;
-    if(m.baby) award('baby'); if(m.kind === 'fox') award('fox');
-  }
+  const v = g && g.pos && nearest(g);
+  // only touch screens get a button, and only beside a villager; keyboards get a hint
+  const touch = matchMedia('(pointer: coarse)').matches;
+  bar.style.display = v && touch ? 'flex' : 'none';
+  if(v && !wasNear && !touch) g.showCenterMsg('Press V to trade with ' + v.name, 1500);
+  wasNear = !!v;
+  if(open === 'trade' && !v) close();
 }, 1000);
 })();
 </script>
