@@ -744,7 +744,6 @@
   }
 
   /* ---------- Minecraft-style touch controls ---------- */
-  #descendBtn{display:none;}
   @media (pointer:coarse){
     html, body{overscroll-behavior:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none;}
     canvas{touch-action:none;}
@@ -752,7 +751,6 @@
     .joystick{bottom:76px; left:34px; width:120px; height:120px; background:#ffffff1a;}
     .joystick .stick{width:54px; height:54px; top:33px; left:33px; background:#ffffff66;}
     #jumpBtn{bottom:92px; right:34px; width:72px; height:72px; font-size:22px; background:#ffffff33;}
-    #descendBtn{bottom:176px; right:44px; width:52px; height:52px;}
     .hotslot{width:40px; height:40px;}
     .hotslot img{width:28px; height:28px;}
     #hotbar{bottom:8px; gap:3px; padding:3px;}
@@ -887,11 +885,6 @@
       right:calc(18px + env(safe-area-inset-right,0px));
       bottom:calc(var(--hs) + 34px + env(safe-area-inset-bottom,0px));
     }
-    #descendBtn{
-      width:calc(var(--js)*.46); height:calc(var(--js)*.46); font-size:calc(var(--js)*.18);
-      right:calc(26px + env(safe-area-inset-right,0px));
-      bottom:calc(var(--hs) + 46px + var(--js)*.62 + env(safe-area-inset-bottom,0px));
-    }
 
     .mBar{position:fixed; top:calc(8px + env(safe-area-inset-top,0px)); display:flex; gap:6px; pointer-events:none; z-index:16;}
     .mBarLeft{left:calc(8px + env(safe-area-inset-left,0px));}
@@ -997,8 +990,6 @@
   .durBar i{display:block; height:100%; border-radius:2px;}
   .hotslot, .invSlot, .invSlot2, .craftSlot, .craftOutSlot{position:relative;}
 
-  #crouchBtn{display:none;}
-
   /* ---------- phone fit (v4): things that were clipped or colliding on real phone sizes ---------- */
   /* Custom textures / sounds: rows were squeezing the URL box to nothing and pushing Reset off screen */
   @media (max-width:560px){
@@ -1017,14 +1008,10 @@
   /* Furnace: the empty-state sentence sat in one grid column and wrapped word by word */
   #furnaceInvGrid > div:only-child:not([class]){grid-column:1 / -1;}
   @media (pointer:coarse) and (orientation:portrait){
-    /* crouch button overlapped the heart/hunger bars; stack it above jump, flying-descend above that */
+    /* crouch button overlapped the heart/hunger bars; stack it above jump */
     #crouchBtn{
       right:calc(18px + env(safe-area-inset-right,0px) + var(--js)*.06);
       bottom:calc(var(--hs) + 44px + var(--js)*.62 + env(safe-area-inset-bottom,0px));
-    }
-    #descendBtn{
-      right:calc(20px + env(safe-area-inset-right,0px) + var(--js)*.08);
-      bottom:calc(var(--hs) + 54px + var(--js)*1.12 + env(safe-area-inset-bottom,0px));
     }
     /* the day/night pill collided with the player list on 360-390px wide screens */
     #dayNightIndicator{left:calc(8px + env(safe-area-inset-left,0px)); transform:none;}
@@ -1759,6 +1746,9 @@
         <input type="range" id="touchSensSlider" min="4" max="30" step="1" value="14">
         <div class="settingVal" id="touchSensVal">14</div>
       </div>
+      <div class="setHead">Mobs (this device)</div>
+      <label style="display:block;margin:6px 0"><input type="checkbox" id="vfAnimals"> Animals spawn</label>
+      <label style="display:block;margin:6px 0"><input type="checkbox" id="vfZombies"> Monsters spawn</label>
       <div class="setHead">Keys</div>
       <div id="keyBindList"></div>
       <button type="button" class="vf-btn" id="keyResetBtn">Reset keys</button>
@@ -1772,7 +1762,6 @@
   <div class="joystick" id="moveJoystick"><div class="stick" id="moveStick"></div></div>
   <div class="mbtn" id="jumpBtn" aria-label="Jump / swim up"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M6 11l6-6 6 6"/></svg></div>
   <div class="mbtn" id="crouchBtn" aria-label="Crouch"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14M8 13l4 4 4-4"/></svg></div>
-  <div class="mbtn" id="descendBtn" aria-label="Fly down / dive"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15M6 13l6 6 6-6"/></svg></div>
   <div class="mBar mBarLeft">
     <div class="mbtnSmall" id="pauseBtnMobile" aria-label="Menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></div>
     <div class="mbtnSmall" id="settingsBtnMobile" aria-label="Settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></div>
@@ -3035,6 +3024,9 @@ const ITEMS = {
   119: { name:'raw_meat', isItem:true, icon:'raw_meat', food:3, sat:1.8 },
   120: { name:'cooked_meat', isItem:true, icon:'cooked_meat', food:8, sat:12.8 },
   121: { name:'zombie_spawn_egg', isItem:true, icon:'egg_zombie', spawnEgg:'zombie' },
+  7810: { name:'spider_spawn_egg', isItem:true, icon:'egg_spider', spawnEgg:'spider' },
+  7811: { name:'slime_spawn_egg', isItem:true, icon:'egg_slime', spawnEgg:'slime' },
+  7812: { name:'brute_spawn_egg', isItem:true, icon:'egg_brute', spawnEgg:'brute' },
   122: { name:'cow_spawn_egg', isItem:true, icon:'egg_cow', spawnEgg:'cow' },
   7390: { name:'sheep_spawn_egg', isItem:true, icon:'egg_sheep', spawnEgg:'sheep' },
   123: { name:'pig_spawn_egg', isItem:true, icon:'egg_pig', spawnEgg:'pig' },
@@ -13284,8 +13276,8 @@ class Game{
          drag anywhere else    look around
          tap the world         place a block / use a table or furnace / hit a mob
          press & hold          break the block you're looking at (keep dragging to look)
-         jump button           jump (double-tap it in creative to toggle flying)
-         down button           fly down (creative only)
+         jump button           jump / swim up / fly up (double-tap it in creative to toggle flying)
+         crouch button         tap to toggle crouch; hold to fly down or dive
          tap the hotbar        select a slot                                         */
     if(window.matchMedia && window.matchMedia('(pointer:coarse)').matches){
       document.body.classList.add('mobile-ui');
@@ -13299,7 +13291,6 @@ class Game{
     const joy = document.getElementById('moveJoystick'), stick = document.getElementById('moveStick');
     const root = document.getElementById('mobileControls');
     const zone = document.createElement('div'); zone.id = 'stickZone'; root.prepend(zone);
-    const buzz = ()=>{ if(navigator.vibrate) navigator.vibrate(10); };
     let joyId = null, jcx = 0, jcy = 0;
     const joyUpdate = (t)=>{
       let dx = t.clientX-jcx, dy = t.clientY-jcy;
@@ -13329,20 +13320,7 @@ class Game{
     zone.addEventListener('touchend', joyEnd);
     zone.addEventListener('touchcancel', joyEnd);
     window.addEventListener('blur', joyReset);
-    // Break (hold) and Place (tap) buttons
-    const action = (id, label, down, up)=>{
-      const b = document.createElement('div'); b.className = 'mbtn'; b.id = id; b.textContent = label; root.appendChild(b);
-      b.addEventListener('touchstart', (e)=>{ e.preventDefault(); if(this.paused || this.dead) return; buzz(); b.classList.add('on'); down(); }, {passive:false});
-      const end = (e)=>{ e.preventDefault(); b.classList.remove('on'); if(up) up(); };
-      b.addEventListener('touchend', end); b.addEventListener('touchcancel', end);
-    };
-    const hit = ()=>{
-      const mob = this.raycastMob(5), pl = mob ? null : this.raycastPlayer(5);
-      if(mob) this.attackMob(mob); else if(pl) this.attackPlayer(pl);
-      return !!(mob || pl);
-    };
-    action('breakBtn', '⛏️', ()=>{ if(!hit()) this.startMining(); }, ()=>this.stopMining());
-    action('placeBtn', '🧱', ()=>{ if(!hit()) this.placeBlock(); });
+    vfPixelIcons();
     // auto-jump: walking into a one-block ledge hops up it
     let hop = false;
     setInterval(()=>{
@@ -13365,23 +13343,30 @@ class Game{
     const jumpEnd = ()=>{ KEY['Space'] = false; };
     jump.addEventListener('touchend', jumpEnd);
     jump.addEventListener('touchcancel', jumpEnd);
-    const desc = document.getElementById('descendBtn');
-    if(desc){
-      if(GAME_MODE==='creative') desc.style.display = 'flex';
-      desc.addEventListener('touchstart', (e)=>{ e.preventDefault(); KEY['ControlLeft'] = true; }, {passive:false});
-      const descEnd = ()=>{ KEY['ControlLeft'] = false; };
-      desc.addEventListener('touchend', descEnd);
-      desc.addEventListener('touchcancel', descEnd);
-    }
-
-    // ---- crouch (tap to toggle) ----
+    // ---- crouch: tap toggles it on foot; while flying or in water it is held to go down ----
     const crBtn = document.getElementById('crouchBtn');
     if(crBtn){
+      let descending = false;
+      const release = ()=>{
+        if(!descending) return;
+        descending = false; KEY['ControlLeft'] = false;
+        crBtn.classList.toggle('on', this.crouchHeld);
+      };
       crBtn.addEventListener('touchstart', (e)=>{
         e.preventDefault();
+        if(this.paused || this.dead) return;
+        // boats and cushions are left with the crouch toggle, even on water
+        if((this.flying || this.inWater) && !this.riding && !this.cushions.seat){
+          descending = true; this.crouchHeld = false; KEY['ControlLeft'] = true;
+          crBtn.classList.add('on');
+          return;
+        }
         this.crouchHeld = !this.crouchHeld;
         crBtn.classList.toggle('on', this.crouchHeld);
       }, {passive:false});
+      crBtn.addEventListener('touchend', release);
+      crBtn.addEventListener('touchcancel', release);
+      window.addEventListener('blur', release);
     }
 
     // ---- menu buttons ----
@@ -16106,11 +16091,11 @@ class Game{
     // Zombies first, nearest first, so the 26-mob cap can never push a nearby zombie out of the list (it would
     // vanish and re-appear on other screens, which looks like teleporting). Range 128 so players who are apart still share mobs.
     const cand = [];
-    for(const m of this.hostiles) cand.push([m,'zombie']);
+    for(const m of this.hostiles) cand.push([m, m.variant || 'zombie']);
     for(const m of this.animals) cand.push([m, m.kind]);
     const dist = (m)=> Math.hypot(m.pos.x-this.pos.x, m.pos.z-this.pos.z);
     const near = cand.filter(([m])=> m.netId && m.health > 0 && dist(m) <= 128)
-                     .sort((a,b)=> (a[1]==='zombie' ? 0 : 1) - (b[1]==='zombie' ? 0 : 1) || dist(a[0]) - dist(b[0]));
+                     .sort((a,b)=> (a[0].kind==='zombie' ? 0 : 1) - (b[0].kind==='zombie' ? 0 : 1) || dist(a[0]) - dist(b[0]));
     for(const [m,k] of near){
       if(n >= 64) break;   // 40 animals + 24 zombies
       map[m.netId] = { k, x:r2(m.pos.x), y:r2(m.pos.y), z:r2(m.pos.z),
@@ -16147,7 +16132,7 @@ class Game{
       for(const id in v){
         const r = v[id];
         if(!r || !Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.z)) continue;
-        const kind = r.k;
+        const variant = MONSTERS[r.k] ? r.k : null, kind = variant ? 'zombie' : r.k;
         if(kind!=='cow' && kind!=='pig' && kind!=='sheep' && kind!=='penguin' && kind!=='boat' && kind!=='zombie') continue;
         if(kind==='zombie' && this._ruleOn('peaceful')) continue; // peaceful: don't draw anyone else's zombies either
         const key = uid + ':' + id;
@@ -16155,12 +16140,12 @@ class Game{
         if(this._deadGhosts && this._deadGhosts[key] > now) continue; // I just killed it; wait for the owner to catch up
         let g = gm.get(key);
         const baby = r.b === 1;
-        if(g && (g.kind !== kind || g.baby !== baby)){ this._dropGhost(g); g = null; } // id reused after the owner reloaded
+        if(g && (g.kind !== kind || g.baby !== baby || g.variant !== variant)){ this._dropGhost(g); g = null; } // id reused after the owner reloaded
         if(!g){
-          const built = this.buildMobModel(kind==='zombie' ? 'hostile' : kind, baby);
+          const built = variant ? buildMonster(this, variant) : this.buildMobModel(kind==='zombie' ? 'hostile' : kind, baby);
           built.group.position.set(r.x, r.y, r.z);
           this.scene.add(built.group);
-          g = { isGhost:true, baby, sizeMul: baby ? 0.6 : 1, owner:uid, id, key, kind, group:built.group, parts:built.parts,
+          g = { isGhost:true, variant, baby, sizeMul: baby ? 0.6 : 1, owner:uid, id, key, kind, group:built.group, parts:built.parts,
                 pos:new THREE.Vector3(r.x,r.y,r.z), yaw:Number(r.yaw)||0,
                 health: Number.isFinite(r.hp) ? r.hp : 6, maxHealth: kind==='zombie' ? 8 : 6,
                 hitFlashT:0, bobT:Math.random()*10, moved:0 };
@@ -16425,7 +16410,7 @@ class Game{
           const ground = this.world.getBlock(ax,ay-1,az);
           // grass (1) for cow, pig and sheep; snow (12) or ice for penguins
           const kind = this._canSpawnOn(land, ground) ? land : this._canSpawnOn('penguin', ground) ? 'penguin' : null;
-          if(kind && !this.isSolidAt(ax,ay,az)) this.spawnAnimal(ax+0.5, ay, az+0.5, kind);
+          if(kind && vfSpawn.animals && !this.isSolidAt(ax,ay,az)) this.spawnAnimal(ax+0.5, ay, az+0.5, kind);
         }
       }
     }
@@ -16451,7 +16436,7 @@ class Game{
     return true; // boats and zombies have no ground rule
   }
   spawnMobOfKind(kind,x,y,z){
-    if(kind==='zombie') this.spawnHostile(x,y,z,true); else this.spawnAnimal(x,y,z,kind);
+    if(MONSTERS[kind]) this.spawnHostile(x,y,z,true,kind); else if(kind==='zombie') this.spawnHostile(x,y,z,true); else this.spawnAnimal(x,y,z,kind);
   }
   spawnAnimal(x,y,z,forceKind,forceBaby){
     const kind = forceKind || ['cow','pig','sheep','penguin'][Math.floor(Math.random()*4)];
@@ -16467,16 +16452,19 @@ class Game{
       bobT: Math.random()*10,
     });
   }
-  spawnHostile(x,y,z,persist){
+  spawnHostile(x,y,z,persist,variant){
+    if(!persist && !vfSpawn.zombies) return; // switched off in settings; eggs still work
+    if(variant === undefined){ const r = Math.random(); variant = persist || r < 0.55 ? null : r < 0.72 ? 'spider' : r < 0.89 ? 'slime' : 'brute'; }
+    const info = MONSTERS[variant] || { hp:8, speed:1 };
     if(this._ruleOn('peaceful')) return; // peaceful: nothing hostile spawns, natural or from an egg
-    const { group, parts } = this.buildMobModel('hostile');
+    const { group, parts } = variant ? buildMonster(this, variant) : this.buildMobModel('hostile');
     group.position.set(x,y,z);
     this.scene.add(group);
     this.hostiles.push({
       kind:'zombie', group, parts, netId: this._newNetId(), persist: !!persist, // egg-spawned zombies don't burn off in daylight
       pos: new THREE.Vector3(x,y,z),
       yaw: Math.random()*Math.PI*2,
-      health: 8, maxHealth: 8, hitFlashT: 0, bobT: Math.random()*10,
+      health: info.hp, maxHealth: info.hp, variant, speedMul: info.speed, hitFlashT: 0, bobT: Math.random()*10,
       // AI / physics state (see updateHostiles)
       vy: 0, onGround: false, kx: 0, kz: 0,           // vertical velocity + knockback velocity
       aggro: false, wandering: false, wanderT: 0, wanderYaw: 0,
@@ -17194,7 +17182,7 @@ class Game{
       this.vel.y = vy*speed;
     } else if(inW){
       // ---- swimming ----
-      // Space / jump button = swim up, Ctrl / down button = dive. Swimming forward
+      // Space / jump button = swim up, Ctrl / held crouch button = dive. Swimming forward
       // while looking up or down also rises / dives, so a phone needs only the stick.
       let target = -1.4; // slow sink when idle
       if(KEY['Space']) target = 3.6;
@@ -17551,11 +17539,10 @@ class Game{
         fog.near = this._uwSaved.near; fog.far = this._uwSaved.far; this._uwSaved = null;
       }
     }
-    // mobile: the "down" button doubles as dive while swimming
-    const want = (GAME_MODE==='creative' || this.inWater) ? 'flex' : 'none';
-    if(this._descShown !== want){
-      this._descShown = want;
-      const d = document.getElementById('descendBtn'); if(d) d.style.display = want;
+    // a latched crouch must not survive into flying or swimming, or it snaps back on landing
+    if(this.crouchHeld && (this.flying || this.inWater) && !this.riding && !this.cushions.seat){
+      this.crouchHeld = false;
+      const c = document.getElementById('crouchBtn'); if(c) c.classList.remove('on');
     }
   }
 
@@ -19631,6 +19618,9 @@ const ItemIconPainters = {
   egg_zombie(ctx){ ItemIconPainters._egg(ctx,'#4a8a4a','#2a5a7a'); },
   egg_cow(ctx){ ItemIconPainters._egg(ctx,'#e8e0d0','#3a2a20'); },
   egg_sheep(ctx){ ItemIconPainters._egg(ctx,'#f1ede4','#d9a58c'); },
+  egg_spider(ctx){ ItemIconPainters._egg(ctx,'#2e2438','#e5484d'); },
+  egg_slime(ctx){ ItemIconPainters._egg(ctx,'#6fd35a','#2f7d32'); },
+  egg_brute(ctx){ ItemIconPainters._egg(ctx,'#7a3b3b','#3f6b3f'); },
   egg_penguin(ctx){ ItemIconPainters._egg(ctx,'#2b3348','#f4f4f0'); },
   boat_item(ctx){ const k = ctx.canvas.width/16, r=(x,y,w,h,c)=>{ ctx.fillStyle=c; ctx.fillRect(x*k,y*k,w*k,h*k); }; r(1,7,14,2,'#c99a5b'); r(2,9,12,3,'#9a6b38'); r(4,12,8,1,'#6e4a26'); },
   egg_pig(ctx){ ItemIconPainters._egg(ctx,'#e8a0a8','#d88090'); },
@@ -27960,7 +27950,7 @@ setInterval(()=>{
 </script>
 <style>
 /* ---- touch controls ---- */
-#stickZone, #breakBtn, #placeBtn{display:none;}
+#stickZone{display:none;}
 body.mobile-ui #mobileControls #stickZone{display:block; position:fixed; left:0; bottom:calc(72px + env(safe-area-inset-bottom)); width:40%; height:55%; pointer-events:auto; touch-action:none;}
 body.mobile-ui #mobileControls .joystick{display:none; position:fixed; bottom:auto !important; width:128px !important; height:128px !important; margin:-64px 0 0 -64px; border:3px solid #ffffffaa; border-radius:50%; background:#2b213855 !important; pointer-events:none;}
 body.mobile-ui #mobileControls .joystick.show{display:block;}
@@ -27968,13 +27958,78 @@ body.mobile-ui #mobileControls .joystick.run{border-color:#ffd45e;}
 body.mobile-ui #mobileControls .joystick .stick{left:36px !important; top:36px !important; width:56px !important; height:56px !important; border-radius:50%; background:#f5a9cf !important;}
 body.mobile-ui #mobileControls .mbtn{position:fixed; border-radius:50% !important; border:2px solid #ffffffaa !important; background:#2b213899 !important; pointer-events:auto; touch-action:none; transition:transform .08s;}
 body.mobile-ui #mobileControls .mbtn:active, body.mobile-ui #mobileControls .mbtn.on{transform:scale(.9); background:#f5a9cfcc !important;}
-body.mobile-ui #mobileControls #breakBtn, body.mobile-ui #mobileControls #placeBtn{display:flex; align-items:center; justify-content:center; font-size:28px; -webkit-user-select:none; user-select:none;}
 body.mobile-ui #mobileControls #jumpBtn{right:calc(18px + env(safe-area-inset-right)) !important; bottom:88px !important; width:80px !important; height:80px !important;}
-body.mobile-ui #mobileControls #breakBtn{right:calc(112px + env(safe-area-inset-right)); bottom:76px; width:72px; height:72px;}
-body.mobile-ui #mobileControls #placeBtn{right:calc(104px + env(safe-area-inset-right)); bottom:160px; width:62px; height:62px;}
 body.mobile-ui #mobileControls #crouchBtn{right:calc(30px + env(safe-area-inset-right)) !important; bottom:182px !important; width:52px !important; height:52px !important;}
-body.mobile-ui #mobileControls #descendBtn{right:calc(30px + env(safe-area-inset-right)) !important; bottom:244px !important; width:52px !important; height:52px !important;}
-body.chatting #stickZone, body.chatting #breakBtn, body.chatting #placeBtn{display:none !important;}
+body.chatting #stickZone{display:none !important;}
+</style>
+<script>
+/* ---- spawn switches, new monsters, pixel touch buttons ---- */
+const vfSpawn = { animals:true, zombies:true };
+try{ Object.assign(vfSpawn, JSON.parse(localStorage.getItem('vf_spawn'))); }catch(e){}
+for(const [id, key] of [['vfAnimals','animals'],['vfZombies','zombies']]){
+  const box = document.getElementById(id); box.checked = vfSpawn[key] !== false;
+  box.addEventListener('change', ()=>{
+    vfSpawn[key] = box.checked; try{ localStorage.setItem('vf_spawn', JSON.stringify(vfSpawn)); }catch(e){}
+    if(box.checked || !gameInstance) return;
+    // switching off also clears the ones already around (boats stay)
+    const list = key === 'animals' ? gameInstance.animals : gameInstance.hostiles;
+    for(let i=list.length-1; i>=0; i--) if(list[i].kind !== 'boat'){ gameInstance.scene.remove(list[i].group); list.splice(i,1); }
+  });
+}
+const MONSTERS = { spider:{hp:6, speed:1.35}, slime:{hp:10, speed:0.65}, brute:{hp:18, speed:0.75} };
+function buildMonster(game, variant){
+  if(variant === 'brute'){ // a big, rust-red zombie
+    const made = game.buildMobModel('hostile');
+    made.group.scale.setScalar(1.3);
+    made.group.traverse(o=>{ if(o.material){ o.material = o.material.clone(); o.material.color.setHex(0xd98a7a); } });
+    return made;
+  }
+  const group = new THREE.Group(), meshes = []; group.rotation.order = 'YXZ';
+  const box = (w,h,d,color,x,y,z,to)=>{
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w/16,h/16,d/16), new THREE.MeshLambertMaterial({color}));
+    m.position.set(x/16,y/16,z/16); (to||group).add(m); meshes.push(m); return m;
+  };
+  if(variant === 'slime'){
+    const body = box(14,12,14, 0x6fd35a, 0,6,0);
+    for(const x of [-3,3]) box(3,3,1, 0x14301a, x,8,-7.2);
+    box(4,1,1, 0x14301a, 0,4,-7.2);
+    return { group, parts:{ body, head:null, flashMeshes:meshes } };
+  }
+  const body = box(10,7,12, 0x2e2438, 0,8,4), head = box(8,7,7, 0x3b2f48, 0,8,-5);
+  for(const x of [-2.5,-0.8,0.8,2.5]) box(1,1,1, 0xff4d4d, x,9,-9);
+  const sides = [-1,1].map(side=>{
+    const pivot = new THREE.Group(); pivot.position.set(side*4/16, 7/16, 0); group.add(pivot);
+    for(const z of [-5,-1,3,7]){ box(9,2,2, 0x211a2b, side*5,0,z, pivot); box(2,7,2, 0x211a2b, side*9,-3,z, pivot); }
+    return pivot;
+  });
+  return { group, parts:{ body, head, legL:sides[0], legR:sides[1], flashMeshes:meshes } };
+}
+// 8x8 pixel icons drawn as SVG squares
+function vfPixelSvg(rows, fill){
+  let r = '';
+  rows.split('/').forEach((row,y)=>{ for(let x=0;x<row.length;x++) if(row[x]==='#') r += '<rect x="'+x+'" y="'+y+'" width="1" height="1"/>'; });
+  return '<svg viewBox="0 0 8 8" shape-rendering="crispEdges" style="width:55%;height:55%;fill:'+(fill||'#fff')+';stroke:none;pointer-events:none;display:block;margin:auto">'+r+'</svg>';
+}
+function vfPixelIcons(){
+  const art = {
+    jumpBtn:'...##.../..####../.######./########/...##.../...##.../...##.../........',
+    crouchBtn:'......../...##.../...##.../...##.../########/.######./..####../...##...',
+    pauseBtnMobile:'......../.##..##./.##..##./.##..##./.##..##./.##..##./.##..##./........',
+    settingsBtnMobile:'...##.../.#.##.#./..####../###..###/###..###/..####../.#.##.#./...##...',
+    viewBtnMobile:'......../..####../.#....#./#..##..#/#..##..#/.#....#./..####../........',
+    chatBtnMobile:'########/#......#/#.####.#/#......#/########/..##..../.##...../.#......',
+    invBtnMobile:'..####../..#..#../########/#......#/#..##..#/#......#/#......#/########' };
+  for(const id in art){ const el = document.getElementById(id); if(el) el.innerHTML = vfPixelSvg(art[id]); }
+}
+</script>
+<style>
+body.mobile-ui #mobileControls .mbtn, body.mobile-ui #mobileControls .mbtnSmall, body.mobile-ui #mobileControls .joystick, body.mobile-ui #mobileControls .joystick .stick{
+  border:none !important; border-radius:0 !important; image-rendering:pixelated;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23f5a9cf' d='M2 0h8v1h1v1h1v8h-1v1h-1v1H2v-1H1v-1H0V2h1V1h1z'/%3E%3Cpath fill='%232b2138' d='M2 1h8v1h1v8h-1v1H2v-1H1V2h1z'/%3E%3Cpath fill='%23574470' d='M2 2h8v1H2z'/%3E%3C/svg%3E") center/100% 100% no-repeat !important; }
+body.mobile-ui #mobileControls .mbtn:active, body.mobile-ui #mobileControls .mbtn.on, body.mobile-ui #mobileControls .mbtnSmall:active{filter:brightness(1.6);}
+body.mobile-ui #mobileControls .joystick{opacity:.85;}
+body.mobile-ui #mobileControls .joystick .stick{filter:brightness(1.9);}
+body.mobile-ui #mobileControls .joystick.run .stick{filter:sepia(1) saturate(6) brightness(1.8);}
 </style>
 </body>
 </html>
