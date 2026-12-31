@@ -997,31 +997,7 @@
   .durBar i{display:block; height:100%; border-radius:2px;}
   .hotslot, .invSlot, .invSlot2, .craftSlot, .craftOutSlot{position:relative;}
 
-  /* ---------- mobile button art (assets/mobile/*.png); each class is added only if its image loaded ---------- */
   #crouchBtn{display:none;}
-  @media (pointer:coarse){
-    #crouchBtn{
-      display:flex; width:calc(var(--js)*.5); height:calc(var(--js)*.5); font-size:calc(var(--js)*.2);
-      right:calc(30px + var(--js)*.62 + env(safe-area-inset-right,0px));
-      bottom:calc(var(--hs) + 34px + env(safe-area-inset-bottom,0px));
-    }
-  }
-  #crouchBtn.on{filter:brightness(.7);}
-  body.sk-base #mobileControls .joystick{
-    background:url(assets/mobile/joystick_base.png) center/100% 100% no-repeat; border:none; border-radius:0; image-rendering:pixelated;
-  }
-  body.sk-stick #mobileControls .joystick .stick{
-    background:url(assets/mobile/joystick_stick.png) center/100% 100% no-repeat; border-radius:0; image-rendering:pixelated;
-  }
-  body.sk-jump #mobileControls #jumpBtn{
-    background:url(assets/mobile/jump.png) center/100% 100% no-repeat; border:none; border-radius:0; image-rendering:pixelated; font-size:0;
-  }
-  body.sk-jump #mobileControls #jumpBtn .ico{display:none;}
-  body.sk-crouch #mobileControls #crouchBtn{
-    background:url(assets/mobile/crouch.png) center/100% 100% no-repeat; border:none; border-radius:0; image-rendering:pixelated; font-size:0;
-  }
-  body.sk-crouch #mobileControls #crouchBtn .ico{display:none;}
-  body.sk-crouch #mobileControls #crouchBtn:active, body.sk-jump #mobileControls #jumpBtn:active{filter:brightness(.75);}
 
   /* ---------- phone fit (v4): things that were clipped or colliding on real phone sizes ---------- */
   /* Custom textures / sounds: rows were squeezing the URL box to nothing and pushing Reset off screen */
@@ -13319,44 +13295,65 @@ class Game{
     const findTouch = (list, id)=>{ for(const t of list) if(t.identifier===id) return t; return null; };
 
     // ---- movement stick ----
-    const joy = document.getElementById('moveJoystick');
-    const stick = document.getElementById('moveStick');
+    // the stick appears under the left thumb, wherever it lands in the zone
+    const joy = document.getElementById('moveJoystick'), stick = document.getElementById('moveStick');
+    const root = document.getElementById('mobileControls');
+    const zone = document.createElement('div'); zone.id = 'stickZone'; root.prepend(zone);
+    const buzz = ()=>{ if(navigator.vibrate) navigator.vibrate(10); };
     let joyId = null, jcx = 0, jcy = 0;
-    const restPos = ()=> (joy.clientWidth - stick.clientWidth)/2;
     const joyUpdate = (t)=>{
       let dx = t.clientX-jcx, dy = t.clientY-jcy;
-      const maxD = joy.clientWidth*0.36;
-      const d = Math.hypot(dx,dy);
+      const maxD = 52, d = Math.hypot(dx,dy);
+      this.mobileSprint = d > maxD*1.35 && dy < -maxD*0.7; // push past the ring to run
       if(d>maxD){ dx = dx/d*maxD; dy = dy/d*maxD; }
-      const rp = restPos();
-      stick.style.left = (rp+dx)+'px'; stick.style.top = (rp+dy)+'px';
+      stick.style.transform = 'translate('+dx+'px,'+dy+'px)';
+      joy.classList.toggle('run', this.mobileSprint);
       this.mobileMove.x = dx/maxD; this.mobileMove.y = dy/maxD;
-      this.mobileSprint = (d > maxD*1.05) && (dy < -maxD*0.6);
     };
     const joyReset = ()=>{
-      joyId = null;
-      this.mobileMove.x = 0; this.mobileMove.y = 0; this.mobileSprint = false;
-      const rp = restPos(); stick.style.left = rp+'px'; stick.style.top = rp+'px';
+      joyId = null; this.mobileMove.x = 0; this.mobileMove.y = 0; this.mobileSprint = false;
+      stick.style.transform = ''; joy.classList.remove('show','run');
     };
-    joy.addEventListener('touchstart', (e)=>{
+    zone.addEventListener('touchstart', (e)=>{
+      e.preventDefault();
       if(joyId!==null) return;
-      const t = e.changedTouches[0];
-      joyId = t.identifier;
-      const r = joy.getBoundingClientRect(); jcx = r.left+r.width/2; jcy = r.top+r.height/2;
+      const t = e.changedTouches[0]; joyId = t.identifier; jcx = t.clientX; jcy = t.clientY;
+      joy.style.left = jcx+'px'; joy.style.top = jcy+'px'; joy.classList.add('show');
       joyUpdate(t);
-      e.preventDefault();
     }, {passive:false});
-    joy.addEventListener('touchmove', (e)=>{
+    zone.addEventListener('touchmove', (e)=>{
       const t = findTouch(e.changedTouches, joyId);
-      if(!t) return;
-      joyUpdate(t);
-      e.preventDefault();
+      if(t){ e.preventDefault(); joyUpdate(t); }
     }, {passive:false});
     const joyEnd = (e)=>{ if(findTouch(e.changedTouches, joyId)) joyReset(); };
-    joy.addEventListener('touchend', joyEnd);
-    joy.addEventListener('touchcancel', joyEnd);
-
-    // ---- jump / descend ----
+    zone.addEventListener('touchend', joyEnd);
+    zone.addEventListener('touchcancel', joyEnd);
+    window.addEventListener('blur', joyReset);
+    // Break (hold) and Place (tap) buttons
+    const action = (id, label, down, up)=>{
+      const b = document.createElement('div'); b.className = 'mbtn'; b.id = id; b.textContent = label; root.appendChild(b);
+      b.addEventListener('touchstart', (e)=>{ e.preventDefault(); if(this.paused || this.dead) return; buzz(); b.classList.add('on'); down(); }, {passive:false});
+      const end = (e)=>{ e.preventDefault(); b.classList.remove('on'); if(up) up(); };
+      b.addEventListener('touchend', end); b.addEventListener('touchcancel', end);
+    };
+    const hit = ()=>{
+      const mob = this.raycastMob(5), pl = mob ? null : this.raycastPlayer(5);
+      if(mob) this.attackMob(mob); else if(pl) this.attackPlayer(pl);
+      return !!(mob || pl);
+    };
+    action('breakBtn', '⛏️', ()=>{ if(!hit()) this.startMining(); }, ()=>this.stopMining());
+    action('placeBtn', '🧱', ()=>{ if(!hit()) this.placeBlock(); });
+    // auto-jump: walking into a one-block ledge hops up it
+    let hop = false;
+    setInterval(()=>{
+      if(hop){ KEY['Space'] = false; hop = false; return; }
+      const mv = this.mobileMove;
+      if(Math.hypot(mv.x, mv.y) < 0.5 || !this.onGround || this.flying || this.crouching || this.paused || this.dead) return;
+      const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw), len = Math.hypot(mv.x, mv.y);
+      const x = Math.floor(this.pos.x + (sin*mv.y + cos*mv.x)/len*0.75), z = Math.floor(this.pos.z + (cos*mv.y - sin*mv.x)/len*0.75);
+      const y = Math.floor(this.pos.y + 0.05);
+      if(this.isSolidAt(x,y,z) && !this.isSolidAt(x,y+1,z) && !this.isSolidAt(x,y+2,z)){ KEY['Space'] = true; hop = true; }
+    }, 80);
     const jump = document.getElementById('jumpBtn');
     jump.addEventListener('touchstart', (e)=>{
       e.preventDefault();
@@ -21802,13 +21799,6 @@ window.addEventListener('DOMContentLoaded', ()=>{
   // can render them, not just the in-world block faces.
   warmAllIcons();
   preloadAllSfx();
-  // mobile button art: a skin class is added only when its image really loads, so a missing file keeps the old look
-  Object.entries({ 'sk-base':'assets/mobile/joystick_base.png', 'sk-stick':'assets/mobile/joystick_stick.png', 'sk-jump':'assets/mobile/jump.png', 'sk-crouch':'assets/mobile/crouch.png' }).forEach(([cls,url])=>{
-    const im = new Image();
-    im.onload = ()=> document.body.classList.add(cls);
-    im.src = url;
-  });
-
   startLoadingTips();
   setLoad(15,'Painting blocks…');
   setTimeout(()=>{
@@ -27923,7 +27913,7 @@ const JOBS = { // name: [job, trades as [give id, count, get id, count]]
   Juniper:['Smith',[[113,5,7800,1],[115,6,7805,1],[115,5,7808,1]]], Biscuit:['Baker',[[273,12,275,2],[275,6,114,1],[114,2,123,1]]] };
 const box = (css)=>{ const d = document.createElement('div'); d.style.cssText = 'position:fixed;z-index:9999;font:14px sans-serif;color:#fff;background:#2b2138ee;border:2px solid #f5a9cf;border-radius:10px;padding:8px 12px;display:none;'+css; document.body.appendChild(d); return d; };
 const panel = box('top:10%;left:50%;transform:translateX(-50%);max-height:75%;overflow:auto;min-width:260px;');
-const bar = box('bottom:110px;right:10px;background:none;border:0;padding:0;display:flex;gap:6px;');
+const bar = box('top:38%;right:10px;background:none;border:0;padding:0;display:flex;gap:6px;');
 const btn = (parent, text, fn)=>{ const b = document.createElement('button'); b.textContent = text; b.style.cssText = 'display:block;margin:4px 0;padding:6px 10px;cursor:pointer'; b.onclick = fn; parent.appendChild(b); return b; };
 let open = '';
 const close = ()=>{ open = ''; panel.style.display = 'none'; };
@@ -27968,5 +27958,23 @@ setInterval(()=>{
 }, 1000);
 })();
 </script>
+<style>
+/* ---- touch controls ---- */
+#stickZone, #breakBtn, #placeBtn{display:none;}
+body.mobile-ui #mobileControls #stickZone{display:block; position:fixed; left:0; bottom:calc(72px + env(safe-area-inset-bottom)); width:40%; height:55%; pointer-events:auto; touch-action:none;}
+body.mobile-ui #mobileControls .joystick{display:none; position:fixed; bottom:auto !important; width:128px !important; height:128px !important; margin:-64px 0 0 -64px; border:3px solid #ffffffaa; border-radius:50%; background:#2b213855 !important; pointer-events:none;}
+body.mobile-ui #mobileControls .joystick.show{display:block;}
+body.mobile-ui #mobileControls .joystick.run{border-color:#ffd45e;}
+body.mobile-ui #mobileControls .joystick .stick{left:36px !important; top:36px !important; width:56px !important; height:56px !important; border-radius:50%; background:#f5a9cf !important;}
+body.mobile-ui #mobileControls .mbtn{position:fixed; border-radius:50% !important; border:2px solid #ffffffaa !important; background:#2b213899 !important; pointer-events:auto; touch-action:none; transition:transform .08s;}
+body.mobile-ui #mobileControls .mbtn:active, body.mobile-ui #mobileControls .mbtn.on{transform:scale(.9); background:#f5a9cfcc !important;}
+body.mobile-ui #mobileControls #breakBtn, body.mobile-ui #mobileControls #placeBtn{display:flex; align-items:center; justify-content:center; font-size:28px; -webkit-user-select:none; user-select:none;}
+body.mobile-ui #mobileControls #jumpBtn{right:calc(18px + env(safe-area-inset-right)) !important; bottom:88px !important; width:80px !important; height:80px !important;}
+body.mobile-ui #mobileControls #breakBtn{right:calc(112px + env(safe-area-inset-right)); bottom:76px; width:72px; height:72px;}
+body.mobile-ui #mobileControls #placeBtn{right:calc(104px + env(safe-area-inset-right)); bottom:160px; width:62px; height:62px;}
+body.mobile-ui #mobileControls #crouchBtn{right:calc(30px + env(safe-area-inset-right)) !important; bottom:182px !important; width:52px !important; height:52px !important;}
+body.mobile-ui #mobileControls #descendBtn{right:calc(30px + env(safe-area-inset-right)) !important; bottom:244px !important; width:52px !important; height:52px !important;}
+body.chatting #stickZone, body.chatting #breakBtn, body.chatting #placeBtn{display:none !important;}
+</style>
 </body>
 </html>
