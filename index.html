@@ -5734,11 +5734,33 @@ function playBlockSound(blockName){
 }
 
 // ---- built-in sounds (assets/Sounds/) ----
-const DEFAULT_BREAK_SOUNDS = {
-  grass: 'assets/Sounds/Grass_Break.mp3',
-  wood:  'assets/Sounds/Wood_Break.mp3',   // oak log (block "wood")
-  glass: 'assets/Sounds/Glass_Break.mp3',
+const SFX_DIR = 'assets/Sounds/';
+const MINE_SOUNDS = {
+  stone: SFX_DIR + 'stone_mine.mp3', grass: SFX_DIR + 'grass_mine.mp3',
+  wood:  SFX_DIR + 'wood_mine.mp3',  glass: SFX_DIR + 'glass_mine.mp3',
 };
+const STEP_SOUNDS = {
+  stone:  SFX_DIR + 'stone_step.mp3',  grass: SFX_DIR + 'grass_step.mp3',
+  wood:   SFX_DIR + 'wood_step.mp3',   wool:  SFX_DIR + 'wool_step.mp3',
+  snow:   SFX_DIR + 'snow_step.mp3',   leaves: SFX_DIR + 'leaves_step.mp3',
+};
+const MOB_SOUNDS = { pig: SFX_DIR + 'pig.mp3', cow: SFX_DIR + 'cow.mp3', sheep: SFX_DIR + 'sheep.mp3' };
+// Block name -> sound material. Order matters: leaves before wood ('oak_leaves'), exact soil names so 'sandstone' stays stone.
+function blockSoundMaterial(name){
+  if(!name || name === 'air' || /water|lava/.test(name)) return null;
+  if(/^(wool|carpet|cushion)_|^bed$|^steam_cushion$|^cactus$/.test(name)) return 'wool';
+  if(/^snow(_layer)?$/.test(name)) return 'snow';
+  if(/leaves$|^sapling$/.test(name)) return 'leaves';
+  if(/glass|^(glowstone|sea_lantern|ice|packed_ice|blue_ice)$/.test(name)) return 'glass';
+  if(/^(grass|dirt|sand|gravel|clay|volcanic_ash|brass_sand|hay_bale|tnt)$|^farmland|_crop_/.test(name)) return 'grass';
+  if(/wood|planks|_log$|^(oak|spruce|birch|acacia|dark_oak|jungle|cherry)_|^(crafting_table|bookshelf|chest|note_block|melon|pumpkin)$/.test(name)) return 'wood';
+  return 'stone';
+}
+// wool, snow and leaves have no mine clip, so breaking them uses their step clip.
+function breakSoundUrl(name){
+  const m = blockSoundMaterial(name);
+  return m ? (MINE_SOUNDS[m] || STEP_SOUNDS[m]) : null;
+}
 const PICKUP_SOUND_URL = 'assets/Sounds/Pickup.mp3';
 const DOOR_OPEN_SOUND_URL  = 'assets/Sounds/WoodDoor_Open.mp3';
 const DOOR_CLOSE_SOUND_URL = 'assets/Sounds/WoodDoor_Close.mp3';
@@ -5761,8 +5783,15 @@ function sfxReportMissing(url){
 }
 // Plays a sound file. Tries case variants of the path, remembers the one that
 // works, and tells the player in chat if the file cannot be loaded at all.
-function playSfxUrl(url){
-  const vol = Math.max(0, Math.min(1, (SETTINGS.volume ?? 70)/100));
+// Playback rates: 1 is the file as recorded, lower is deeper, higher is squeakier. [min, max] per play.
+const SFX_PITCH = { adult:[0.80, 0.95], baby:[1.35, 1.55], step:[0.92, 1.08], mine:[0.90, 1.10] };
+const sfxRate = range => range[0] + Math.random()*(range[1] - range[0]);
+function setSfxRate(a, rate){
+  a.preservesPitch = a.mozPreservesPitch = a.webkitPreservesPitch = false; // otherwise only the speed changes
+  a.defaultPlaybackRate = a.playbackRate = rate;
+}
+function playSfxUrl(url, gain = 1, rate = 1){
+  const vol = Math.max(0, Math.min(1, (SETTINGS.volume ?? 70)/100 * gain));
   const cands = sfxCandidates(url);
   const attempt = (i)=>{
     const u = _sfxGood[url] || cands[i];
@@ -5772,6 +5801,7 @@ function playSfxUrl(url){
     try{
       const a = new Audio(u);
       a.volume = vol;
+      setSfxRate(a, rate);
       a.addEventListener('error', next, { once:true });
       const pr = a.play();
       if(pr && pr.then){
@@ -5787,7 +5817,7 @@ function playSfxUrl(url){
 const PENDING_SFX_LOADS = [];
 const _sfxHold = []; // keeps preloaded audio elements alive so the browser does not drop them
 function allSfxUrls(){
-  return Object.values(DEFAULT_BREAK_SOUNDS).concat([PICKUP_SOUND_URL, DOOR_OPEN_SOUND_URL, DOOR_CLOSE_SOUND_URL]);
+  return Object.values(MINE_SOUNDS).concat(Object.values(STEP_SOUNDS), Object.values(MOB_SOUNDS), [PICKUP_SOUND_URL, DOOR_OPEN_SOUND_URL, DOOR_CLOSE_SOUND_URL]);
 }
 // Downloads every built-in sound while the menu boots, so the first break / pickup /
 // door has no delay. Remembers which path variant works (see sfxCandidates).
@@ -5817,14 +5847,13 @@ function waitForAllSfxToLoad(){
 function warmSfx(){
   setTimeout(()=>{ allSfxUrls().forEach(url=>{ if(!_sfxGood[url]) sfxReportMissing(url); }); }, 2500);
 }
-// Blocks whose break sound LOOPS while you hold the mouse on them (stops when the block breaks).
-// Add e.g. grass:true here to loop the grass sound too.
-const LOOP_BREAK_BLOCKS = { wood:true, grass:true };
+// Materials whose mine sound LOOPS while you hold the mouse on the block (stops when it breaks).
+const LOOP_BREAK_MATERIALS = { stone:true, grass:true, wood:true };
 // A custom sound set in the sound table wins; otherwise the built-in break sound.
 function playBreakSound(blockName){
   if(BLOCK_SOUNDS[blockName]){ playBlockSound(blockName); return; }
-  const url = DEFAULT_BREAK_SOUNDS[blockName];
-  if(url) playSfxUrl(url);
+  const url = breakSoundUrl(blockName);
+  if(url) playSfxUrl(url, 1, sfxRate(SFX_PITCH.mine));
 }
 
 /* -------------------------------------------------------------------------
@@ -14993,13 +15022,19 @@ class Game{
     this.mining = { x:hit.x, y:hit.y, z:hit.z, id:hit.id, t:0 };
   }
   startMineLoop(blockName, key){
-    const url = DEFAULT_BREAK_SOUNDS[blockName];
-    if(!url || !LOOP_BREAK_BLOCKS[blockName] || BLOCK_SOUNDS[blockName]){ this.stopMineLoop(); return; }
+    const url = breakSoundUrl(blockName);
+    if(!url || !LOOP_BREAK_MATERIALS[blockSoundMaterial(blockName)] || BLOCK_SOUNDS[blockName]){ this.stopMineLoop(); return; }
     if(this._mineLoopKey === key) return;
     this.stopMineLoop();
     try{
       const a = new Audio(_sfxGood[url] || url);
-      a.loop = true;
+      setSfxRate(a, sfxRate(SFX_PITCH.mine));
+      // replayed by hand instead of a.loop, so every repeat gets its own pitch
+      a.addEventListener('ended', ()=>{
+        if(this._mineLoop !== a) return;
+        setSfxRate(a, sfxRate(SFX_PITCH.mine));
+        a.play().catch(()=>{});
+      });
       a.volume = Math.max(0, Math.min(1, (SETTINGS.volume ?? 70)/100));
       const pr = a.play();
       if(pr && pr.catch) pr.catch(()=>{});
@@ -15079,7 +15114,7 @@ class Game{
     this._mineFxT = (this._mineFxT||0) + delta;
     if(need > 0.15 && this._mineFxT > 0.2){
       this._mineFxT = 0;
-      this._hitSound();
+      if(!this._mineLoop) this._hitSound(); // synth tick only where no mine clip is looping
       this._burst(hit.x+0.5+hit.normal[0]*0.5, hit.y+0.5+hit.normal[1]*0.5, hit.z+0.5+hit.normal[2]*0.5, hit.id, 2, 0.5, hit.normal);
     }
     const bar = document.getElementById('mineBarOuter');
@@ -16537,6 +16572,8 @@ class Game{
       if(m.kind==='penguin') m.group.rotation.z = Math.sin(m.bobT)*(m.amp||0)*0.3; // waddle
     }
 
+    this._updateMobVoices(delta);
+
     this.updateHostiles(delta);
   }
 
@@ -16778,6 +16815,23 @@ class Game{
     return best;
   }
 
+  // Pig/cow/sheep call, fading out to silence at 16 blocks. Brass Beetles are pigs internally and stay quiet.
+  _mobVoice(m){
+    const url = m && MOB_SOUNDS[m.kind];
+    if(!url || !m.pos || (m._cog && m._cog.beetle)) return;
+    const gain = 1 - m.pos.distanceTo(this.pos)/16;
+    if(gain > 0) playSfxUrl(url, gain, sfxRate(m.baby ? SFX_PITCH.baby : SFX_PITCH.adult));
+  }
+  _updateMobVoices(delta){
+    const tick = m => {
+      if(!MOB_SOUNDS[m.kind]) return;
+      if(m.voiceT === undefined) m.voiceT = 2 + Math.random()*18;
+      m.voiceT -= delta;
+      if(m.voiceT <= 0){ m.voiceT = 10 + Math.random()*20; this._mobVoice(m); }
+    };
+    this.animals.forEach(tick);
+    if(this._ghostMobs) this._ghostMobs.forEach(tick); // animals simulated by other players
+  }
   attackMob(hit){
     this._swingOnce();
     const { mob, kind, list } = hit;
@@ -16786,7 +16840,8 @@ class Game{
     mob.health -= dmg;
     mob.hitFlashT = 0.15;
     this.setMobFlash(mob, true);
-    playBlockSound('stone'); // reuse an existing thud-ish sound for hit feedback
+    playBlockSound('stone'); // custom sound-table hit feedback, if one is set
+    this._mobVoice(mob);
     this.damageHeldTool();
     if(mob.isGhost) this._sendGhostHit(mob, dmg);
     if(kind==='animal'){
@@ -19206,7 +19261,7 @@ class Game{
   }
 
   /* ---------------- Footsteps ----------------
-     Plays a short synthesized step sound while the player is walking on
+     Plays a step sample for the block underfoot while the player is walking on
      the ground, spaced out by distance traveled (not just time), so
      footsteps speed up when sprinting and stop when standing still. */
   updateFootsteps(delta){
@@ -19273,35 +19328,15 @@ class Game{
 
   playFootstepSound(){
     try{
-      // If the block under the player has a custom sound assigned, prefer that.
-      const bx = Math.floor(this.pos.x), by = Math.floor(this.pos.y-0.1), bz = Math.floor(this.pos.z);
-      const id = this.world.getBlock ? this.world.getBlock(bx,by,bz) : null;
-      const blockName = (typeof BLOCKS!=='undefined' && BLOCKS[id]) ? BLOCKS[id].name : null;
-      if(blockName && typeof BLOCK_SOUNDS!=='undefined' && BLOCK_SOUNDS[blockName]){
-        playBlockSound(blockName);
-        return;
-      }
-      // Otherwise synthesize a quick, quiet thud/click with WebAudio so
-      // footsteps work with zero asset dependencies.
-      if(!this._actx){
-        this._actx = new (window.AudioContext||window.webkitAudioContext)();
-      }
-      const ctx = this._actx;
-      if(ctx.state === 'suspended'){ ctx.resume().catch(()=>{}); }
-      const vol = Math.max(0, Math.min(1, (SETTINGS.volume ?? 70)/100)) * 0.25;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      const freq = 110 + Math.random()*30;
-      osc.frequency.setValueAtTime(freq, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(freq*0.6, ctx.currentTime+0.09);
-      gain.gain.setValueAtTime(vol, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime+0.1);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime+0.11);
-    }catch(e){ /* audio not critical, fail silently */ }
+      const bx = Math.floor(this.pos.x), bz = Math.floor(this.pos.z);
+      const nameAt = y => { const d = BLOCKS[this.world.getBlock(bx, Math.floor(y), bz)]; return d ? d.name : null; };
+      // carpet and snow layers sit inside the cell the feet are in, so they win over the block below
+      let blockName = nameAt(this.pos.y + 0.01);
+      if(!blockName || !/^carpet_|^snow_layer$/.test(blockName)) blockName = nameAt(this.pos.y - 0.1);
+      if(blockName && BLOCK_SOUNDS[blockName]){ playBlockSound(blockName); return; }
+      const m = blockSoundMaterial(blockName);
+      if(m) playSfxUrl(STEP_SOUNDS[m] || STEP_SOUNDS.stone, 0.45, sfxRate(SFX_PITCH.step)); // glass has no step clip
+    }catch(e){ console.warn('Footstep sound failed:', e); }
   }
 
   /* ---------------- Day / night cycle ----------------
